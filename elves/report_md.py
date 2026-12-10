@@ -7,7 +7,14 @@ from datetime import datetime
 from typing import Any
 
 from .models import LogEvent
-from .report import ReportData, public_text
+from .report import (
+    ReportData,
+    brain_assignments,
+    brain_summary_rows,
+    contained_brain_kinds,
+    normalize_qa_rounds,
+    public_text,
+)
 
 _NOTABLE_MARKDOWN_TOOLS = {"bash", "write_file", "edit_file", "read_file", "grep"}
 _MAX_TOOL_EVENTS_PER_AGENT = 40
@@ -56,6 +63,11 @@ def _fenced_block(text: str) -> str:
     return f"{fence}\n{text}{ending}{fence}"
 
 
+def _agent_label(agent: str, brains: dict[str, str]) -> str:
+    brain = brains.get(agent)
+    return f"{agent} [{brain}]" if brain else agent
+
+
 def render_report_markdown(data: ReportData) -> str:
     """Render a job report as Markdown using the same data and fallbacks as the HTML report."""
     meta, plan, summary = data.meta, data.plan, data.summary
@@ -66,6 +78,7 @@ def render_report_markdown(data: ReportData) -> str:
         | set(data.tool_logs)
         | ({t.agent for t in plan.tasks} if plan else set())
         | set(commits_by_agent)
+        | (set(summary.get("elf_results") or {}) if isinstance(summary.get("elf_results"), dict) else set())
         | {"santa"}
     )
     tests = summary.get("tests_passed", meta.tests_passed if meta else None)
@@ -75,6 +88,10 @@ def render_report_markdown(data: ReportData) -> str:
     app_url = summary.get("app_url") or (meta.app_url if meta else None)
     status = summary.get("status") or (meta.status if meta else "unknown")
     timings = summary.get("step_timings") or {}
+    brains = brain_assignments(data)
+    contained = contained_brain_kinds(data)
+    brain_rows = brain_summary_rows(data)
+    qa_rounds = normalize_qa_rounds(summary.get("qa_rounds"))
 
     lines: list[str] = [f"# {_multiline(data.task or (meta.task if meta else data.job_id))}", ""]
     job_bits = [f"Job {_multiline(data.job_id)}"]
@@ -83,6 +100,14 @@ def render_report_markdown(data: ReportData) -> str:
         if meta.created_at:
             job_bits.append(_multiline(meta.created_at))
     lines.extend([" · ".join(job_bits), ""])
+    if contained:
+        kinds = _escape_inline(", ".join(contained))
+        lines.extend(
+            [
+                f"> **Contained mode: {kinds}.** These brain kinds ran in contained mode rather than strict MCP-only isolation.",
+                "",
+            ]
+        )
 
     stats_rows: list[list[Any]] = [
         ["Status", status],
@@ -110,13 +135,29 @@ def render_report_markdown(data: ReportData) -> str:
         lines.append("no step timings recorded")
     lines.append("")
 
+    if brain_rows:
+        lines.extend(["## Multi-model team", ""])
+        lines.extend(
+            _table(
+                ["Brain", "Isolation", "Elves", "Tool calls", "Time", "Commits", "Result"],
+                [
+                    [row["brain"], row["isolation"], row["elves"], row["tool_calls"], row["time"], row["commits"], row["result"]]
+                    for row in brain_rows
+                ],
+            )
+        )
+        lines.append("")
+
     lines.extend(["## Board", ""])
     owns = {t.agent: ", ".join(t.owns) for t in plan.tasks} if plan else {}
     if data.board:
         lines.extend(
             _table(
                 ["Agent", "Status", "Summary", "Owns"],
-                [[entry.agent, entry.status, entry.summary, owns.get(entry.agent, "")] for entry in data.board],
+                [
+                    [_agent_label(entry.agent, brains), entry.status, entry.summary, owns.get(entry.agent, "")]
+                    for entry in data.board
+                ],
             )
         )
     else:
@@ -129,7 +170,11 @@ def render_report_markdown(data: ReportData) -> str:
             _table(
                 ["Time", "Agent", "Message"],
                 [
-                    [datetime.fromtimestamp(message.ts_ms / 1000).strftime("%H:%M:%S"), message.agent, message.message]
+                    [
+                        datetime.fromtimestamp(message.ts_ms / 1000).strftime("%H:%M:%S"),
+                        _agent_label(message.agent, brains),
+                        message.message,
+                    ]
                     for message in data.chat
                 ],
             )
@@ -146,7 +191,7 @@ def render_report_markdown(data: ReportData) -> str:
         if not events and not agent_commits:
             continue
         any_activity = True
-        lines.extend([f"### {_multiline(agent)}", ""])
+        lines.extend([f"### {_multiline(_agent_label(agent, brains))}", ""])
         if agent_commits:
             lines.extend(["**Commits**", ""])
             lines.extend(f"- {_multiline(commit)}" for commit in agent_commits)
@@ -168,10 +213,29 @@ def render_report_markdown(data: ReportData) -> str:
     if not any_activity:
         lines.extend(["no notable agent activity", ""])
 
+    if qa_rounds:
+        lines.extend(["## QA findings & repairs", ""])
+        qa_rows = []
+        for qa in qa_rounds:
+            if qa["findings"]:
+                findings = "\n".join(
+                    ((finding["mention"] + " ") if finding["mention"] else "")
+                    + finding["text"]
+                    + f" ({finding['repair']})"
+                    for finding in qa["findings"]
+                )
+            else:
+                findings = "no findings"
+            qa_rows.append([qa["round"], qa["status"], ", ".join(qa["checks"]) if qa["checks"] else "-", findings])
+        lines.extend(_table(["Round", "Status", "Checks run", "Findings"], qa_rows))
+        lines.append("")
+
     lines.extend(["## Plan and contract", ""])
     if plan:
         lines.extend([_multiline(plan.summary), ""])
-        task_rows = [[task.agent, task.title, task.instructions, ", ".join(task.owns)] for task in plan.tasks]
+        task_rows = [
+            [_agent_label(task.agent, brains), task.title, task.instructions, ", ".join(task.owns)] for task in plan.tasks
+        ]
         lines.extend(_table(["Agent", "Task", "Instructions", "Owned files"], task_rows))
         lines.append("")
         integration = plan.integration

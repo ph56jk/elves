@@ -301,3 +301,73 @@ def test_markdown_redacts_secrets_and_url_userinfo_in_every_free_text_field():
     assert "https://[REDACTED]@example.test/path" in md
     assert "| App URL | https://\\[REDACTED\\]@example.test/path |" in md
     assert md.count("REDACTED") >= 12
+
+
+def multimodel_data():
+    report = data()
+    report.meta = report.meta.model_copy(
+        update={"team": {"elf-1": "claude", "elf-2": "codex"}, "contained_brains": ["codex"]}
+    )
+    report.summary = dict(report.summary)
+    report.summary.update(
+        {
+            "contained_brains": ["codex"],
+            "elf_results": {
+                "elf-1": {"brain": "claude", "ok": True, "seconds": 12.4, "tool_calls": 7},
+                "elf-2": {"brain": "codex", "ok": False, "seconds": 8.1, "tool_calls": 3},
+            },
+            "commits_by_agent": {"elf-1": ["abc1234 feat: api"], "elf-2": ["def5678 ui", "aaabbbb fix"]},
+            "qa_rounds": [
+                {
+                    "round": 1,
+                    "status": "failed",
+                    "checks": ["contract", "security"],
+                    "findings": [
+                        {"mention": "@elf-2", "text": "missing accessible label", "repaired": True},
+                        {"agent": "elf-1", "text": "contract route mismatch", "repaired": False},
+                    ],
+                }
+            ],
+        }
+    )
+    report.board[0].brain = "claude"
+    return report
+
+
+def test_markdown_renders_multi_model_contained_notice_brain_labels_and_qa_findings():
+    md = render_report_markdown(multimodel_data())
+
+    assert "> **Contained mode: codex.** These brain kinds ran in contained mode rather than strict MCP-only isolation." in md
+    assert "## Multi-model team" in md
+    assert "| Brain | Isolation | Elves | Tool calls | Time | Commits | Result |" in md
+    assert "| claude | isolated | elf-1 | 7 | 12s | 1 | passed |" in md
+    assert "| codex | contained | elf-2 | 3 | 8s | 2 | failed |" in md
+    assert "| elf-1 \\[claude\\] | done | api done | server.js |" in md
+    assert "### elf-1 \\[claude\\]" in md
+
+    assert "## QA findings & repairs" in md
+    assert "| Round | Status | Checks run | Findings |" in md
+    assert "| 1 | failed | contract, security | @elf-2 missing accessible label (repaired)<br>@elf-1 contract route mismatch (not repaired) |" in md
+
+
+def test_markdown_escapes_and_redacts_multi_model_and_qa_fields():
+    secret = "sk-ant-api03-markdownmultimodel"
+    report = data()
+    brain = "claude<script>alert(1)</script>"
+    report.meta = report.meta.model_copy(update={"team": {"elf-1": brain}, "contained_brains": [brain]})
+    report.summary = dict(report.summary)
+    report.summary["elf_results"] = {"elf-1": {"brain": brain, "ok": True, "seconds": 1, "tool_calls": 1}}
+    report.summary["qa_rounds"] = [
+        {
+            "status": "failed",
+            "checks": [f"check {secret}"],
+            "findings": [{"mention": "elf-1", "text": f"<b>bad</b> {secret}", "repaired": False}],
+        }
+    ]
+
+    md = render_report_markdown(report)
+
+    assert secret not in md
+    assert "\\[REDACTED\\]" in md
+    assert "claude\\<script\\>alert(1)\\</script\\>" in md
+    assert "\\<b\\>bad\\</b\\>" in md

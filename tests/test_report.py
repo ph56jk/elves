@@ -245,3 +245,94 @@ def test_publish_report_records_content_type():
     disk.put_object = spy
     publish_report(disk, job)
     assert seen[f"jobs/{job}/result/report.html"] == "text/html; charset=utf-8"
+
+
+def test_multibrain_model_fields_are_backward_compatible():
+    entry = BoardEntry(agent="elf-1", status="done")
+    meta = JobMetadata(job_id="j", task="t", created_at="now")
+    old_meta = JobMetadata.model_validate({"job_id": "j", "task": "t", "created_at": "now", "status": "done"})
+
+    assert entry.brain is None
+    assert meta.team == {} and meta.contained_brains == []
+    assert old_meta.team == {} and old_meta.contained_brains == []
+
+
+def multimodel_report():
+    report = data()
+    report.meta = report.meta.model_copy(
+        update={"team": {"elf-1": "claude", "elf-2": "codex"}, "contained_brains": ["codex"]}
+    )
+    report.summary = dict(report.summary)
+    report.summary.update(
+        {
+            "team": {"elf-1": "claude", "elf-2": "codex"},
+            "contained_brains": ["codex"],
+            "elf_results": {
+                "elf-1": {"brain": "claude", "ok": True, "seconds": 12.4, "tool_calls": 7},
+                "elf-2": {"brain": "codex", "ok": False, "seconds": 8.1, "tool_calls": 3},
+            },
+            "commits_by_agent": {"elf-1": ["abc1234 feat: api"], "elf-2": ["def5678 ui", "aaabbbb fix"]},
+            "qa_rounds": [
+                {
+                    "round": 1,
+                    "status": "failed",
+                    "checks": ["contract", "security"],
+                    "findings": [
+                        {"mention": "@elf-2", "text": "missing accessible label", "repaired": True},
+                        {"agent": "elf-1", "text": "contract route mismatch", "repaired": False},
+                    ],
+                },
+                {"passed": True, "checks_run": ["contract"], "findings": []},
+            ],
+        }
+    )
+    report.board[0].brain = "claude"
+    return report
+
+
+def test_report_renders_brain_tags_multi_model_table_contained_notice_and_qa_rounds():
+    html = render_report_html(multimodel_report())
+
+    assert '<span class="brain-tag">claude</span>' in html
+    assert re.search(r'<span class="badge" style="--h:\d+">elf-1</span><span class="brain-tag">claude</span>', html)
+    assert '<div class="notice-contained"><b>Contained mode: codex.</b>' in html
+    assert "strict MCP-only isolation" in html
+
+    assert "<h2>Multi-model team</h2>" in html
+    assert "<th>Brain</th><th>Isolation</th><th>Elves</th><th>Tool calls</th><th>Time</th><th>Commits</th><th>Result</th>" in html
+    assert "<td>isolated</td><td>elf-1</td><td>7</td><td>12s</td><td>1</td><td>passed</td>" in html
+    assert "<td>contained</td><td>elf-2</td><td>3</td><td>8s</td><td>2</td><td>failed</td>" in html
+
+    assert '<h2>QA findings &amp; repairs</h2><div class="qa-section">' in html
+    assert "contract, security" in html
+    assert "@elf-2" in html and "missing accessible label" in html and "(repaired)" in html
+    assert "@elf-1" in html and "contract route mismatch" in html and "(not repaired)" in html
+    assert '<span class="pill done">passed</span>' in html
+
+
+def test_new_report_fields_are_escaped_and_redacted():
+    secret = "sk-ant-api03-multimodelsecret"
+    brain = "claude<script>alert(1)</script>"
+    report = data()
+    report.meta = report.meta.model_copy(update={"team": {"elf-1": brain}, "contained_brains": [brain]})
+    report.summary = dict(report.summary)
+    report.summary.update(
+        {
+            "elf_results": {"elf-1": {"brain": brain, "ok": True, "seconds": 1, "tool_calls": 1}},
+            "qa_rounds": [
+                {
+                    "status": "failed",
+                    "checks": [f"check {secret}"],
+                    "findings": [{"mention": "elf-1", "text": f"<img src=x> {secret}", "repaired": False}],
+                }
+            ],
+        }
+    )
+
+    html = render_report_html(report)
+
+    assert secret not in html
+    assert "[REDACTED]" in html
+    assert "claude&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "&lt;img src=x&gt;" in html
+    assert "<img src=x>" not in html
