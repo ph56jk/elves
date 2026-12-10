@@ -178,6 +178,7 @@ def test_init_creates_a_disk_and_rewrites_only_the_disk_id_line(runner, tmp_path
         raise AssertionError("open_workshop_disk must not be called when ELVES_DISK_ID is empty")
 
     monkeypatch.setattr(archil_client, "create_workshop_disk", fake_create_workshop_disk)
+    monkeypatch.setattr(archil_client, "find_workshop_disks", lambda settings: [])
     monkeypatch.setattr(archil_client, "open_workshop_disk", forbidden_open)
 
     result = runner.invoke(app, ["init", "--env-file", str(env_file)])
@@ -296,7 +297,7 @@ def test_cleanup_uses_the_client_and_passes_the_job_filter(
 
     def fake_cleanup_sandboxes(client_arg, *, job_id=None):
         cleanup_calls.append((client_arg, job_id))
-        return ["sbx-1", "sbx-2"]
+        return ["sbx-1", "sbx-2"], []
 
     monkeypatch.setattr(archil_client, "create_client", fake_create_client)
     monkeypatch.setattr(archil_client, "cleanup_sandboxes", fake_cleanup_sandboxes)
