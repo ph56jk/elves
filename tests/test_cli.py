@@ -380,9 +380,9 @@ def test_run_success_passes_options_and_prints_the_result(runner, tmp_path, monk
 
     assert result.exit_code == 0
     lines = result.output.splitlines()
-    assert "Elves run summary · job-1" in lines[1] and lines[-1].strip("─") == ""
+    assert "Elves run summary: job-1" in lines[1] and lines[-1].strip("─") == ""
     for row in (
-        " Status     done · tests passed",
+        " Status     done, tests passed",
         " App        https://app.invalid",
         " Dashboard  https://dash.invalid/live.html",
         " Report     https://report.invalid",
@@ -450,7 +450,7 @@ def test_run_non_done_result_exits_one(runner, tmp_path, monkeypatch):
     result = runner.invoke(app, ["run", "Build thing", "--env-file", str(env_file)])
 
     assert result.exit_code == 1
-    assert "Elves run summary · job-1" in result.output
+    assert "Elves run summary: job-1" in result.output
     assert " Status     failed" in result.output and " Time       1s" in result.output
     assert " Error      integration failed" in result.output
     assert "Traceback" not in result.output

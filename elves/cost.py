@@ -84,16 +84,22 @@ def format_usd(value: float) -> str:
     return f"${value:.3f}" if value < 1 else f"${value:.2f}"
 
 
+def approx_usd(value: float) -> str:
+    """An approximate amount: ``~$0.072``, or ``<$0.001`` for amounts too small to show."""
+    text = format_usd(value)
+    return text if text.startswith("<") else f"~{text}"
+
+
 def describe_cost(estimate: CostEstimate | None) -> str:
     """One line such as ``~$0.072 estimate · 4 sandboxes · 22.6 sandbox-min``; ``-`` when unknown."""
     if estimate is None:
         return "-"
     text = (
-        f"~{format_usd(estimate.usd)} estimate · {estimate.sandboxes} sandbox"
+        f"{approx_usd(estimate.usd)} estimate · {estimate.sandboxes} sandbox"
         f"{'' if estimate.sandboxes == 1 else 'es'} · {estimate.sandbox_minutes:.1f} sandbox-min"
     )
     if estimate.running:
         text += f" ({estimate.running} still running)"
     if estimate.keep_alive_usd > 0:
-        text += f" · keep-alive adds up to ~{format_usd(estimate.keep_alive_usd)}"
+        text += f" · keep-alive adds up to {approx_usd(estimate.keep_alive_usd)}"
     return text

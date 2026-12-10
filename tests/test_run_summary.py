@@ -25,7 +25,7 @@ def test_successful_kept_run_lists_every_link_time_and_cost():
         keep_alive_cost_usd=0.0317,
     )
     assert list(got) == ["Status", "App", "Dashboard", "Report", "Time", "Cost", "Stays up"]
-    assert got["Status"] == "done · tests passed"
+    assert got["Status"] == "done, tests passed"
     assert got["App"] == "https://3000-x.archil.app"
     assert got["Dashboard"] == "https://8080-x.archil.app/live.html"
     assert got["Time"] == "6m 09s (369s)"
@@ -42,7 +42,7 @@ def test_links_to_a_deleted_santa_are_marked_offline():
 
 def test_failed_run_without_links_or_cost():
     got = rows(status="failed", tests_passed=False, duration_seconds=4, error="elves failed: elf-1: boom")
-    assert got["Status"] == "failed · tests FAILED"
+    assert got["Status"] == "failed, tests FAILED"
     assert got["App"] == got["Dashboard"] == got["Report"] == got["Cost"] == "-"
     assert got["Error"] == "elves failed: elf-1: boom"
 
@@ -55,4 +55,27 @@ def test_long_urls_are_printed_whole_on_one_line():
     assert f" Report     {url}\n" in out  # not hard-wrapped, no box border characters inside
     assert "│" not in out
     lines = out.splitlines()
-    assert lines[0] == "" and "Elves run summary · job-1" in lines[1] and set(lines[-1]) == {"─"}
+    assert lines[0] == "" and "Elves run summary: job-1" in lines[1] and set(lines[-1]) == {"─"}
+
+
+def test_tiny_costs_are_not_shown_as_approximately_less_than():
+    got = rows(cost_usd=0.0002, sandbox_minutes=0.1)
+    assert got["Cost"] == "<$0.001 Archil compute estimate (0.1 sandbox-min)"
+
+
+def test_box_falls_back_to_ascii_when_the_terminal_cannot_draw_lines():
+    # Regression: on a cp1252 stream (Windows pipes) the closing rule used to raise UnicodeEncodeError.
+    raw = io.BytesIO()
+    stream = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+    console = Console(file=stream, width=70, force_terminal=False)
+    print_run_summary(
+        console,
+        RunResult(job_id="job-1", status="done", tests_passed=True, app_url="https://3000-x.app", keep_alive_minutes=5,
+                  cost_usd=0.07, sandbox_minutes=22.0, keep_alive_cost_usd=0.016, duration_seconds=300),
+    )
+    stream.flush()
+    out = raw.getvalue().decode("cp1252")
+    lines = out.splitlines()
+    assert "Elves run summary: job-1" in lines[1] and lines[1].startswith("-")
+    assert set(lines[-1]) == {"-"}
+    assert " Cost       ~$0.070 Archil compute estimate (22.0 sandbox-min; keep-alive adds up to ~$0.016)" in lines

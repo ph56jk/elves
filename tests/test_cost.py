@@ -6,6 +6,7 @@ from elves.cost import (
     GIB_HOUR_USD,
     RATES_NOTE,
     VCPU_HOUR_USD,
+    approx_usd,
     describe_cost,
     estimate_cost,
     format_usd,
@@ -66,6 +67,10 @@ def test_unknown_usage_has_no_estimate():
 )
 def test_format_usd(value, text):
     assert format_usd(value) == text
+
+
+def test_approx_usd_never_prints_approximately_less_than():
+    assert approx_usd(0.0761) == "~$0.076" and approx_usd(0.0004) == "<$0.001" and approx_usd(0) == "~$0.00"
 
 
 def test_describe_cost_is_labelled_as_an_estimate():

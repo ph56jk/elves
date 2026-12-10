@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any
 
 from .archil_client import redact_secrets
-from .cost import RATES_NOTE, CostEstimate, describe_cost, estimate_cost, format_usd
+from .cost import RATES_NOTE, CostEstimate, approx_usd, describe_cost, estimate_cost
 from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent, WorkshopPlan
 from .report_styles import ENHANCED_CSS, header_html
 from .workshop import (
@@ -157,7 +157,7 @@ def render_report_html(
         card("Tests", tests_html),
         card("Merge conflicts", _esc(len(summary.get("merge_conflicts", [])))),
         card("Repair rounds", _esc(summary.get("heal_rounds", 0))),
-        card("Archil cost (est.)", _esc(f"~{format_usd(cost.usd)}") if cost else "-"),
+        card("Archil cost (est.)", _esc(approx_usd(cost.usd)) if cost else "-"),
     ]
     if app_url:
         cards.append(card("App", _safe_link(app_url)))

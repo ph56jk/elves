@@ -1,7 +1,8 @@
 """The summary box printed at the end of ``elves run``: app, dashboard, report, time and cost in one place.
 
 The box is framed by horizontal rules only and every line is printed with soft wrapping, so long share URLs are
-never broken up by box borders and can be copied straight from the terminal.
+never broken up by box borders and can be copied straight from the terminal. Only ASCII is used inside the box,
+and the rules fall back to ``-`` when the terminal's encoding has no box-drawing characters.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from __future__ import annotations
 from rich.console import Console
 from rich.text import Text
 
-from .cost import format_usd
+from .cost import approx_usd
 from .models import RunResult
 from .watch_format import format_elapsed
 
@@ -30,9 +31,9 @@ def summary_rows(result: RunResult) -> list[tuple[str, str]]:
     kept = result.keep_alive_minutes > 0
     status = result.status
     if result.tests_passed is True:
-        status += " · tests passed"
+        status += ", tests passed"
     elif result.tests_passed is False:
-        status += " · tests FAILED"
+        status += ", tests FAILED"
     rows = [
         ("Status", status),
         ("App", _offline(result.app_url, kept) if result.app_url else "-"),
@@ -43,9 +44,9 @@ def summary_rows(result: RunResult) -> list[tuple[str, str]]:
     if result.cost_usd is None:
         rows.append(("Cost", "-"))
     else:
-        cost = f"~{format_usd(result.cost_usd)} Archil compute estimate ({result.sandbox_minutes:.1f} sandbox-min"
+        cost = f"{approx_usd(result.cost_usd)} Archil compute estimate ({result.sandbox_minutes:.1f} sandbox-min"
         if result.keep_alive_cost_usd > 0:
-            cost += f"; keep-alive adds up to ~{format_usd(result.keep_alive_cost_usd)}"
+            cost += f"; keep-alive adds up to {approx_usd(result.keep_alive_cost_usd)}"
         rows.append(("Cost", cost + ")"))
     if kept:
         rows.append(("Stays up", f"about {result.keep_alive_minutes} min (app and dashboard), then Archil deletes it"))
@@ -54,11 +55,20 @@ def summary_rows(result: RunResult) -> list[tuple[str, str]]:
     return rows
 
 
+def _rule_characters(console: Console) -> str:
+    try:
+        "─".encode(console.encoding or "utf-8")
+    except (UnicodeEncodeError, LookupError):
+        return "-"
+    return "─"
+
+
 def print_run_summary(console: Console, result: RunResult) -> None:
     """Print the summary box for a finished run."""
     style = "green" if result.status == "done" else "red"
+    line_chars = _rule_characters(console)
     console.print()
-    console.rule(Text(f"Elves run summary · {result.job_id}", style=f"bold {style}"), style=style)
+    console.rule(Text(f"Elves run summary: {result.job_id}", style=f"bold {style}"), characters=line_chars, style=style)
     for label, value in summary_rows(result):
         line = Text(f" {label:<{_LABEL_WIDTH}} ", style="bold")
         if value.startswith(("https://", "http://")):
@@ -68,4 +78,4 @@ def print_run_summary(console: Console, result: RunResult) -> None:
         else:
             line.append(value, style="red" if label == "Error" else "")
         console.print(line, soft_wrap=True)
-    console.rule(style=style)
+    console.rule(characters=line_chars, style=style)
