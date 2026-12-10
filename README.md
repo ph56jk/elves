@@ -16,9 +16,12 @@ A useful coding agent cannot only propose diffs: it has to create files, run com
 
 Elves separates the part that thinks from the part that executes:
 
-- **Brains on your laptop.** Santa and the elves are Claude Code processes in real mode. They are started with `--tools ""`, `--strict-mcp-config`, and `--allowedTools "mcp__elves__*"`, so Claude's built-in local shell and file tools are unavailable.
-- **Hands in Archil sandboxes.** The only agent-facing tools are nine MCP tools exposed by `elves bridge`. Commands, file edits, dependency installs, tests, git work, and the finished app all execute in that agent's own ephemeral Archil sandbox.
-- **One shared workbench.** One Archil disk carries the bare git remote and all observable job state: `task.md`, `plan.json`, `meta.json`, `board/`, `chat/`, `logs/`, `result/summary.json`, and `result/report.html`.
+- **Brains on your laptop (`isolated` vs `contained`).**
+  - **Claude Code (`isolated`):** Santa and default elves run via `claude -p` with `--tools ""`, `--strict-mcp-config`, and `--allowedTools "mcp__elves__*"`, so built-in local shell and file tools are completely absent (`0` local tool calls verified live by `elves doctor`).
+  - **Codex CLI (`contained`, opt-in):** Codex supports multi-brain teams via `--team` (for example `--team claude:3,codex:3`). It runs with 10 local-execution `--disable` feature flags (including `shell_tool`, `unified_exec`, `apps`, `plugins`, and `hooks`), `--ignore-user-config`, `--ignore-rules`, `-s read-only`, and an empty `-C` directory, with scoped approval for `mcp_servers.elves`. Because `codex-cli 0.175.0` still leaves built-in `apply_patch` (`file_change`) visible to the model (blocked locally by `-s read-only` and exec-mode approval refusal), Elves classifies Codex as **`contained`** rather than `isolated`, refuses to run it unless `--allow-contained` is passed explicitly, verifies after every run that the empty working directory remained untouched (`0` host files written), and displays a Contained Mode banner in the HTML and Markdown reports.
+  - **Other local CLIs (`not enabled`):** `devin`, `pi`, `agy`, `opencode`, and `hermes` remain disabled by project policy (`contained` only or API-key / metered billing boundaries); see [docs/BRAINS.md](docs/BRAINS.md).
+- **Hands in Archil sandboxes.** The only agent-facing tools are nine MCP tools exposed by `elves bridge` (`bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, `board_update`). Commands, file edits, dependency installs, tests, git work, and the finished app all execute in each agent's ephemeral Archil sandbox.
+- **One shared workbench.** One Archil disk carries the bare git remote and all observable job state: `task.md`, `plan.json`, `meta.json`, `board/`, `chat/`, `logs/`, `result/summary.json`, `result/report.html`, and `result/report.md`.
 
 Santa plans the contract and repairs integration failures; elves implement disjoint file sets in parallel; the deterministic orchestrator merges, tests, exposes the app, publishes the report, and cleans up.
 
@@ -67,11 +70,11 @@ Santa has two roles. Planning is a local structured-output Claude call with tool
 A run has six phases:
 
 1. **INIT** — create Santa's sandbox, write `task.md` and `meta.json`, and create or clone the bare git repository at `/workshop/repo.git` inside the job-isolated mount.
-2. **PLAN** — Santa returns validated JSON: a concrete `CONTRACT.md`, one task per elf, disjoint owned paths, and install/test/start commands. `--mock` uses a deterministic plan instead.
-3. **SPAWN** — create one labelled, TTL-limited sandbox per elf; each clones `/workshop/repo.git` into `/work` and checks out branch `elf-N`.
-4. **WORK** — elf brains run in parallel. Through MCP they can use exactly `bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, and `board_update`.
-5. **INTEGRATE** — Santa's sandbox merges the elf branches, installs dependencies, and runs tests. Real Claude mode allows at most two Santa repair rounds for conflicts or test failures.
-6. **SHOWTIME** — start the app with `Sandbox.run`, expose its port, verify the HTTPS URL, upload a self-contained report, mint a 7-day `disk.share()` link, and reconcile cleanup in `finally`.
+2. **PLAN** — Santa returns validated JSON: a concrete `CONTRACT.md`, dependency-aware tasks (`depends_on`), disjoint owned paths, and install/test/start commands. With `--elves auto`, Santa picks the team size (`1–19` elves, bounded by Archil's 20-sandbox account limit minus 1 for Santa and `ELVES_MAX_BRAINS=8` concurrent laptop processes). `--mock` uses a deterministic plan instead.
+3. **SPAWN** — create one labelled, TTL-limited sandbox per elf slot (`elf-1..elf-K`), cloning `/workshop/repo.git` into `/work`.
+4. **WORK** — the DAG scheduler (`TaskQueue`) dispatches dependency waves across available elf sandboxes (reusing sandboxes cleanly between waves and merging prerequisite wave branches before downstream `depends_on` tasks start), with stall/rate-limit/crash auto-failover across enabled brains when configured. Through MCP elves use `bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, and `board_update`.
+5. **INTEGRATE** — Santa's sandbox merges completed branches, installs dependencies, and runs tests. Real mode allows at most two Santa repair rounds for conflicts or test failures.
+6. **SHOWTIME & QA** — start the app with `Sandbox.run`, expose its port, verify the HTTPS URL, optionally run an automated QA elf against the live public URL (up to 2 rounds with attributed `@elf-N` findings and Santa repair unless `--no-qa` is passed), upload self-contained HTML and Markdown reports (with multi-model table, QA findings, and any Contained Mode notice), mint a 7-day `disk.share()` link, and reconcile cleanup in `finally`.
 
 ## How Elves uses Archil
 
@@ -105,7 +108,8 @@ Elves is honest about its boundary: it protects the laptop from agent execution;
 
 - **Brains on the laptop, hands in Archil.** Agent-written commands and code never execute on the laptop. The local brain and bridge processes are trusted orchestration code, but the operations they request run in Archil sandboxes or use the Archil disk API.
 - **Claude credentials stay on the laptop.** Before a non-mock run creates any sandbox, preflight runs `claude auth status` and accepts only `authMethod == "claude.ai"`. Claude is never run with `--bare`, because that mode does not read the normal OAuth/keychain login.
-- **No Claude API keys are used.** `clean_claude_env()` gives brain subprocesses a minimal allowlist environment: `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TERM`, `SHELL`, `TMPDIR`, `CLAUDE_CONFIG_DIR`, plus the `LC_*`, `XDG_*`, and `ELVES_*` prefixes. Anthropic tokens, the Archil key, GitHub tokens, cloud credentials, and unrelated local secrets are not inherited.
+- **No API keys are forwarded to brains.** `filter_env()` / `clean_claude_env()` give child brain processes a minimal allowlist (`PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TERM`, `SHELL`, `TMPDIR`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, plus `LC_*`, `XDG_*`, and `ELVES_*` prefixes) with secret-name denial taking precedence over every allow rule (`ANTHROPIC_*`, `OPENAI_*`, `ARCHIL_*`, `GOOGLE_*`, `*_API_KEY`, `*_AUTH_TOKEN`, `*_SECRET`, etc.). Preflight checks `claude` for `authMethod == "claude.ai"` (`--bare` is never used) and `codex` for ChatGPT subscription auth (`billing_risk == False`), and refuses brains not enabled or lacking `--allow-contained` when contained.
+- **Contained brains have post-run host verification.** When `--allow-contained` opts a contained brain (such as `codex`) into a run, Elves inspects its empty working directory immediately after completion and before cleanup, recording `contained_dir_clean` and any unexpected host entries into `summary.json`, workshop chat, and the HTML/Markdown reports.
 - **The Archil API key remains local.** It is read from `.env` or the process environment, is redacted in `Settings` string output, and is not passed as a sandbox environment variable. The bridge command may read the same local configuration when Claude Code starts it on the laptop.
 - **`.env` updates are narrow and atomic.** `elves init` changes only the `ELVES_DISK_ID=` line, preserves unrelated bytes and line endings, writes with `tempfile.mkstemp()` (which uses `O_EXCL`), applies the existing file mode or `0o600` for a new file, and atomically replaces the original with `os.replace()`.
 - **Per-job filesystem isolation is enforced by the mount.** Every sandbox uses `SandboxMountSpec(disk=..., path="/workshop", subdirectory=f"jobs/{job_id}")`, the fix for the former whole-disk-mount issue (P0-1). A sandbox sees its own job prefix as `/workshop`, not the root of the shared disk.
@@ -148,7 +152,9 @@ uv run elves init
 | `ELVES_MODEL` | `sonnet` | Claude model used by elf brains. |
 | `ELVES_SANTA_MODEL` | `opus` | Claude model used for Santa planning and repair. |
 | `ELVES_SANTA_EFFORT` | `medium` | Claude effort for Santa; valid values are `low`, `medium`, `high`, `xhigh`, or `max`. |
-| `ELVES_ELF_EFFORT` | `medium` | Claude effort for elf brains; same valid values as Santa effort. |
+| `ELVES_ELF_EFFORT` | `medium` | Reasoning effort for elf brains; same valid values as Santa effort. |
+| `ELVES_MAX_BRAINS` | `8` | Maximum concurrent brain processes running on the laptop (`TaskQueue` queues extra tasks cleanly). |
+| `ELVES_STALL_TIMEOUT` | `300` | Seconds without MCP tool activity before a brain is marked stalled and eligible for retry/failover. |
 
 ### Run the deterministic mock demo
 
@@ -162,19 +168,24 @@ Mock mode still creates real Archil sandboxes and disk objects, but uses scripte
 uv run elves watch <job-id> --until-done
 ```
 
-### Run with real Claude brains
+### Verify brain isolation with `elves doctor`
+
+```bash
+uv run elves doctor --offline --json           # check CLI install, env filtering, and auth offline
+uv run elves doctor --brains claude,codex      # run live Archil + host probe verification
+```
+
+On the hackathon environment (`codex-cli 0.175.0`), live `elves doctor` verified `claude` as **`isolated`** (`0` local tool calls, `1` MCP tool call, laptop untouched) and `codex` as **`contained`** (`1` MCP write succeeded, laptop untouched thanks to `-s read-only`, `1` built-in `file_change` attempt blocked at exec-mode approval). Use `--brains` to check a comma-separated subset or `--json` for machine-readable output.
+
+### Run with real Claude or mixed Claude + Codex teams
 
 ```bash
 uv run elves run "Build a tiny Secret Santa wish-list web app where users can add and list wishes" --elves 2
-```
-
-Or read a UTF-8 task file (at most 20,000 characters) instead of passing inline text:
-
-```bash
 uv run elves run --task-file examples/secret-santa.md --elves 3
+uv run elves run "Build a multi-service workshop dashboard" --team claude:3,codex:3 --allow-contained
 ```
 
-Useful `run` options are `--repo <git-url>`, `--timeout <seconds>` (default `1200`), `--keep-alive <minutes>` (default `30`), and `--elves <1-10>` (default `3`). `--best-of <n>` is visible in the CLI but currently exits with an explanatory error for `n > 1` because safe orchestrator integration is not finished.
+Useful `run` options are `--elves <auto|1-19>` (default `auto`), `--team <spec>` (e.g. `claude:2,codex:2`, refusing disabled brains like `devin`/`pi` or contained brains unless `--allow-contained` is passed), `--santa claude`, `--allow-contained`, `--no-qa`, `--repo <git-url>`, `--timeout <seconds>` (default `1200`), and `--keep-alive <minutes>` (default `30`). `--best-of <n>` is visible in the CLI but currently exits with an explanatory error for `n > 1` because safe orchestrator integration is not finished.
 
 ### Inspect, report, and clean up
 
@@ -224,7 +235,8 @@ Elves is a hackathon demonstration, not a production orchestrator.
 - The planner is opinionated toward small Node/CommonJS/npm web applications listening on port 3000. `--repo` can seed an existing git repository, but does not make the planner language- or framework-agnostic.
 - `--mock` always uses the fixed tiny Node app plan; it demonstrates orchestration rather than solving arbitrary tasks.
 - File ownership is validated in the plan and emphasized in prompts, but it is not a per-file access-control mechanism inside a checkout.
-- `depends_on` exists in the data model, yet all elves currently start in parallel.
+- An elf team is capped at `19` concurrent sandboxes (leaving `1` of Archil's default `20` account sandboxes for Santa); larger `depends_on` task DAGs reuse those sandboxes across waves.
+- Only `claude` (`isolated`) and `codex` (`contained`, requiring explicit `--allow-contained`) are enabled as brains; other local CLIs (`devin`, `pi`, `agy`, `opencode`, `hermes`) remain disabled due to containment or API-key/credit billing policies.
 - `--best-of` is not user-available yet, even though the underlying fork/scoring helper exists.
 - Santa has at most two repair rounds; difficult conflicts or failing tests still fail the job.
 - Secret redaction is regex-based and incomplete for unknown, split, or encoded secret formats.
@@ -242,7 +254,7 @@ uv run pytest -q
 
 The quickstart verifier checks `.env.example`, CLI help for `init`, `bridge`, `cleanup`, `run`, `watch`, `jobs`, and `report`, README command coverage, and the offline tests. Live Archil tests are opt-in with `ELVES_LIVE_TESTS=1`.
 
-Additional details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md), and [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md).
+Additional details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/BRAINS.md](docs/BRAINS.md), [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md), and [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md).
 
 ## License
 
