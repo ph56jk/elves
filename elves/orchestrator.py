@@ -916,6 +916,7 @@ def _build_task_spec(
     brain_dir: str,
     brain_timeout: int,
     env_file: Path | None,
+    previous_failure: str | None = None,
 ) -> tuple[BrainSpec, list[Path]]:
     """Build one wave-specific brain invocation and return its temporary cleanup paths."""
     elves_bin = bridge_command() or str(Path(sys.executable).parent / "elves")
@@ -948,10 +949,11 @@ def _build_task_spec(
     if task_spec.depends_on:
         instructions += "\n\nPrerequisite tasks already completed and merged: " + ", ".join(task_spec.depends_on) + "."
     if attempt > 1:
+        why = f" The previous attempt failed: {redact_secrets(previous_failure)[:300]}." if previous_failure else ""
         instructions = (
-            f"This is retry attempt {attempt} for task {task_spec.id}. Continue from the existing git checkout: "
-            "read CONTRACT.md and inspect `git status` before editing; do not start over blindly.\n\n"
-            + instructions
+            f"This is retry attempt {attempt} for task {task_spec.id}.{why} Your checkout is a fresh branch from "
+            "the current main, so none of that attempt's work is in it: read CONTRACT.md, check `git log` and "
+            "`git status`, then do the whole task.\n\n" + instructions
         )
     peers = "\n".join(
         f"- {o.agent}: {o.title} (owns: {', '.join(o.owns)})" for o in plan.tasks if o.agent != slot
@@ -1207,6 +1209,7 @@ def _execute_task_waves(
                 brain_dir=brain_dir,
                 brain_timeout=brain_timeout,
                 env_file=env_file,
+                previous_failure=queue.failure_reasons[task_spec.id][-1] if attempt > 1 else None,
             )
             cleanup_paths.extend(cleanup)
             specs.append(spec)
