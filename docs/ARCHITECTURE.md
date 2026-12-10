@@ -1,6 +1,6 @@
 # Elves architecture
 
-Elves is a Python 3.12 command line program that turns one coding task into a small parallel team:
+Elves is a Python 3.12/3.13 command line program that turns one coding task into a small parallel team:
 
 - **Brains run on the laptop.** In real mode each brain is a non-interactive Claude Code process; in mock mode it is a deterministic Python process. Brains decide what to do, but they have no agent-invokable shell or file tool that acts on the laptop.
 - **Hands run in Archil sandboxes.** Every agent gets its own Linux sandbox. Shell commands, tests, file writes, git commits and the final application all execute there.
@@ -30,15 +30,21 @@ The important consequence is that the laptop orchestrates and thinks, while untr
 
 | Module | Role |
 |---|---|
-| `elves/cli.py` | Typer entry point. Provides `elves init`, `run`, `watch`, `jobs`, `report`, `cleanup`, and the internal `elves bridge` command. Loads `.env`, checks configuration, and prints the final app/report URLs. |
+| `elves/cli.py` | Typer entry point. Provides `elves init`, `run`, `watch`, `jobs`, `report`, `cleanup`, and the internal `elves bridge` command (full option list: [CLI reference](CLI.md)). Loads `.env`, checks configuration, and prints the final one-line job summary; the orchestrator prints the `App:`/`Report:` lines. |
 | `elves/orchestrator.py` | The job state machine. Creates and tracks sandboxes, seeds the repository, starts planning and worker brains, integrates branches, starts and verifies the app, publishes the report, and performs cleanup in a `finally` block. |
 | `elves/santa.py` | Santa's planning and repair logic. Defines the plan JSON schema, renders prompts, extracts Claude's structured output, validates ownership rules, retries one invalid plan, and runs Santa's repair brain. |
-| `elves/brain_runner.py` | Runs brain processes concurrently on the laptop. Builds exact Claude Code command lines, writes per-agent MCP configs, strips Anthropic token environment variables, checks the Claude login method, enforces timeouts/cancellation, retries the zero-tool startup flake once, and redacts stream logs. |
+| `elves/brain_runner.py` | Runs brain processes concurrently on the laptop. Builds exact Claude Code command lines, writes per-agent MCP configs, starts every brain with a minimal allowlisted environment (no Anthropic tokens, no `ARCHIL_*` variables, no unrelated local secrets), checks the Claude login method, enforces timeouts/cancellation, retries the zero-tool startup flake once, and redacts stream logs. |
 | `elves/bridge.py` | The MCP stdio server that is the agents' only tool interface. It exposes nine tools (`bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, `board_update`), implements them against the agent's sandbox or the shared disk, truncates large outputs, and writes per-tool audit events. stdout is reserved for MCP; operational logs go to stderr. |
 | `elves/mock_elf.py` | Deterministic Claude stand-in. It uses the real `BridgeCore` and real sandboxes, writes a fixed dependency-free Node application, runs tests, chats, commits and pushes. Mock mode exercises the whole infrastructure without LLM calls or Claude quota. |
 | `elves/workshop.py` | The shared-disk data layer. Owns job ids, object keys, JSON encoding/decoding, atomic one-file-per-chat-message writes, board state, append-only JSONL logs, results, and job listing. |
 | `elves/watch.py` | A Rich terminal dashboard for one job. It reads only the shared disk (metadata, board, chat and latest tool logs), so it can watch a run without attaching to any sandbox or brain process. |
-| `elves/report.py` | Builds `result/report.html`, a single self-contained escaped HTML page with inline CSS and no external assets, uploads it to the disk and creates a seven-day share link. |
+| `elves/report.py` | Builds `result/report.html`, a single self-contained escaped HTML page with inline CSS and no external assets, uploads it to the disk and creates a seven-day share link. Free-text fields are redacted with `public_text()`, and every URL (including the app URL) is rendered as plain text, never as a hyperlink. |
+| `elves/report_md.py`, `elves/report_styles.py` | The Markdown twin of the report (printed by `elves report <job> --markdown`, never published) and the report's inline CSS/header. |
+| `elves/watch_format.py` | Pure formatting helpers for `elves watch`: activity descriptions, status counts, progress and `@mention` highlighting. |
+| `elves/task_loader.py` | Resolves the task from the inline argument or `--task-file` (exactly one; UTF-8; at most 20,000 characters; stripped and non-empty). |
+| `elves/errors.py` | Turns exceptions into short, single-line, secret-redacted CLI messages with an actionable hint (`format_friendly_error()`). |
+| `elves/best_of.py` | A tested best-of-N helper that forks a sandbox with `sandbox.fork()` and scores candidates. It is **not wired into `elves run`**: `--best-of N` with N > 1 exits with an error. |
+| `elves/prompts/*.md` | The three prompt templates: `santa_plan.md` (planning), `elf_work.md` (each elf) and `santa_integrate.md` (repair rounds). |
 | `elves/archil_client.py` | Thin Archil SDK helpers: create/open the workshop disk, create labelled TTL-limited sandboxes, retry transient `exec` connection errors, redact secrets, expose ports as full URLs, stop/delete sandboxes, and clean up by label. |
 | `elves/config.py`, `elves/models.py` | Supporting configuration and pydantic schemas. `config.py` loads `.env` and updates only the `ELVES_DISK_ID=` line; `models.py` defines the plan, chat, board, log, metadata and result shapes. |
 
@@ -48,17 +54,17 @@ The orchestrator implements the phases below. Metadata statuses visible through 
 
 ### 1. INIT
 
-1. In real Claude mode, before any sandbox is created, `claude_login_method()` runs `claude auth status` with Anthropic token variables removed. The job is rejected unless Claude reports a `claude.ai` subscription login.
+1. In real Claude mode, before any sandbox is created, `claude_login_method()` runs `claude auth status` with the same minimal allowlisted environment used for brains (so Anthropic token variables are not visible to it). The job is rejected unless Claude reports `loggedIn` with `authMethod` `claude.ai`.
 2. The CLI settings are validated, an Archil client and the workshop disk are opened, and a unique job id is generated. Job ids look like `20261210-0830Z-build-a-tiny-node-app`; if the minute/slug already exists, `-2`, `-3`, ... is appended.
 3. `task.md` and initial `meta.json` are written to the disk.
 4. Santa's sandbox is created with labels `app=elves`, `job=<job_id>`, `agent=santa`, a mounted `/workshop` disk, `on_timeout=delete`, and an initial TTL of `max(1800, (keep_alive_minutes + 20) * 60)` seconds.
-5. Inside Santa's sandbox git is configured with a local `santa@elves.local` identity. If `--repo` was supplied, it is cloned as a bare repository; otherwise a new bare repository is created at `/workshop/jobs/<job_id>/repo.git`, `/work` is initialized, seeded with `README.md` and `.gitignore`, committed, and pushed to `main`.
+5. Inside Santa's sandbox git is configured with a local `santa@elves.local` identity. If `--repo` was supplied, it is cloned as a bare repository from inside Santa's sandbox (so local SSH keys and git credential helpers are not available), any URL userinfo is scrubbed from the stored `origin` URL, the main branch is taken from the bare repository's `HEAD` (it may be `master`), `/work` is cloned from it, and Santa's planning prompt receives the first 200 paths of `git ls-files`. Otherwise a new bare repository is created at `/workshop/jobs/<job_id>/repo.git`, `/work` is initialized, seeded with `README.md` and `.gitignore`, committed, and pushed to `main`.
 
 ### 2. PLAN
 
-- In `--mock` mode the plan is deterministic: a tiny Node HTTP API plus UI and optional independent extra modules.
-- In real mode `plan_with_santa()` invokes Claude Code with `--tools ""`, `--output-format json`, `--json-schema`, no MCP tools and the configured Santa model (`opus` by default). The prompt includes the task and the starting repository tree.
-- The answer is parsed through several possible Claude JSON envelopes, validated as a `WorkshopPlan`, and checked for exact elf assignments, unique task ids, non-overlapping ownership, valid relative paths, a sufficiently specific contract, valid port and non-empty start/test commands. Santa gets one corrective retry; a second invalid answer fails the job.
+- In `--mock` mode the plan is deterministic and ignores the task text (except in the plan summary): `elf-1` builds a tiny Node HTTP API, `elf-2` (if present) a wish-list UI, and every further elf a placeholder `src/extra_N.js` module.
+- In real mode `plan_with_santa()` invokes Claude Code with `--tools ""`, `--output-format json`, `--json-schema`, no MCP tools and the configured Santa model (`opus` by default). The prompt includes the task and the starting repository tree. Each planning call has a fixed 600 second timeout.
+- The answer is parsed through several possible Claude JSON envelopes, validated as a `WorkshopPlan`, and checked by `validate_plan()`: exactly one task per `elf-1` ... `elf-N`; unique task ids that are lowercase slugs of at most 48 characters; non-empty, relative, non-overlapping ownership (nobody may own `CONTRACT.md`, and in real planning exactly one elf must own `package.json`); a contract of at least 80 characters; a port in 1-65535; and non-empty, single-line, printable `install`, `test` and `start` commands. Santa gets one corrective retry. A timeout, an unparsable answer and a validation failure all count as a failed attempt, so a second failure of any kind fails the job (worst case about 2 x 600 seconds).
 - `plan.json` is written. Santa writes `CONTRACT.md` into `/work`, commits it and pushes it to the bare repository.
 - The plan is announced in chat, Santa's board entry is updated, and every elf receives a `queued` board entry.
 
@@ -85,11 +91,13 @@ claude -p <prompt> --tools "" --mcp-config <mcp-elf-N.json> --strict-mcp-config 
   --allowedTools "mcp__elves__*" --model sonnet --output-format stream-json --verbose
 ```
 
-The prompt tells the elf which files it owns, includes the full contract, requires chat/board updates, tests on its own branch, and a final `git push origin elf-N`. Built-in Claude tools are disabled; the only available tools are the nine MCP bridge tools. The MCP config starts `elves bridge --job ... --agent ... --sandbox ...`, so every tool call is bound to that elf's own sandbox.
+The prompt tells the elf which files it owns, includes the full contract, requires chat/board updates, tests on its own branch, and a final `git push origin elf-N`. Built-in Claude tools are disabled; the only available tools are the nine MCP bridge tools. The MCP config starts `<python-bin-dir>/elves bridge --job ... --agent ... --sandbox ... --cwd /work --env-file <absolute .env path>` (the `elves` executable next to the running Python interpreter, for example `.venv/bin/elves`), so every tool call is bound to that elf's own sandbox.
 
 Mock mode starts `python -m elves.mock_elf` instead. A mock elf deliberately uses the same bridge operations: read `CONTRACT.md`, write its files, run its tests, chat, commit and push.
 
-The brain runner captures stream-json, counts tool calls, redacts output, appends stream events to `logs/<agent>.jsonl`, enforces the per-brain timeout, supports cancellation, and retries once if Claude finished without calling any tool (a known first-run MCP startup flake). Any failed elf fails the job.
+Both the bridge and the mock elf run with the minimal brain environment, which keeps `ELVES_*` variables but drops every `ARCHIL_*` variable. They therefore read `ARCHIL_API_KEY` and `ARCHIL_REGION` **only from the `.env` file** passed with `--env-file`. Exported `ARCHIL_*` values override the file only in the top-level CLI process; a key that exists only in the shell, or an exported region that differs from `.env`, makes every bridge fail at startup.
+
+The brain runner captures stream-json, counts tool calls, redacts output, appends `tool_use` and final `result` stream events (with `kind="stream"`, which the reports do not show) to `logs/<agent>.jsonl`, enforces the per-brain timeout (default 1200 seconds per elf attempt), supports cancellation, and retries once with a fresh full timeout if Claude finished without calling any tool (a known first-run MCP startup flake). Any failed elf fails the whole job; there is no partial merge. Per-elf `exit_code`, `seconds`, `tool_calls`, `retries` and `error` are stored in `result/summary.json` under `elf_results`.
 
 ### 5. INTEGRATE
 
@@ -97,17 +105,19 @@ Integration happens in Santa's sandbox, in `/work`:
 
 1. `git fetch origin`.
 2. Santa records the commits on each `origin/elf-N` branch.
-3. Each elf branch is merged into the main branch with `git merge --no-ff`.
-4. If a merge conflicts in real mode, the orchestrator starts a Santa repair round. The repair brain is a Claude process whose MCP bridge is pointed at Santa's sandbox. It inspects the conflict, edits files, commits the resolution and reports in chat. The orchestrator verifies that no unmerged files remain.
-5. After all branches are merged, it runs the plan's `install` command and then its `test` command.
-6. Install/test failures also trigger Santa repair rounds in real mode. There are at most **two** repair rounds total (`MAX_HEAL_ROUNDS = 2`) across merge conflicts and test failures. Mock mode does not repair; it fails fast because its output is deterministic.
-7. When tests pass, Santa's integration commits are recorded and `main` is pushed back to the bare repository.
+3. Before each merge the orchestrator checks that `refs/remotes/origin/elf-N` exists; if an elf never pushed, the job fails with `elf-N did not push origin/elf-N; nothing to merge`.
+4. Each elf branch is merged into the main branch with `git merge --no-ff` and a shell-quoted message `Merge elf-N (<task id>)`.
+5. If a merge conflicts in real mode, the orchestrator starts a Santa repair round. A failed merge that leaves no merge in progress and no unmerged files is not a conflict and fails the job immediately. The repair brain is a Claude process (the Santa model, fixed 600 second timeout, retried once after zero tool calls) whose MCP bridge is pointed at Santa's sandbox. It inspects the conflict, edits files, commits the resolution and reports in chat. The orchestrator verifies that no unmerged files remain and commits a leftover `MERGE_HEAD` itself.
+6. After every merge the orchestrator requires a clean worktree (`git status --porcelain` empty) and that `origin/elf-N` is an ancestor of `HEAD`.
+7. After all branches are merged, it runs the plan's `install` command and then its `test` command (300 second timeout each).
+8. Install/test failures also trigger Santa repair rounds in real mode. There are at most **two** repair rounds total (`MAX_HEAL_ROUNDS = 2`) across merge conflicts and test failures. Mock mode does not repair; it fails fast because its output is deterministic. After a test repair round the worktree and current branch are **not** re-verified, so a repair that is not committed on `main` is not detected (see SECURITY.md, P1-2).
+9. When tests pass, Santa's integration commits are recorded and `main` is pushed back to the bare repository.
 
 ### 6. SHOWTIME
 
 1. The plan's `start` command is launched inside Santa's sandbox with `sandbox.run(...)` as a background process.
 2. The orchestrator probes `http://127.0.0.1:<port>/` from inside the sandbox in a loop of up to 25 attempts, sleeping one second between attempts. Any HTTP status below 500 counts as listening, because an API-only app may legitimately return 404 for `/`.
-3. For a positive `keep_alive` value (the CLI default is 30 minutes), the orchestrator attempts to shorten Santa's sandbox timeout to the requested demo lifetime and disconnects the process handle best-effort so the app keeps running after the CLI exits.
+3. For a positive `keep_alive` value (the CLI default is 30 minutes), the orchestrator calls `sandbox.set_timeout(keep_alive_minutes * 60)` best-effort (a failure only prints a warning) and disconnects the process handle so the app keeps running after the CLI exits. This happens after the local probe and before the port is exposed.
 4. `sandbox.expose_port(port)` returns a bare hostname; `expose_port_url()` normalizes it to `https://<hostname>`.
 5. Unless disabled by tests, the laptop performs an HTTP GET against the public URL with retries.
 6. The URL is stored in `meta.json`/the result, announced in chat and on the board, and the job status becomes `done`.
@@ -116,24 +126,46 @@ Integration happens in Santa's sandbox, in `/work`:
 
 Reporting is in the orchestrator's `finally` path, so success, failure and cancellation all attempt to leave a report:
 
-1. The current `summary.json` and final metadata are written.
+1. An interim `summary.json` and `meta.json` are written. Both are rewritten after cleanup (see CLEANUP).
 2. `publish_report()` reads task, metadata, plan, summary, board, chat and tool logs back from the disk.
 3. It renders a self-contained HTML report, writes it to `jobs/<id>/result/report.html`, creates a `disk.share(..., expires_in=604800)` URL (seven days), and stores that URL in both `meta.json` and `summary.json`.
 4. Report failure is non-fatal: cleanup still happens.
 
-`elves report <job>` can later rebuild the HTML from the disk and mint a fresh seven-day link.
+Because the report is rendered before cleanup, it never contains `report_s`, `total_s` or `remaining_sandboxes`, and its **Time** card (the duration up to the report) is shorter than the total that the CLI prints at the end. The reports show only bridge tool calls (`kind="tool"`); the per-elf `tool_calls` and `retries` counters are only in `summary.json`.
+
+`elves report <job>` can later rebuild the HTML from the disk and mint a fresh seven-day link; `elves report <job> --markdown` prints a Markdown version to the terminal without publishing anything.
 
 ### 8. CLEANUP
 
 Cleanup is deliberate and layered:
 
 - a cancel event is set so running brain processes terminate instead of waiting for their full timeout;
-- elf sandboxes are stopped and deleted in parallel;
+- elf sandboxes are stopped and deleted in parallel (`safe_delete_sandbox()` retries transient and `409`/conflict delete errors);
 - Santa's sandbox is also stopped and deleted, except after a successful run with positive `--keep-alive`, when it intentionally remains until Archil's timeout deletes it;
+- the job's labels are then reconciled: `cleanup_job_sandboxes()` lists every sandbox labelled `app=elves, job=<id>` (except a kept-alive Santa) and deletes it, in up to four rounds. This also catches sandboxes whose create response never reached the CLI. Any survivors are printed and recorded as `remaining_sandboxes` in `summary.json`;
 - final `summary.json` and `meta.json` are written after cleanup;
 - the temporary local MCP-config directory is removed;
 - SIGINT and SIGTERM both lead through the same `finally` cleanup path in the main thread;
 - every sandbox still has `on_timeout=delete` as the infrastructure-level safety net, and `elves cleanup` can delete anything left behind by selecting labels `app=elves` and optionally `job=<id>`.
+
+## Timeouts and lifetimes
+
+| What | Limit | Where it is set |
+|---|---|---|
+| `claude auth status` preflight | 30 s | `brain_runner.claude_login_method()` |
+| Santa planning call | 600 s per call, at most 2 calls | `santa.plan_with_santa()` |
+| Elf wait for `CONTRACT.md` in the bare repo | 40 polls, 1 s apart | `orchestrator._make_elf()` |
+| Elf brain | `--timeout` (default 1200 s) per attempt; one retry with a fresh timeout after zero tool calls | `cli.run`, `brain_runner.run_brain()` |
+| Santa repair brain | 600 s per round, at most 2 rounds (each can be retried once after zero tool calls) | `orchestrator._integrate()` |
+| Each merge / `install` / `test` command | 120 s / 300 s / 300 s | `orchestrator._integrate()` |
+| Bridge `bash` tool | 120 s by default; the agent may pass any value | `bridge.BridgeCore.bash()` |
+| App start probe | 25 attempts, 1 s apart | `orchestrator.run_job()` |
+| Public URL check | 6 tries, 2 s apart | `orchestrator.http_check()` |
+| Elf sandbox | 1800 s maximum TTL, fixed (does **not** follow `--timeout`) | `orchestrator._make_elf()` |
+| Santa sandbox | `max(1800, (keep_alive + 20) * 60)` s, then `set_timeout(keep_alive * 60)` once the app answers | `orchestrator.run_job()` |
+| Report share link | 604800 s (7 days) | `report.SHARE_SECONDS` |
+
+Keep `--timeout` well below 1800 seconds, because an elf whose sandbox reaches its TTL loses its tools mid-run. With the default 30-minute keep-alive, Santa's initial TTL is 50 minutes. A run that needs both planning attempts, a zero-tool elf retry and two repair rounds can take longer than that.
 
 ## Exact shared-disk layout
 
@@ -172,10 +204,10 @@ jobs/<id>/
 - `board/<agent>.json`: `agent`, `status`, `summary`, `updated_ms`, and optionally `task_id` and `title` when written by the orchestrator.
 - `chat/<ms>-<agent>.json`: `ts_ms`, `agent`, `message`, and a sorted unique `mentions` list extracted from `@name` tokens. A single object put is atomic, so there is no need for a mutable chat log file or locking. Timestamps are made strictly increasing per writer process.
 - `logs/<agent>.jsonl`: one JSON object per line with `ts_ms`, `agent`, `tool`, `duration_ms`, `ok`, `args` and optional `error`. Bridge audit entries omit `kind` (readers treat the pydantic default as `tool`); brain-runner stream entries explicitly use `kind="stream"`.
-- `result/summary.json`: final status/error, app/report URLs, test result, merged branches, conflicts, repair rounds, sandboxes used, commits by agent, per-step timings, elf brain results, duration and keep-alive setting. (`test_output` is kept in the in-memory `RunResult` but is not currently written to this object.)
+- `result/summary.json`: `status`, `error`, `app_url`, `tests_passed`, `merged_branches`, `merge_conflicts`, `heal_rounds` (repair rounds), `sandboxes_used`, `commits_by_agent`, `step_timings` (`init_s`, `plan_s`, `spawn_s`, `work_s`, `integrate_s`, `showtime_s`, `report_s`, `total_s`), `duration_seconds`, `keep_alive_minutes`, `elf_results` (per elf: `ok`, `exit_code`, `seconds`, `tool_calls`, `retries`, `error`), `remaining_sandboxes`, plus `report_url` and `report_generated_at` added by `publish_report()`. Santa's repair-brain results are not stored. (`test_output` is kept in the in-memory `RunResult` but is not currently written to this object.) No CLI command prints this object; read it through the Archil disk API.
 - `result/report.html`: rendered HTML report. It is derived only from disk state, so it can be regenerated after the processes and most sandboxes are gone.
 
-Nothing in `workshop.py` deletes old job objects; `elves jobs` intentionally lists legacy jobs even if they predate `meta.json`.
+Nothing in Elves deletes old job objects (there is no `elves rm`), so the workshop disk grows with every run; `elves jobs` intentionally lists legacy jobs even if they predate `meta.json`.
 
 ## Git synchronization through the shared disk
 
