@@ -138,6 +138,28 @@ These checks improve robustness. They are not a complete sandboxing policy by th
 11. **Generated code is not security-reviewed.** Install, test and start commands are model- or plan-controlled and run in the sandbox. Tests passing does not mean the application is secure, and cloned third-party repositories/dependencies are not scanned before execution.
 12. **The laptop trust boundary depends on process isolation weaknesses not being present.** Claude and bridge processes are local trusted code, but they handle untrusted text. A vulnerability in Claude Code, the MCP SDK, Python, or the terminal rendering path is outside Elves' threat model.
 
+## Known limitations and hardening roadmap
+
+Status as of 2026-12-10: checked against the current `main` branch and its git history. No P0, P1 or P2 implementation finding in [the code review](CODE_REVIEW.md) is fixed on `main` yet. The fixed review item is test gap 1: `tests/test_security_audit.py` now exists (commit `6d117b2`) and covers current boundary behavior offline. That is test coverage, not a vulnerability fix.
+
+The other P0 findings remain open on the currently merged code but are implementation hardening work rather than accepted limitations: shell-injection validation (P0-2), brain-environment inheritance (P0-3), credentials in `--repo` URLs (P0-4), and cleanup reconciliation (P0-6). They are not restated as roadmap items here.
+
+### Deliberately open in this phase
+
+1. **Whole-disk read-write mounts (P0-1).** Every sandbox still mounts the whole shared disk at `/workshop` with write access. A malicious or mistaken elf can read or modify every job on that disk, not only its own checkout. Roadmap: mount only a per-job subdirectory or per-job disk, and minimize the mutable shared filesystem.
+2. **Prompt injection from `--repo` content.** A cloned repository can contain text that a model mistakes for instructions. Even with correct shell quoting, repository content is adversarial model input and can influence file choices, chat messages, test interpretation and repair behavior. Roadmap: treat repository text explicitly as data in prompts, separate trusted orchestrator instructions from repository content, and avoid letting model output expand its own privileges.
+3. **Public report redaction is incomplete (P0-5).** HTML escaping is present, but escaping is not redaction. Chat, board summaries, plans, contracts, errors and command previews can still be copied verbatim into a report shared through a bearer URL, and the regex redactor recognizes only a few token shapes. Roadmap: redact free text at write and render boundaries, use a vetted secret scanner, consider making public sharing opt-in, and consider omitting raw chat/logs from public reports.
+
+### Open P1 and P2 leftovers
+
+- **Integration verification (P1-1, P1-2):** missing elf branches can still be misread as successful merges, and Santa's branch, committed state and clean worktree are not verified after repair.
+- **Process and shared-state concurrency (P1-3 through P1-6):** brain completion still depends on stdout EOF without process-group cleanup; chat keys/cursors are timestamp-based across processes; bridge and stream writers append to the same JSONL object; job id reservation remains check-then-act.
+- **Lifecycle and resource controls (P1-7 through P1-9, P1-12):** elf TTL does not follow `--timeout`, ambiguous non-idempotent commands can be retried, keep-alive shortening failure is only a warning, and tool inputs/output collection remain effectively unbounded.
+- **Validation and persistence (P1-10, P1-11):** the promised exactly-one-`package.json`-owner rule is not enforced, and important metadata/result/log write failures can still be swallowed.
+- **Lower-risk hardening (P2-1 through P2-7):** MCP config files are not explicitly written mode `0600`; `.env` rewrite lacks `O_EXCL`/fsync and permission warnings; CLI timeout/keep-alive values are unbounded; report summary data is not defensively typed; some CLI exception paths print raw details; executable discovery assumes a virtualenv layout; corrupt shared objects are silently omitted rather than surfaced.
+
+These are accepted hackathon-phase limitations, not assurances of safety. The P0 items should be fixed before Elves is used with sensitive repositories, secrets, or production data.
+
 ## Practical safe-use guidance
 
 - Run Elves only for workloads appropriate for a hackathon/demo single-user trust model.
