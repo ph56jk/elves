@@ -46,7 +46,7 @@ The bridge exposed to a brain has no local-shell tool. Its tools are implemented
 - `read_file`, `write_file` and `edit_file` move bytes with `sandbox.files.download_file` and `upload_file` through local temporary files as data. `edit_file` performs a string replacement locally, but the bytes are not executed;
 - chat, board and log operations use the Archil disk object API.
 
-Real-mode Claude brains are started with `--tools ""`, `--strict-mcp-config` and `--allowedTools "mcp__elves__*"`. That disables Claude Code's built-in local tools and restricts the process to the MCP server configured by Elves. The brain process itself and the bridge process do run on the laptop, but they are trusted orchestration code; the commands and file payloads they relay execute only in sandboxes.
+Real-mode Claude brains are started with `--tools ""`, `--strict-mcp-config` and `--allowedTools "mcp__elves__*"`. That disables Claude Code's built-in local tools and restricts the process to the MCP server configured by Elves. Santa's planning call reads untrusted text (the task and a `--repo` file tree), so it runs with `--tools ""`, `--strict-mcp-config` and an empty MCP config from a fresh temporary directory: it gets no tools at all, and none of the user's own MCP servers, connectors or project settings from the current directory. The brain process itself and the bridge process do run on the laptop, but they are trusted orchestration code; the commands and file payloads they relay execute only in sandboxes.
 
 Mock mode follows the same rule: the mock process is local Python code, but every command it asks for is executed through `BridgeCore` in its sandbox.
 
