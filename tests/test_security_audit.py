@@ -397,3 +397,29 @@ def test_report_does_not_turn_javascript_urls_into_links():
     assert 'href="javascript:' not in html
     assert '<a href="javascript:evil"' not in html
     assert "javascript:evil" in html
+
+
+# --------------------------------------------------------------------------- containment for every path tool
+
+ESCAPING_PATHS = ["..", "../secret.txt", "../../etc/passwd", "src/../../tmp/x", "./../work-evil/x"]
+PATH_TOOLS = {
+    "read_file": lambda core, path: core.read_file(path),
+    "write_file": lambda core, path: core.write_file(path, "pwned"),
+    "edit_file": lambda core, path: core.edit_file(path, "a", "b"),
+    "list_files": lambda core, path: core.list_files(path),
+    "grep": lambda core, path: core.grep("password", path),
+}
+
+
+@pytest.mark.parametrize("path", ESCAPING_PATHS)
+@pytest.mark.parametrize("tool", list(PATH_TOOLS))
+def test_every_path_tool_rejects_relative_escapes_before_touching_the_sandbox(isolated_bridge, tool, path):
+    out = PATH_TOOLS[tool](isolated_bridge.core, path)
+
+    assert out.startswith("ERROR:") and "outside the allowed working roots" in out
+    assert isolated_bridge.sandbox.files.remote_reads == []
+    assert isolated_bridge.sandbox.files.remote_writes == []
+    assert isolated_bridge.sandbox.exec_calls == []  # not even a listing helper or symlink scan ran
+    raw = isolated_bridge.disk.store["jobs/security-job/logs/elf-1.jsonl"].decode("utf-8")
+    (entry,) = [json.loads(line) for line in raw.splitlines()]
+    assert entry["tool"] == tool and entry["ok"] is False
