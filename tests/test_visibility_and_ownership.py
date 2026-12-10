@@ -125,8 +125,9 @@ def test_watch_shows_short_sandbox_ids_and_live_done_state():
     console = Console(file=io.StringIO(), force_terminal=False, width=160, color_system=None)
     console.print(render_watch_view(snap))
     out = console.file.getvalue()
-    assert "01a2600f-aaa (live)" in out
-    assert "01a2600f-ccc (done)" in out
+    # long time-ordered ids share their first characters: the short form keeps the prefix and the unique tail
+    assert "01a2600f…bbbb (live)" in out
+    assert "01a2600f…dddd (done)" in out
 
 
 def test_render_disk_tree_and_cli_ps_and_disk_commands(monkeypatch):

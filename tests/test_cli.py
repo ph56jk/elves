@@ -334,7 +334,7 @@ def test_watch_once_renders_one_frame_from_the_seeded_disk(runner, tmp_path, mon
         "https://app.invalid",
         "elf-1",
         "api ready",
-        "bash(npm test) 120ms",
+        "✓ done",  # 80 columns: a finished elf shows its own summary ("api ready") rather than its last tool call
         "hello @elf-2",
     ):
         assert needle in result.output

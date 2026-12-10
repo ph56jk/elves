@@ -91,7 +91,17 @@ from .qa import (
     render_qa_prompt,
 )
 from .report import publish_report
-from .report_visuals import parse_test_counts
+from .report_visuals import format_test_counts, parse_test_counts
+from .run_progress import (
+    heartbeat,
+    print_detail,
+    print_phase,
+    print_step,
+    print_warning,
+    route_library_logs,
+    wave_finished_text,
+    wave_started_text,
+)
 from .santa import (  # noqa: F401
     PlanningError,
     heal_with_santa,
@@ -101,6 +111,7 @@ from .santa import (  # noqa: F401
 )
 from .scheduler import TaskQueue, brain_batches
 from .term import safe_text
+from .watch_format import BAD_STYLE, MUTED_STYLE, OK_STYLE, WARN_STYLE, dag_levels
 from .workshop import (
     post_chat,
     read_result,
@@ -246,6 +257,7 @@ class _Run:
         self.cancel = threading.Event()
         # Labels every sandbox of this process, so the final cleanup never touches another run's sandboxes.
         self.token = secrets.token_hex(4)
+        self.started = time.monotonic()
 
     def record_start(self, agent: str, sandbox: Any, started_ms: int, max_ttl_seconds: int) -> None:
         """Remember when a sandbox was requested (billing starts there) for the cost estimate."""
@@ -278,7 +290,10 @@ class _Run:
         self.record_start(agent, sandbox, _now_ms() if started_ms is None else started_ms, max_ttl_seconds)
 
     def stage(self, text: str) -> None:
-        self.console.print(f"[bold cyan]>>[/bold cyan] {text}")
+        print_step(self.console, text)
+
+    def phase(self, name: str) -> None:
+        print_phase(self.console, name, time.monotonic() - self.started)
 
     def delete_elves(self) -> list[str]:
         with self._lock:
@@ -876,7 +891,7 @@ def _spawn_elves_via_fork(
             except BaseException:
                 run.cancel.set()
                 run.console.print(
-                    "[yellow]Stopping: waiting for the forked elf sandboxes to finish so they can be deleted...[/yellow]"
+                    f"[{WARN_STYLE}]Stopping: waiting for the forked elf sandboxes to finish so they can be deleted...[/]"
                 )
                 raise
         if errors:
@@ -903,7 +918,7 @@ def _start_dashboard(run: _Run, *, interval: float) -> tuple[LiveDashboard | Non
             Text(
                 f"live dashboard unavailable ({type(exc).__name__}: {redact_secrets(str(exc))[:200]}); "
                 "the job continues without it",
-                style="yellow",
+                style=WARN_STYLE,
             ),
             soft_wrap=True,
         )
@@ -1259,6 +1274,23 @@ def _merge_intermediate_branches(
     return sha if head.exit_code == 0 and re.fullmatch(r"[0-9a-f]{7,40}", sha) else ""
 
 
+def _publish_wave(run: _Run, meta: JobMetadata, queue: TaskQueue, wave: int) -> dict[str, Any]:
+    """Record scheduler progress in meta.json (``elves watch`` draws the DAG from it). Best effort."""
+    summary = queue.summary()
+    meta.wave = wave
+    meta.task_states = {
+        task_id: state
+        for state in ("pending", "running", "completed", "failed", "blocked")
+        for task_id in summary[f"{state}_tasks"]
+    }
+    meta.sandboxes = run.usage_list()
+    try:
+        write_job_meta(run.disk, meta)
+    except Exception:
+        pass
+    return summary
+
+
 def _execute_task_waves(
     run: _Run,
     plan: WorkshopPlan,
@@ -1290,6 +1322,7 @@ def _execute_task_waves(
     expected_main_sha = ""
     task_by_id = {task.id: task for task in plan.tasks}
     max_brains = getattr(run.settings, "elves_max_brains", 8)
+    wave_num = 0
 
     while not queue.is_finished():
         wave = queue.assign_wave(slots, agent_brains, available_brains, legacy_branches=simple_first_wave)
@@ -1353,6 +1386,10 @@ def _execute_task_waves(
 
         if not assignments:
             raise OrchestratorError("task scheduler could not assign any ready task to an elf sandbox")
+        wave_num += 1
+        wave_started = time.monotonic()
+        progress = _publish_wave(run, meta, queue, wave_num)
+        print_detail(run.console, wave_started_text(wave_num, assignments, int(progress["pending"])))
 
         try:
             brain_results = _call_run_brains_parallel(specs, run.disk, run.job_id, run.cancel, max_brains)
@@ -1454,11 +1491,23 @@ def _execute_task_waves(
                     brain=brain_kind,
                 )
 
+        progress = _publish_wave(run, meta, queue, wave_num)
+        print_detail(
+            run.console,
+            wave_finished_text(
+                wave_num,
+                time.monotonic() - wave_started,
+                pushed=len(wave_completed),
+                retrying=len(assignments) - len(wave_completed) - len(final_failures),
+                failed=len(final_failures),
+                done=int(progress["completed"]),
+                total=int(progress["total"]),
+            ),
+        )
         if final_failures:
             # Continue no further (and merge nothing more: the run fails, so a merge would only waste time
             # and could hide this error behind a merge error). Dependents are already blocked by the queue.
             raise OrchestratorError("elves failed: " + "; ".join(final_failures))
-
         completed_ids = {task_id for _, _, task_id in wave_completed}
         feeds_pending = any(
             dependency in completed_ids
@@ -1807,13 +1856,11 @@ def _run_qa_loop(
             attributed = attribute_findings(report, plan)
         except Exception as exc:
             # QA output is shaped by the agent-built app: print it literally (no markup, no escape sequences).
-            console.print(
-                safe_text(
-                    f"QA round {round_num} could not produce a report: {type(exc).__name__}: {redact_secrets(str(exc))}",
-                    style="yellow",
-                ),
-                soft_wrap=True,
+            print_warning(
+                console,
+                f"QA round {round_num} could not produce a report: {type(exc).__name__}: {redact_secrets(str(exc))}",
             )
+            break
             break
 
         if attributed.passed and qa_rounds_data:
@@ -1879,7 +1926,8 @@ def _run_qa_loop(
                 effort=getattr(run.settings, "elves_santa_effort", None),
             )
             if not repair.ok:
-                console.print(safe_text(f"QA repair failed: {repair.error}", style="yellow"), soft_wrap=True)
+                print_warning(console, f"QA repair failed: {repair.error}")
+                break
                 break
             install = exec_with_retry(run.santa, plan.integration.install, cwd=WORK, timeout_seconds=300)
             tested = (
@@ -1888,7 +1936,7 @@ def _run_qa_loop(
                 else install
             )
             if install.exit_code != 0 or tested.exit_code != 0:
-                console.print("[yellow]QA repair left the integration tests failing[/yellow]")
+                print_warning(console, "QA repair left the integration tests failing")
                 break
             _sh(run.santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push QA repair")
             _export_bundle(run, result, console, when=" after the QA repairs")  # `elves pull` gets repaired code
@@ -1907,7 +1955,7 @@ def _run_qa_loop(
                 pass
             app_proc = run.santa.run(plan.integration.start, cwd=WORK)
             if not _wait_for_app(run.santa, port):
-                console.print("[yellow]the app did not restart after the QA repair[/yellow]")
+                print_warning(console, "the app did not restart after the QA repair")
                 break
             url = expose_port_url(run.santa, port)
             result.app_url = url
@@ -1917,21 +1965,15 @@ def _run_qa_loop(
                 status, body = http_check(url, tries=2, delay=0.5)
                 reachable = status is not None
                 if not reachable:
-                    console.print(
-                        safe_text(f"repaired app URL is not reachable: {redact_secrets(body)}", style="yellow"),
-                        soft_wrap=True,
-                    )
+                    print_warning(console, f"repaired app URL is not reachable: {redact_secrets(body)}")
             if reachable:
                 for finding in entry["findings"]:
                     finding["repaired"] = QA_FIX_UNVERIFIED  # True once the next QA round passes
         except Exception as exc:
-            console.print(
-                safe_text(
-                    f"QA repair round failed cleanly: {type(exc).__name__}: {redact_secrets(str(exc))}",
-                    style="yellow",
-                ),
-                soft_wrap=True,
+            print_warning(
+                console, f"QA repair round failed cleanly: {type(exc).__name__}: {redact_secrets(str(exc))}"
             )
+            break
             break
     return app_proc
 
@@ -2016,7 +2058,7 @@ def run_job(
     live: LiveDashboard | None = None
     keep_santa = False
     remaining_sandbox_ids: list[str] = []
-    qa_rounds_data: list[dict[str, Any]] = []
+    qa_rounds_data: list[dict[str, Any]] = result.qa_rounds  # the summary box reads them from the result
     contained_dir_checks: list[dict[str, Any]] = []
     brain_dir = tempfile.mkdtemp(prefix="elves-brains-")
     mark = {"t": time.monotonic()}
@@ -2082,13 +2124,16 @@ def run_job(
             },
         }
 
+    restore_logs = route_library_logs(console)
     previous_term = None
     in_main = threading.current_thread() is threading.main_thread()
     if in_main:
         previous_term = signal.signal(signal.SIGTERM, _raise_interrupt)
     try:
         # 1. INIT JOB
+        run.phase("INIT")
         run.stage(f"Job [bold]{job_id}[/bold] ({'mock' if mock else 'Claude'}): creating Santa's sandbox")
+        print_detail(console, f"follow along in another terminal: uv run elves watch {job_id}", style=MUTED_STYLE)
         write_task(disk, job_id, task)
         set_status("starting")
         # The children (bridge, mock elf) read the settings this process resolved, not just the user's .env file.
@@ -2120,7 +2165,7 @@ def run_job(
         if dashboard:
             result.dashboard_url = meta.dashboard_url = dashboard
             set_status("starting")
-            console.print(f"[bold cyan]>>[/bold cyan] Live dashboard: [bold]{dashboard}[/bold]", soft_wrap=True)
+            run.stage(f"Live dashboard: [bold]{escape(dashboard)}[/bold]")
         if repo_url:
             _sh(run.santa, f"git clone -q --bare {shlex.quote(repo_url)} {shlex.quote(repo)}", timeout=300, what="clone --repo")
             scrubbed_url = redact_url_userinfo(repo_url)
@@ -2152,13 +2197,14 @@ def run_job(
         lap("init_s")
 
         # 2. PLAN
+        run.phase("PLAN")
         set_status("planning")
         planner_count: int | str = elves_count if elves_count is not None else "auto"
         if mock:
             console.print(
                 Text(
                     "Note: --mock ignores your task text and builds the fixed demo wish-list app on real Archil sandboxes.",
-                    style="yellow",
+                    style=WARN_STYLE,
                 ),
                 soft_wrap=True,
             )
@@ -2197,15 +2243,16 @@ def run_job(
                 pass
             stop_heartbeat = _start_plan_heartbeat(disk, job_id, interval=PLAN_HEARTBEAT_SECONDS)
             try:
-                plan = _call_plan_with_santa(
-                    task,
-                    repo_tree,
-                    planner_count,
-                    settings.elves_santa_model,
-                    effort=santa_effort,
-                    on_attempt=record_attempt,
-                    require_handoff=True,
-                )
+                with heartbeat(console, "Santa is planning"):
+                    plan = _call_plan_with_santa(
+                        task,
+                        repo_tree,
+                        planner_count,
+                        settings.elves_santa_model,
+                        effort=santa_effort,
+                        on_attempt=record_attempt,
+                        require_handoff=True,
+                    )
             finally:
                 stop_heartbeat()
 
@@ -2230,7 +2277,14 @@ def run_job(
         meta.contained_brains = list(contained_brains)
         set_status("planning")
         for warning in check_brain_concurrency(elves_count, getattr(settings, "elves_max_brains", 8)):
-            console.print(f"[yellow]{warning}[/yellow]")
+            print_warning(console, warning)
+        depth = len(dag_levels(plan.tasks))
+        print_detail(
+            console,
+            f"plan: {len(plan.tasks)} task{'s' if len(plan.tasks) != 1 else ''} for {elves_count} "
+            f"el{'ves' if elves_count != 1 else 'f'}, {depth} dependency level{'s' if depth != 1 else ''}: "
+            + " ".join(plan.summary.split())[:160],
+        )
 
         result.sandboxes_used = 1 + elves_count
         write_plan(disk, job_id, plan)
@@ -2275,6 +2329,7 @@ def run_job(
         lap("plan_s")
 
         # 3. SPAWN (parallel): prefer Santa fork when supported, else fall back to fresh sandboxes.
+        run.phase("SPAWN")
         set_status("spawning")
         slot_names = list(agent_brains)
         elf_ttl = elf_ttl_seconds(brain_timeout)
@@ -2298,7 +2353,7 @@ def run_job(
                     safe_text(
                         f"Fork spawn unavailable ({type(exc).__name__}: {redact_secrets(str(exc))[:160]}); "
                         "falling back to fresh sandboxes.",
-                        style="yellow",
+                        style=WARN_STYLE,
                     ),
                     soft_wrap=True,
                 )
@@ -2319,8 +2374,8 @@ def run_job(
                 except BaseException:
                     run.cancel.set()  # Ctrl+C: _make_elf stops between its setup steps
                     console.print(
-                        "[yellow]Stopping: waiting for the elf sandboxes being set up right now, so they can be "
-                        "deleted...[/yellow]"
+                        f"[{WARN_STYLE}]Stopping: waiting for the elf sandboxes being set up right now, so they can be "
+                        "deleted...[/]"
                     )
                     raise
             if errors:
@@ -2328,6 +2383,7 @@ def run_job(
         lap("spawn_s")
 
         # 4. WORK (dependency-aware waves)
+        run.phase("WORK")
         set_status("working")
         counts: dict[str, int] = {}
         for brain_name in agent_brains.values():
@@ -2358,6 +2414,7 @@ def run_job(
         lap("work_s")
 
         # 5. INTEGRATE
+        run.phase("INTEGRATE")
         set_status("integrating")
         run.stage("Santa is merging the elf branches")
         _integrate(
@@ -2372,6 +2429,14 @@ def run_job(
             premerged_branches=premerged_branches,
         )
         meta.tests_passed = result.tests_passed
+        counts_text = format_test_counts(result.test_counts)
+        print_detail(
+            console,
+            f"merged {len(result.merged_branches)} branch{'es' if len(result.merged_branches) != 1 else ''}; tests "
+            + ("passed" if result.tests_passed else "FAILED")
+            + (f" ({counts_text})" if counts_text else ""),
+            style=OK_STYLE if result.tests_passed else BAD_STYLE,
+        )
         post_chat(
             disk,
             job_id,
@@ -2384,6 +2449,7 @@ def run_job(
         lap("integrate_s")
 
         # 6. SHOWTIME
+        run.phase("SHOWTIME & QA")
         set_status("showtime")
         run.stage("Starting the app")
         app_proc = run.santa.run(plan.integration.start, cwd=WORK)
@@ -2398,6 +2464,7 @@ def run_job(
             if status is None:
                 raise OrchestratorError(f"public URL {url} not reachable: {body}")
         post_chat(disk, job_id, "santa", f"The app is live at {url}")
+        print_detail(console, f"app is live: {url}", style=OK_STYLE)
         update_board(disk, job_id, "santa", "done", f"app live at {url}")
         if enable_qa and verify_url and result.app_url and (not mock or qa_runner is not None):
             app_proc = _run_qa_loop(
@@ -2419,7 +2486,7 @@ def run_job(
             try:
                 run.santa.set_timeout(keep_alive_minutes * 60)
             except Exception as exc:
-                console.print(f"[yellow]could not shorten Santa's timeout: {escape(str(exc))}[/yellow]")
+                print_warning(console, f"could not shorten Santa's timeout: {exc}")
             try:
                 app_proc.disconnect()
             except Exception:
@@ -2437,7 +2504,7 @@ def run_job(
             Text(
                 f"Cancelled. Deleting the sandboxes of job {job_id} (if you quit before this finishes, run "
                 f"`uv run elves cleanup --job {job_id}`)...",
-                style="yellow",
+                style=WARN_STYLE,
             ),
             soft_wrap=True,
         )
@@ -2450,12 +2517,12 @@ def run_job(
         message, hint = format_friendly_error(exc)
         console.print(safe_text(f"Job {job_id} failed. {message}", style="red"), soft_wrap=True)  # may quote agent output
         if hint:
-            console.print(safe_text(f"Hint: {hint}", style="yellow"), soft_wrap=True)
+            console.print(safe_text(f"Hint: {hint}", style=WARN_STYLE), soft_wrap=True)
         return result
     finally:
         run.cancel.set()
         restore_sigint = (
-            guard_cleanup_from_ctrl_c(job_id, lambda text: console.print(Text(text, style="yellow"), soft_wrap=True))
+            guard_cleanup_from_ctrl_c(job_id, lambda text: console.print(Text(text, style=WARN_STYLE), soft_wrap=True))
             if in_main
             else None
         )
@@ -2487,7 +2554,7 @@ def run_job(
                         Text(
                             f"Could not check this job's sandboxes ({type(exc).__name__}: {exc}). Some may still be "
                             f"running until their Archil TTL ends; run `{cleanup_command}` when the network is back.",
-                            style="yellow",
+                            style=WARN_STYLE,
                         ),
                         soft_wrap=True,
                     )
@@ -2500,7 +2567,7 @@ def run_job(
                         "Could not delete sandbox(es) "
                         + ", ".join(remaining_sandbox_ids)
                         + f"; their Archil TTLs still apply. Run `{cleanup_command}` to retry.",
-                        style="yellow",
+                        style=WARN_STYLE,
                     ),
                     soft_wrap=True,
                 )
@@ -2516,10 +2583,10 @@ def run_job(
                 result.step_timings["report_s"] = round(time.monotonic() - report_started, 1)
                 meta.report_url = result.report_url
             except KeyboardInterrupt:  # a second Ctrl+C / SIGTERM skips the report, never the sandbox cleanup
-                console.print("[yellow]Report skipped; sandboxes already cleaned up.[/yellow]")
+                print_warning(console, "Report skipped; sandboxes already cleaned up.")
             except Exception as exc:  # the report is a bonus: never block cleanup
                 console.print(
-                    Text(f"could not publish the report: {type(exc).__name__}: {exc}", style="yellow"), soft_wrap=True
+                    Text(f"could not publish the report: {type(exc).__name__}: {exc}", style=WARN_STYLE), soft_wrap=True
                 )
             result.duration_seconds = round(time.monotonic() - started, 1)
             result.step_timings["total_s"] = result.duration_seconds
@@ -2530,16 +2597,17 @@ def run_job(
                 pass
             if live is not None and not live.finish():  # the dashboard now shows the final report
                 console.print(
-                    Text(f"could not write the final dashboard page: {live.last_error}", style="yellow"),
+                    Text(f"could not write the final dashboard page: {live.last_error}", style=WARN_STYLE),
                     soft_wrap=True,
                 )
             shutil.rmtree(brain_dir, ignore_errors=True)
             if result.status == "done" and not keep_santa and not santa_deleted:
-                console.print(f"Santa's sandbox could not be deleted; run `{cleanup_command}`.")
+                print_warning(console, f"Santa's sandbox could not be deleted; run `{cleanup_command}`.")
             # App, dashboard and report links, time and cost are printed by `elves run` in its summary box.
-            console.print(f"Cleaned up {len(deleted)} elf sandbox(es){' and Santa' if santa_deleted else ''}.")
+            console.print(Text(f"Cleaned up {len(deleted)} elf sandbox(es){' and Santa' if santa_deleted else ''}."))
         finally:
             if restore_sigint is not None:
                 restore_sigint()
             if in_main and previous_term is not None:
                 signal.signal(signal.SIGTERM, previous_term)
+            restore_logs()

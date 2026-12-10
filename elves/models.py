@@ -92,6 +92,8 @@ class JobMetadata(BaseModel):
     contained_brains: list[str] = Field(default_factory=list)
     dashboard_url: str | None = None
     sandboxes: list[SandboxUsage] = Field(default_factory=list)
+    wave: int = 0  # the scheduler wave the elves are working on (1-based); 0 before the WORK phase
+    task_states: dict[str, str] = Field(default_factory=dict)  # task id -> pending|running|completed|failed|blocked
 
 
 class RunResult(BaseModel):
@@ -123,3 +125,4 @@ class RunResult(BaseModel):
     cost_usd: float | None = None
     keep_alive_cost_usd: float = 0.0
     sandbox_minutes: float = 0.0
+    qa_rounds: list[dict[str, Any]] = Field(default_factory=list)  # one entry per QA elf round, as in summary.json

@@ -45,11 +45,11 @@ Hands a task to Santa and a team of elves. Pass the task either inline or with `
 | `--timeout SECONDS` | `1200` | Per-attempt timeout for each elf brain (elf sandbox TTL scales via `elf_ttl_seconds(timeout)`). Planning and repair calls have their own fixed 600-second timeouts. |
 | `--env-file PATH` | `.env` | The `.env` file to read for configuration. |
 
-At the start of the run, the CLI prints the job id and `>> Live dashboard: https://...`. At the end, `elves run` prints the "Elves run summary" box (`Status`, `App`, `Dashboard`, `Report`, `Time`, `Cost`, and `Stays up`).
+At the start of the run, the CLI prints the job id and `>> Live dashboard: https://...`. Each of the six phases gets a numbered header (`4/6 WORK · 2m 05s`) followed by short detail lines: the plan, each scheduler wave, the merge and test result, and the app URL. While Santa plans, a spinner (or, in logs, a line every 30 seconds) shows the elapsed time. At the end, `elves run` prints the "Elves run summary" box (`Status`, `QA`, `App`, `Dashboard`, `Report`, `Time`, `Phases`, `Cost`, `Stays up`, and a QR code of the app on interactive terminals).
 
 ## `elves watch JOB`
 
-Shows a live view of one job: the header, the board with each agent's latest tool call, and the last 12 chat messages. It reads only the shared disk.
+Shows a live view of one job, read only from the shared disk: a header (task, status, phase strip, wave and task-DAG progress, QA status, cost, URLs), one row per agent (brain badge, sandbox id, status, what it is doing now and its latest tool call, with calls still running marked), and the latest chat messages. At 140 columns or more the board adds task, summary and call-count columns; at 80 columns it stays compact, and with many agents it folds finished rows into one line so the frame fits the terminal (19 elves fit in 24 rows). Colours keep 3:1 contrast on light and dark terminals, and the status glyphs fall back to ASCII on legacy encodings.
 
 | Option | Default | Meaning |
 |---|---|---|

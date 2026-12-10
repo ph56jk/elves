@@ -1,18 +1,166 @@
-"""Pure formatting helpers for the ``elves watch`` live view."""
+"""Pure formatting helpers for the ``elves watch`` live view (and the ``elves run`` progress lines).
+
+Colours: every colour below comes from the fixed xterm-256 cube (themes rarely remap it, unlike the 16 ANSI
+colours) and keeps at least 3:1 contrast on a black *and* on a white background, so the view reads the same in
+light and dark terminals. Nothing relies on colour alone: statuses also carry a glyph and a word.
+"""
 
 from __future__ import annotations
 
 import math
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Any
 
 from rich.text import Text
 
-from .models import BoardEntry, LogEvent
+from .models import BoardEntry, ChatMessage, LogEvent, TaskSpec
 
 ACTIVITY_ARG_MAX_CHARS = 48
+
+# Agent name colours, cycled in elf order (contrast on black / white: all >= 4.0:1 except color(27), 4.1 / 5.2).
+AGENT_COLORS = (
+    "color(31)",  # #0087af blue-teal
+    "color(28)",  # #008700 green
+    "color(130)",  # #af5f00 brown-orange
+    "color(98)",  # #875fd7 violet
+    "color(162)",  # #d70087 pink
+    "color(30)",  # #008787 teal
+    "color(63)",  # #5f5fff indigo
+    "color(64)",  # #5f8700 olive
+    "color(131)",  # #af5f5f rose
+    "color(133)",  # #af5faf orchid
+    "color(27)",  # #005fff blue
+    "color(163)",  # #d700af magenta
+)
+SANTA_STYLE = "bold color(160)"  # #d70000
+OK_STYLE = "bold color(28)"  # #008700
+ACTIVE_STYLE = "bold color(32)"  # #0087d7
+BAD_STYLE = "bold color(160)"
+WARN_STYLE = "color(166)"  # #d75f00, used instead of yellow, which vanishes on white backgrounds
+LINK_STYLE = "color(31)"
+LABEL_STYLE = "bold"
+MUTED_STYLE = "dim"
+
+STATUS_STYLES = {
+    "queued": MUTED_STYLE,
+    "pending": MUTED_STYLE,
+    "starting": ACTIVE_STYLE,
+    "running": ACTIVE_STYLE,
+    "planning": ACTIVE_STYLE,
+    "spawning": ACTIVE_STYLE,
+    "working": ACTIVE_STYLE,
+    "integrating": ACTIVE_STYLE,
+    "showtime": ACTIVE_STYLE,
+    "done": OK_STYLE,
+    "completed": OK_STYLE,
+    "passed": OK_STYLE,
+    "failed": BAD_STYLE,
+    "blocked": WARN_STYLE,
+    "cancelled": WARN_STYLE,
+}
+ACTIVE_STATUSES = frozenset({"starting", "running", "planning", "spawning", "working", "integrating", "showtime"})
+
+
+@dataclass(frozen=True)
+class Glyphs:
+    """Status marks; ``ASCII_GLYPHS`` is used when the terminal encoding cannot draw the Unicode ones."""
+
+    done: str
+    active: str
+    waiting: str
+    failed: str
+    blocked: str
+    other: str
+    arrow: str
+    ellipsis: str
+
+    def status(self, status: str | None) -> str:
+        status = (status or "").lower()
+        if status in {"done", "completed", "passed"}:
+            return self.done
+        if status in ACTIVE_STATUSES:
+            return self.active
+        if status in {"queued", "pending"}:
+            return self.waiting
+        if status == "failed":
+            return self.failed
+        if status in {"blocked", "cancelled"}:
+            return self.blocked
+        return self.other
+
+
+UNICODE_GLYPHS = Glyphs(done="✓", active="●", waiting="○", failed="✗", blocked="■", other="·", arrow="›", ellipsis="…")
+ASCII_GLYPHS = Glyphs(done="+", active="*", waiting=".", failed="x", blocked="!", other="-", arrow=">", ellipsis="...")
+
+
+def status_style(status: str | None) -> str:
+    """Rich style of a board, task or job status; the terminal's default colour for anything unknown."""
+    return STATUS_STYLES.get((status or "").lower(), "")
+
+
+def agent_sort_key(agent: str) -> tuple[int, int, str]:
+    """Santa first, then ``elf-1 .. elf-19`` in numeric order (not ``elf-1, elf-10, elf-11``), then the rest."""
+    if agent == "santa":
+        return (0, 0, "")
+    match = re.fullmatch(r"elf-(\d+)", agent)
+    if match:
+        return (1, int(match.group(1)), "")
+    if agent.startswith("qa"):
+        return (3, 0, agent)
+    return (2, 0, agent)
+
+
+def sort_agents(agents: Iterable[str]) -> list[str]:
+    return sorted(set(agents), key=agent_sort_key)
+
+
+def agent_color(agent: str, agents: Iterable[str]) -> str:
+    """A stable colour per agent: Santa is red, elves cycle through ``AGENT_COLORS`` in elf order."""
+    if agent == "santa":
+        return SANTA_STYLE
+    ordered = [name for name in sort_agents(agents) if name != "santa"]
+    if agent not in ordered:
+        return ""
+    return AGENT_COLORS[ordered.index(agent) % len(AGENT_COLORS)]
+
+
+def short_sandbox_id(sandbox_id: str | None) -> str:
+    """A sandbox id short enough for a table cell that still tells parallel sandboxes apart.
+
+    Time-ordered ids share their first characters when sandboxes are created together, so long ids keep the
+    8-character prefix (what reports show) plus the last 4 characters: ``01a2600f…89ab``.
+    """
+    text = str(sandbox_id or "").strip()
+    if len(text) <= 13:
+        return text
+    return f"{text[:8]}…{text[-4:]}"
+
+
+def format_age(age_ms: int | float) -> str:
+    """How long ago something happened, in one short word: ``now``, ``42s``, ``3m``, ``2h``, ``3d``."""
+    seconds = max(0, int(age_ms // 1000))
+    if seconds < 2:
+        return "now"
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    if seconds < 48 * 3600:
+        return f"{seconds // 3600}h"
+    return f"{seconds // 86400}d"
+
+
+def format_duration_ms(duration_ms: int) -> str:
+    """Tool-call durations: ``812ms`` below one second, then ``3.4s``, then ``2m 05s``."""
+    duration_ms = max(0, int(duration_ms))
+    if duration_ms < 1000:
+        return f"{duration_ms}ms"
+    if duration_ms < 60_000:
+        return f"{duration_ms / 1000:.1f}s"
+    return format_elapsed(duration_ms / 1000)
 
 _STATUS_ORDER = ("done", "working", "blocked", "failed", "queued")
 _MENTION = re.compile(r"@[a-zA-Z0-9_-]+")
@@ -56,8 +204,8 @@ def _path_activity(verb: str, event: LogEvent) -> str:
     return f"{verb} {path}" if path else verb
 
 
-def describe_activity(agent: str, event: LogEvent) -> str:
-    """Describe one tool event as a short present-tense activity for the board."""
+def tool_activity(event: LogEvent) -> str:
+    """One tool event as a short present-tense activity, without the agent name: ``writing server.js``."""
     tool = event.tool or ""
     if tool == "bash":
         command = _compact_arg(event.args.get("command"))
@@ -79,7 +227,20 @@ def describe_activity(agent: str, event: LogEvent) -> str:
         action = "updating board"
     else:
         action = tool or "using an unknown tool"
-    return f"{agent} {action}"
+    return action
+
+
+def describe_activity(agent: str, event: LogEvent) -> str:
+    """Describe one tool event as a short present-tense activity for the board."""
+    return f"{agent} {tool_activity(event)}"
+
+
+def tool_call_text(event: LogEvent) -> str:
+    """The compact form used in the watch table: ``$ npm test`` for shell commands, else the activity."""
+    if (event.tool or "") == "bash":
+        command = _compact_arg(event.args.get("command"))
+        return f"$ {command}" if command else "$ (bash)"
+    return tool_activity(event)
 
 
 def highlight_mentions(message: str, style_for: Callable[[str], str]) -> Text:
@@ -99,3 +260,148 @@ def progress_ratio(board: list[BoardEntry]) -> float:
     if not board:
         return 0.0
     return sum(1 for entry in board if entry.status == "done") / len(board)
+
+
+# ----------------------------------------------------------------------------- phases, DAG and QA
+
+
+# (meta.json status, phase name) in run order; ``running`` is the status before the first update is written.
+PHASES = (
+    (("running", "starting"), "init"),
+    (("planning",), "plan"),
+    (("spawning",), "spawn"),
+    (("working",), "work"),
+    (("integrating",), "integrate"),
+    (("showtime",), "showtime"),
+)
+
+
+def phase_index(status: str | None) -> int | None:
+    """Index into ``PHASES`` for a job status; ``len(PHASES)`` once done, ``None`` if failed or unknown."""
+    if status == "done":
+        return len(PHASES)
+    for index, (statuses, _) in enumerate(PHASES):
+        if status in statuses:
+            return index
+    return None
+
+
+def dag_levels(tasks: list[TaskSpec]) -> list[list[str]]:
+    """Task ids grouped by dependency depth (longest path from a root), in plan order inside each level.
+
+    Level 1 holds tasks without dependencies; a task sits one level below its deepest dependency. Unknown or
+    cyclic dependencies (rejected by the scheduler anyway) never raise: such tasks are placed after the rest.
+    """
+    by_id = {task.id: task for task in tasks}
+    depth: dict[str, int] = {}
+
+    def resolve(task_id: str, trail: frozenset[str]) -> int:
+        if task_id in depth:
+            return depth[task_id]
+        deps = [dep for dep in by_id[task_id].depends_on if dep in by_id and dep not in trail]
+        level = 1 + max((resolve(dep, trail | {task_id}) for dep in deps), default=0)
+        depth[task_id] = level
+        return level
+
+    for task in tasks:
+        resolve(task.id, frozenset())
+    levels: list[list[str]] = [[] for _ in range(max(depth.values(), default=0))]
+    seen: set[str] = set()
+    for task in tasks:
+        if task.id not in seen:
+            seen.add(task.id)
+            levels[depth[task.id] - 1].append(task.id)
+    return levels
+
+
+def task_states_from_board(board: list[BoardEntry]) -> dict[str, str]:
+    """Best-effort task states for jobs whose metadata has none: the task each board row last reported."""
+    mapping = {"done": "completed", "working": "running", "queued": "pending", "failed": "failed", "blocked": "blocked"}
+    states: dict[str, str] = {}
+    for entry in board:
+        if entry.task_id and entry.status in mapping:
+            states[entry.task_id] = mapping[entry.status]
+    return states
+
+
+def task_state_counts(task_ids: Iterable[str], states: dict[str, str]) -> Counter[str]:
+    return Counter(states.get(task_id, "pending") for task_id in task_ids)
+
+
+def dag_strip(levels: list[list[str]], states: dict[str, str], glyphs: Glyphs) -> Text:
+    """One mark per task, level by level: ``✓✓✓ › ●●○ › ○``."""
+    text = Text()
+    for index, level in enumerate(levels):
+        if index:
+            text.append(f" {glyphs.arrow} ", style=MUTED_STYLE)
+        for task_id in level:
+            state = states.get(task_id, "pending")
+            text.append(glyphs.status(state), style=status_style(state))
+    return text
+
+
+_QA_RESULT = re.compile(r"^QA round (\d+) (passed|failed) \((\d+) checks\)")
+
+
+@dataclass(frozen=True)
+class QAStatus:
+    round: int
+    state: str  # running | passed | failed | repairing | not run
+    checks: int = 0
+    findings: int = 0
+    owners: tuple[str, ...] = ()
+
+
+def parse_qa_message(message: str) -> QAStatus | None:
+    """Read a QA elf chat message (``elves.qa.format_qa_chat_message``) back into a status."""
+    first, *rest = message.splitlines() or [""]
+    match = _QA_RESULT.match(first)
+    if not match:
+        return None
+    findings = [line for line in rest if line.startswith("- ")]
+    owners = tuple(dict.fromkeys(m for line in findings for m in re.findall(r"@([a-zA-Z0-9_-]+)", line)))
+    counted = re.search(r"\((\d+) non-blocking finding", first)
+    return QAStatus(
+        round=int(match.group(1)),
+        state=match.group(2),
+        checks=int(match.group(3)),
+        findings=len(findings) or (int(counted.group(1)) if counted else 0),
+        owners=owners,
+    )
+
+
+def qa_status(
+    chat: list[ChatMessage],
+    logs: dict[str, list[LogEvent]],
+    *,
+    job_status: str | None,
+    qa_rounds: list[dict[str, Any]] | None = None,
+) -> QAStatus | None:
+    """What the QA elf is doing, from its chat reports and tool calls; ``None`` before showtime."""
+    reports = [status for msg in chat if msg.agent == "qa-elf" and (status := parse_qa_message(msg.message))]
+    last = reports[-1] if reports else None
+    if qa_rounds and not last:
+        entry = qa_rounds[-1]
+        last = QAStatus(
+            round=int(entry.get("round") or len(qa_rounds)),
+            state="passed" if entry.get("passed") else "failed",
+            checks=int(entry.get("checks_run") or 0),
+            findings=len(entry.get("findings") or []),
+            owners=tuple(dict.fromkeys(str(f.get("owner")) for f in entry.get("findings") or [] if f.get("owner"))),
+        )
+    qa_events = logs.get("qa-elf") or []
+    last_report_ms = max((msg.ts_ms for msg in chat if msg.agent == "qa-elf"), default=0)
+    busy = bool(qa_events) and qa_events[-1].ts_ms > last_report_ms
+    if job_status == "showtime":
+        if busy:
+            return QAStatus(round=(last.round + 1) if last else 1, state="running")
+        if last and last.state == "failed":
+            santa_events = logs.get("santa") or []
+            if santa_events and santa_events[-1].ts_ms > last_report_ms:
+                return QAStatus(last.round, "repairing", last.checks, last.findings, last.owners)
+        return last or QAStatus(round=1, state="running")
+    if last:
+        return last
+    if job_status in {"done", "failed", "cancelled"} and qa_rounds is not None:
+        return QAStatus(round=0, state="not run")
+    return None

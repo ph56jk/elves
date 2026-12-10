@@ -5,14 +5,19 @@ from __future__ import annotations
 import segno
 
 
-def render_terminal_qr(url: str, *, unicode: bool = True) -> str:
-    """Render ``url`` as a compact terminal QR block (UTF-8 half-blocks or plain ASCII)."""
+def render_terminal_qr(url: str, *, unicode: bool = True, border: int = 1, trim: bool = True) -> str:
+    """Render ``url`` as a compact terminal QR block (UTF-8 half-blocks or plain ASCII).
+
+    ``border`` is the quiet zone in modules. ``trim=False`` keeps trailing spaces, so a block printed on a coloured
+    (white) background keeps its right-hand quiet zone.
+    """
     if not str(url).strip():
         return ""
     qr = segno.make(str(url), error="l", boost_error=False)
-    rows = [list(row) for row in qr.matrix_iter(border=1)]
+    rows = [list(row) for row in qr.matrix_iter(border=max(0, int(border)))]
+    finish = str.rstrip if trim else (lambda line: line)
     if not unicode:
-        return "\n".join("".join("##" if cell else "  " for cell in row) for row in rows)
+        return "\n".join(finish("".join("##" if cell else "  " for cell in row)) for row in rows)
     lines: list[str] = []
     width = len(rows[0]) if rows else 0
     for idx in range(0, len(rows), 2):
@@ -28,7 +33,7 @@ def render_terminal_qr(url: str, *, unicode: bool = True) -> str:
                 chars.append("▄")
             else:
                 chars.append(" ")
-        lines.append("".join(chars).rstrip())
+        lines.append(finish("".join(chars)))
     return "\n".join(lines)
 
 

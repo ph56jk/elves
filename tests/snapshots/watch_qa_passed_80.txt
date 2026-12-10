@@ -1,0 +1,22 @@
+Elves workshop › Job 20261210-0830Z-north-pole-logistics ───────────────────────
+Task:   North Pole logistics: a gift-routing dashboard with a sleigh planner.
+Status: showtime   mode=claude  elves=3   elapsed=12m 34s   tests=pass
+Phase:  ✓ init › ✓ plan › ✓ spawn › ✓ work › ✓ integrate › ● showtime
+Tasks:  wave 4 · 24/24 done
+DAG:    ✓✓✓✓✓✓✓✓✓✓ › ✓✓✓✓✓✓✓✓✓✓ › ✓✓✓✓   3 levels
+QA:     ✓ passed in round 1 (6 checks)
+Cost:   ~$0.149 estimate · 4 sandboxes · 47.1 sandbox-min (4 still running)
+App:    https://3000-01a2600f.archil.app
+Live:   https://8080-01a2600f.archil.app/live.html
+Contained mode: codex (host files checked after each run)
+
+Agent            Sandbox         Status   Now                                Ago
+────────────────────────────────────────────────────────────────────────────────
+santa            01a2600f…0000   ✓ done   app live at https://3000-01a260…
+elf-1 [claude]   01a2600f…0001   ✓ done   t21 committed and pushed
+elf-2 [claude]   01a2600f…0002   ✓ done   t22 committed and pushed
+elf-3 [codex]    01a2600f…0003   ✓ done   t23 committed and pushed
+qa-elf           -               -        $ curl -s $APP/api/routes           4s
+Chat ───────────────────────────────────────────────────────────────────────────
+10:53:18 santa: The app is live at https://3000-01a2600f.archil.app
+10:53:19 qa-elf: QA round 1 passed (6 checks): every endpoint and the page work

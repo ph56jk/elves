@@ -6,7 +6,7 @@ from elves.models import BoardEntry, JobMetadata, LogEvent
 from elves.watch import render_watch_view
 
 
-def render_text(snapshot, width=120):
+def render_text(snapshot, width=160):  # wide layout: latest tool call with its duration
     console = Console(file=io.StringIO(), width=width, force_terminal=False, color_system=None)
     console.print(render_watch_view(snapshot))
     return console.file.getvalue()
@@ -60,8 +60,8 @@ def test_latest_activity_uses_human_descriptions_where_they_read_better():
         "elf-2": [LogEvent(ts_ms=2, agent="elf-2", tool="chat_say", args={"message": "hello"}, duration_ms=40)],
     }
     out = render_text(snapshot(board, logs))
-    assert "elf-1 writing server.js · 300ms" in out
-    assert "elf-2 chatting · 40ms" in out
+    assert "writing server.js · 300ms" in out
+    assert "chatting · 40ms" in out
     assert "write_file(server.js)" not in out
 
 
@@ -79,8 +79,8 @@ def test_latest_activity_marks_failures_and_keeps_compact_bash_details():
         ],
     }
     out = render_text(snapshot(board, logs))
-    assert "bash(node --test) 812ms" in out
-    assert "elf-2 editing public/app.js · 250ms (failed)" in out
+    assert "$ node --test · 812ms" in out
+    assert "editing public/app.js · 250ms ✗ failed" in out
 
 
 def test_watch_shows_brain_tags_from_board_or_team_and_contained_mode_notice():
