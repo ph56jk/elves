@@ -98,7 +98,7 @@ Elves is not a generic sandbox wrapper with a few shell calls sprinkled in; the 
 | `client.sandboxes.list(labels=...)` | Implements `elves cleanup` by finding sandboxes labelled `app=elves`, optionally narrowed to one job. |
 | `Sandbox.exec` (`sandbox.exec(command, cwd=..., env=..., timeout_seconds=...)`) | Runs every shell command: git setup, clone, merge, install, tests, file searches, and the bridge's `bash` tool. Elves retries transient connection errors but never retries an ordinary non-zero exit as if it were a network error. |
 | `Sandbox.run` (`sandbox.run(command, cwd=...)`) | Starts the finished app as a background process in Santa's sandbox so its port can be exposed. |
-| `Sandbox.files` (`sandbox.files.upload_file(...)` and `sandbox.files.download_file(...)`) | Implement the bridge's `read_file`, `write_file`, and `edit_file` tools without running file contents on the laptop. |
+| `Sandbox.files` (`sandbox.files.upload_file(...)`) | Implements the writes of the bridge's `write_file` and `edit_file` tools without running file contents on the laptop. Reads go through a small helper run with `Sandbox.exec` that returns at most 5 MB of a regular file, because `download_file` has no size limit. |
 | `Sandbox.expose_port` (`sandbox.expose_port(port)`) | Returns the public hostname for the finished app; Elves adds `https://` and verifies that the URL answers. |
 | `Sandbox.set_timeout` (`sandbox.set_timeout(timeout)`) | Shortens Santa's remaining lifetime after the app is live to the requested `--keep-alive` period. |
 | `sandbox.stop()` and `sandbox.delete()` | Used by the orchestrator's `finally` cleanup path and by `elves cleanup`; Archil TTL deletion is the second safety net. |

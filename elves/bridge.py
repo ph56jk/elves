@@ -7,6 +7,8 @@ carries the MCP protocol.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import logging
 import posixpath
@@ -22,6 +24,8 @@ from .archil_client import exec_with_retry, redact_secrets
 log = logging.getLogger("elves.bridge")
 
 MAX_OUTPUT_CHARS = 30_000
+# Largest file read_file/edit_file will bring to the laptop. The read helper enforces it inside the sandbox.
+MAX_FILE_BYTES = 5_000_000
 _MENTION = re.compile(r"@([a-zA-Z0-9_-]+)")
 _SKIP_DIRS = [".git", "node_modules", "__pycache__", ".venv"]
 
@@ -126,6 +130,43 @@ print(json.dumps(links))
 """
 
 
+# Reads one regular file and prints it base64-encoded, never more than ELVES_LIMIT bytes of it. The checks use
+# fstat on the opened descriptor, so the file cannot be swapped for a device, FIFO or huge file after the check;
+# O_NONBLOCK keeps a FIFO from blocking the open. Exit 2: cannot open; exit 3: not a regular file or too large.
+_READ_SCRIPT = """
+import base64, os, stat, sys
+path = os.environ["ELVES_PATH"]
+limit = int(os.environ["ELVES_LIMIT"])
+flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+try:
+    fd = os.open(path, flags)
+except OSError as exc:
+    print(exc.strerror or str(exc), file=sys.stderr)
+    sys.exit(2)
+try:
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        print("not a regular file", file=sys.stderr)
+        sys.exit(3)
+    if info.st_size > limit:
+        print(f"file is too large ({info.st_size} bytes; the limit is {limit})", file=sys.stderr)
+        sys.exit(3)
+    chunks, size = [], 0
+    while size <= limit:
+        chunk = os.read(fd, min(1 << 20, limit + 1 - size))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    if size > limit:
+        print(f"file is too large (more than {limit} bytes)", file=sys.stderr)
+        sys.exit(3)
+finally:
+    os.close(fd)
+sys.stdout.write(base64.b64encode(b"".join(chunks)).decode("ascii"))
+"""
+
+
 _GREP_SCRIPT = """
 import os, re, sys
 root = os.environ["ELVES_PATH"]
@@ -210,10 +251,25 @@ class BridgeCore:
         return result
 
     def _download(self, remote: str) -> bytes:
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / "download"
-            self.sandbox.files.download_file(remote, target)
-            return target.read_bytes()
+        """Fetch a regular file of at most ``MAX_FILE_BYTES``; the size limit is enforced inside the sandbox.
+
+        ``sandbox.files.download_file`` streams ``cat`` output to the laptop without any limit, so a sandbox could
+        fill the laptop's disk and memory with ``/dev/zero`` or a huge sparse file.
+        """
+        res = exec_with_retry(
+            self.sandbox,
+            'python3 -c "$ELVES_SCRIPT"',
+            cwd=self.cwd,
+            env={"ELVES_SCRIPT": _READ_SCRIPT, "ELVES_PATH": remote, "ELVES_LIMIT": str(MAX_FILE_BYTES)},
+            timeout_seconds=60,
+        )
+        if res.exit_code != 0:
+            detail = (res.stderr or res.stdout or "").strip() or f"exit {res.exit_code}"
+            raise (FileNotFoundError if res.exit_code == 2 else ValueError)(detail)
+        try:
+            return base64.b64decode((res.stdout or "").strip(), validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("unexpected output from the sandbox read helper") from exc
 
     def _upload(self, remote: str, data: bytes) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -318,6 +374,7 @@ class BridgeCore:
 
         def go() -> str:
             remote = resolve_sandbox_path(self.cwd, path)
+            self._reject_symlink_escape(remote)
             text = self._download(remote).decode("utf-8")
             count = text.count(old_string) if old_string else 0
             if count == 0:

@@ -240,7 +240,14 @@ def test_bridge_file_tools_only_touch_the_fake_sandbox_root(isolated_bridge):
     assert list(isolated_bridge.host_cwd.rglob("*")) == []
     assert {path for path in isolated_bridge.tmp.rglob("x")} == {decoy, sandbox_file}
     assert isolated_bridge.sandbox.files.remote_writes == ["/work/etc/x", "/work/etc/x"]
-    assert isolated_bridge.sandbox.files.remote_reads == ["/work/etc/x", "/work/etc/x"]
+    # Reads go through the bridge's bounded read helper (run in the sandbox), not the unbounded download API.
+    helper_reads = [
+        kwargs["env"]["ELVES_PATH"]
+        for _, kwargs in isolated_bridge.sandbox.exec_calls
+        if "ELVES_LIMIT" in (kwargs.get("env") or {})
+    ]
+    assert helper_reads == ["/work/etc/x", "/work/etc/x"]
+    assert isolated_bridge.sandbox.files.remote_reads == []
 
 
 def test_bridge_audit_log_redacts_secret_commands_and_errors(isolated_bridge):

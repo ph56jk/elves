@@ -144,8 +144,18 @@ class ScriptedSandbox(FakeSandbox):
             return FakeResult(stdout="abc1234 feat: some work\n")
         if "urllib.request" in command:
             return FakeResult(stdout="200\n")
-        if "ELVES_DEPTH" in (kwargs.get("env") or {}):
+        env = kwargs.get("env") or {}
+        if "ELVES_DEPTH" in env:
             return FakeResult(stdout="[]\n")
+        if "ELVES_LIMIT" in env:  # the bridge's bounded read helper: serve files written through upload_file
+            import base64
+
+            data = self.files.uploaded.get(env["ELVES_PATH"])
+            if data is None:
+                return FakeResult(exit_code=2, stderr="No such file or directory")
+            if len(data) > int(env["ELVES_LIMIT"]):
+                return FakeResult(exit_code=3, stderr="file is too large")
+            return FakeResult(stdout=base64.b64encode(data).decode("ascii"))
         return FakeResult(stdout="ok\n")
 
     def run(self, command, **kwargs):
