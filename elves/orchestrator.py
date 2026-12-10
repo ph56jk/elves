@@ -18,7 +18,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from rich.console import Console
 
@@ -94,6 +94,17 @@ def santa_ttl_seconds(brain_timeout: int, keep_alive_minutes: int) -> int:
 
 def _raise_interrupt(*_: Any) -> None:
     raise KeyboardInterrupt()
+
+
+def _ignore_interrupts() -> Callable[[], None]:
+    """Ignore SIGINT and SIGTERM (main thread only); returns a function that restores the previous handlers."""
+    previous = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGINT, signal.SIGTERM)}
+
+    def restore() -> None:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler if handler is not None else signal.SIG_DFL)
+
+    return restore
 
 
 class OrchestratorError(RuntimeError):
@@ -639,17 +650,25 @@ def run_job(
             result.report_url = publish_report(disk, job_id)
             result.step_timings["report_s"] = round(time.monotonic() - report_started, 1)
             meta.report_url = result.report_url
+        except KeyboardInterrupt:  # a second Ctrl+C / SIGTERM skips the report, never the sandbox cleanup
+            console.print("[yellow]Report skipped; deleting sandboxes...[/yellow]")
         except Exception as exc:  # the report is a bonus: never block cleanup
             console.print(f"[yellow]could not publish the report: {type(exc).__name__}: {exc}[/yellow]")
-        deleted = run.delete_elves()
-        if run.santa is not None and not keep_santa:
-            safe_delete_sandbox(run.santa)
-        keep_ids = {run.santa.id} if keep_santa and run.santa is not None else set()
-        try:
-            _, remaining = cleanup_job_sandboxes(client, job_id, keep_ids=keep_ids)
-            remaining_sandbox_ids[:] = remaining
-        except Exception as exc:
-            console.print(f"[yellow]could not reconcile sandboxes for cleanup: {type(exc).__name__}: {exc}[/yellow]")
+        deleted: list[str] = []
+        restore_signals = _ignore_interrupts() if in_main else None
+        try:  # paid sandboxes: finish deleting them even if the user presses Ctrl+C again
+            deleted = run.delete_elves()
+            if run.santa is not None and not keep_santa:
+                safe_delete_sandbox(run.santa)
+            keep_ids = {run.santa.id} if keep_santa and run.santa is not None else set()
+            try:
+                _, remaining = cleanup_job_sandboxes(client, job_id, keep_ids=keep_ids)
+                remaining_sandbox_ids[:] = remaining
+            except Exception as exc:
+                console.print(f"[yellow]could not reconcile sandboxes for cleanup: {type(exc).__name__}: {exc}[/yellow]")
+        finally:
+            if restore_signals is not None:
+                restore_signals()
         if remaining_sandbox_ids:
             console.print(
                 "[yellow]Could not delete sandbox(es) "

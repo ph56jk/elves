@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -110,3 +111,36 @@ def test_santa_planning_decodes_claude_output_as_utf8(monkeypatch):
     monkeypatch.setattr(santa.subprocess, "run", fake_run)
     santa.run_claude_json("plan", "{}", "opus", 5)
     assert seen["encoding"] == "utf-8" and seen["errors"] == "replace"
+
+
+# ----------------------------------------------------------------------------- 3. cleanup under a second interrupt
+def _interrupt(*args, **kwargs):
+    raise KeyboardInterrupt()
+
+
+def test_a_second_interrupt_during_the_report_still_deletes_every_sandbox(monkeypatch):
+    monkeypatch.setattr(orchestrator, "run_brains_parallel", _interrupt)  # first Ctrl+C
+    monkeypatch.setattr(orchestrator, "publish_report", _interrupt)  # second Ctrl+C while reporting
+    client, disk = FakeClient(), MemDisk()
+    result = run_job(Settings(), "Build a tiny Node app", elves=2, client=client, disk=disk, console=quiet(),
+                     verify_url=False)
+    assert result.status == "cancelled"
+    assert len(client.created) == 3 and all(box.deleted for box in client.created)
+
+
+def test_interrupts_are_ignored_while_sandboxes_are_deleted_and_restored_afterwards(monkeypatch):
+    before_int, before_term = signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)
+    seen: list = []
+    real_delete = orchestrator.safe_delete_sandbox
+
+    def recording_delete(box, **kwargs):
+        seen.append((signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)))
+        return real_delete(box, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "safe_delete_sandbox", recording_delete)
+    monkeypatch.setattr(orchestrator, "run_brains_parallel", _interrupt)
+    client, disk = FakeClient(), MemDisk()
+    run_job(Settings(), "Build a tiny Node app", elves=2, client=client, disk=disk, console=quiet(), verify_url=False)
+    assert seen and all(handlers == (signal.SIG_IGN, signal.SIG_IGN) for handlers in seen)
+    assert signal.getsignal(signal.SIGINT) == before_int
+    assert signal.getsignal(signal.SIGTERM) == before_term
