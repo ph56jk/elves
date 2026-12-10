@@ -8,11 +8,13 @@ from typing import Any
 from .cost import RATES_NOTE, describe_cost
 from .models import LogEvent
 from .report import (
+    _CANONICAL_GITHUB_ISSUE_RE,
     ReportData,
     brain_assignments,
     brain_summary_rows,
     contained_brain_kinds,
     contained_notice_notes,
+    issue_summary_rows,
     job_cost,
     normalize_qa_rounds,
     planning_summary,
@@ -176,6 +178,28 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
     if repo_rows:
         lines.extend(["## Repository", ""])
         lines.extend(_table(["Field", "Value"], [[k, v] for k, v in repo_rows]))
+        lines.append("")
+
+    issue_rows = issue_summary_rows(data)
+    if issue_rows:
+        lines.extend(["## Source issue", ""])
+        formatted_issue_rows = [
+            [
+                k,
+                f"[{_escape_inline(v)}]({v})"
+                if k == "URL" and _CANONICAL_GITHUB_ISSUE_RE.fullmatch(v)
+                else v,
+            ]
+            for k, v in issue_rows
+        ]
+        # Avoid double-escaping the Markdown link cell by writing the table cleanly:
+        lines.append("| Field | Value |")
+        lines.append("| --- | --- |")
+        for k, val in formatted_issue_rows:
+            if k == "URL" and val.startswith("["):
+                lines.append(f"| {_cell(k)} | {val} |")
+            else:
+                lines.append(f"| {_cell(k)} | {_cell(val)} |")
         lines.append("")
 
     if brain_rows:

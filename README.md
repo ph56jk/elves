@@ -257,7 +257,7 @@ The command prints a numbered header per phase (`2/6 PLAN · 10s`) with short pr
 ────────────────────────────────────────────────────────────────────────────────
 ```
 
-Useful `run` options are `--elves <auto|1-19>` (default `auto`), `--team <spec>` (e.g. `claude:2,codex:2`, refusing disabled brains like `devin`/`pi` or contained brains unless `--allow-contained` is passed), `--santa claude`, `--allow-contained`, `--no-qa`, `--task-file <path>`, `--repo <git-url>`, `--timeout <seconds>` (default `1200`), `--keep-alive <minutes>` (default `30`; controls how long Santa's sandbox, the demo app, and the live dashboard stay up), and `--env-file <path>`.
+Useful `run` options are `--elves <auto|1-19>` (default `auto`), `--team <spec>` (e.g. `claude:2,codex:2`, refusing disabled brains like `devin`/`pi` or contained brains unless `--allow-contained` is passed), `--santa claude`, `--allow-contained`, `--no-qa`, `--task-file <path>`, `--issue <github-issue-url>`, `--repo <git-url>`, `--timeout <seconds>` (default `1200`), `--keep-alive <minutes>` (default `30`; controls how long Santa's sandbox, the demo app, and the live dashboard stay up), and `--env-file <path>`.
 
 ### Inspect, benchmark, safe hands, report, and clean up
 
@@ -276,7 +276,7 @@ uv run elves cleanup --job <job-id>       # delete sandboxes for one job
 uv run elves cleanup --yes                # delete every Elves sandbox without confirmation
 ```
 
-All `elves run` options (`--elves`, `--team`, `--santa`, `--allow-contained`, `--no-qa`, `--task-file`, `--repo`, `--mock`, `--keep-alive`, `--timeout`, `--env-file`) and subcommands are listed in the [CLI reference](docs/CLI.md). Ctrl+C cancels a running job cleanly and enters guarded cleanup (`Cleaned up ...`); wait for sandboxes to finish deleting. Plain `uv run elves cleanup` asks for confirmation in interactive terminals (pass `--yes` to skip the prompt) and deletes every sandbox labelled `app=elves` in the configured region, including concurrent Elves jobs and kept-alive demo apps, so prefer `--job <job-id>` when possible.
+All `elves run` options (`--elves`, `--team`, `--santa`, `--allow-contained`, `--no-qa`, `--task-file`, `--issue`, `--repo`, `--mock`, `--keep-alive`, `--timeout`, `--env-file`) and subcommands are listed in the [CLI reference](docs/CLI.md). Ctrl+C cancels a running job cleanly and enters guarded cleanup (`Cleaned up ...`); wait for sandboxes to finish deleting. Plain `uv run elves cleanup` asks for confirmation in interactive terminals (pass `--yes` to skip the prompt) and deletes every sandbox labelled `app=elves` in the configured region, including concurrent Elves jobs and kept-alive demo apps, so prefer `--job <job-id>` when possible.
 
 ### If something goes wrong
 

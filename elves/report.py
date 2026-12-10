@@ -270,6 +270,35 @@ def repo_summary_rows(data: ReportData) -> list[tuple[str, str]]:
     return rows
 
 
+_CANONICAL_GITHUB_ISSUE_RE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/issues/[1-9]\d*$")
+
+
+def issue_summary_rows(data: ReportData) -> list[tuple[str, str]]:
+    """Normalized key/value rows for ``--issue`` metadata stored in summary or meta."""
+    raw = data.summary.get("source_issue")
+    if not isinstance(raw, dict) and data.meta is not None:
+        raw = getattr(data.meta, "source_issue", None)
+    if not isinstance(raw, dict) or not raw:
+        return []
+    rows: list[tuple[str, str]] = []
+    if raw.get("owner") and raw.get("repo") and raw.get("number") is not None:
+        rows.append(("Issue", f"{raw['owner']}/{raw['repo']}#{raw['number']}"))
+    elif raw.get("number") is not None:
+        rows.append(("Issue", f"#{raw['number']}"))
+    if raw.get("title"):
+        rows.append(("Title", public_text(str(raw["title"]))))
+    if raw.get("url"):
+        rows.append(("URL", public_text(str(raw["url"]))))
+    labels = _string_items(raw.get("labels"))
+    if labels:
+        rows.append(("Labels", ", ".join(labels)))
+    if "repo_matched" in raw:
+        rows.append(("--repo matched", "yes" if raw.get("repo_matched") else "no (or omitted)"))
+    if raw.get("truncated"):
+        rows.append(("Notes", "issue content was capped before planning"))
+    return rows
+
+
 def normalize_qa_rounds(value: Any) -> list[dict[str, Any]]:
     """Normalize the permissive QA-round result shape used by the orchestrator."""
     if not isinstance(value, list):
@@ -642,6 +671,18 @@ def render_report_html(
         out.append("<h2>Repository</h2><table>")
         for key, value in repo_rows:
             val_html = f"<code>{_esc(value)}</code>" if key in {"URL", "Commands"} else _esc(value)
+            out.append(f"<tr><th>{_esc(key)}</th><td>{val_html}</td></tr>")
+        out.append("</table>")
+    issue_rows = issue_summary_rows(data)
+    if issue_rows:
+        out.append("<h2>Source issue</h2><table>")
+        for key, value in issue_rows:
+            if key == "URL" and _CANONICAL_GITHUB_ISSUE_RE.fullmatch(value):
+                val_html = f'<a href="{_esc(value)}" target="_blank" rel="noopener noreferrer">{_esc(value)}</a>'
+            elif key == "URL":
+                val_html = f"<code>{_esc(value)}</code>"
+            else:
+                val_html = _esc(value)
             out.append(f"<tr><th>{_esc(key)}</th><td>{val_html}</td></tr>")
         out.append("</table>")
     if brain_rows:

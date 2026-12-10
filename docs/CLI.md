@@ -28,12 +28,13 @@ Creates the shared `elves-workshop` disk and writes its id to the `ELVES_DISK_ID
 
 ## `elves run [TASK]`
 
-Hands a task to Santa and a team of elves. Pass the task either inline or with `--task-file`, not both. The command exits with status 1 unless the job ends with status `done`.
+Hands a task to Santa and a team of elves. Pass exactly one task source: inline `TASK`, `--task-file`, or `--issue`. The command exits with status 1 unless the job ends with status `done`.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `TASK` | none | The coding task as inline text. |
 | `--task-file PATH` | none | Read the task from a UTF-8 file of at most 20,000 characters, for example `examples/secret-santa.md`. |
+| `--issue URL` | none | Fetch a public GitHub issue URL (`https://github.com/owner/repo/issues/N`, no token), strip escape/control characters, cap length, and turn it into the task. |
 | `--elves VALUE` | `auto` | Number of elves (`1-19`) or `auto` for Santa to decide based on task complexity and Archil sandbox capacity. |
 | `--team SPEC` | none | Comma-separated brain team spec, e.g. `claude:2,codex:2`. |
 | `--santa BRAIN` | `claude` | Planner brain to use for Santa (hidden in `--help`; only `claude` is accepted today; any other value is rejected before a sandbox is created). |

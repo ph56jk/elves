@@ -203,6 +203,7 @@ def cleanup(
 def run(
     task: Optional[str] = typer.Argument(None, help="The coding task."),
     task_file: Optional[Path] = typer.Option(None, "--task-file", help="Read the coding task from a UTF-8 file."),
+    issue: Optional[str] = typer.Option(None, "--issue", help="Fetch a public GitHub issue URL as the task."),
     elves: str = typer.Option("auto", "--elves", help="Number of elves (1-19) or 'auto' for Santa to decide."),
     team: Optional[str] = typer.Option(None, "--team", help="Comma-separated brain team spec, e.g. claude:2,codex:2."),
     santa: str = typer.Option("claude", "--santa", help="Planner brain to use for Santa.", hidden=True),
@@ -216,14 +217,30 @@ def run(
 ) -> None:
     """Hand a task to Santa and a team of elves."""
     from . import preflight
+    from .issue_loader import IssueLoadError, fetch_github_issue, format_issue_as_task
     from .orchestrator import OrchestratorError, run_job
     from .task_loader import resolve_task
 
-    try:
-        task_text = resolve_task(task, task_file)
-    except (ValueError, FileNotFoundError) as exc:
-        _fail(str(exc), soft_wrap=True)
-        return
+    source_issue: dict | None = None
+    if issue is not None:
+        if task is not None or task_file is not None:
+            _fail("Pass exactly one task source: --issue cannot be combined with inline task or --task-file.", soft_wrap=True)
+            return
+        try:
+            loaded_issue = fetch_github_issue(issue)
+        except IssueLoadError as exc:
+            _fail(str(exc), soft_wrap=True)
+            return
+        task_text = format_issue_as_task(loaded_issue)
+        source_issue = loaded_issue.to_metadata(repo_url=repo)
+        if repo is None:
+            console.print(safe_text(f"Tip: pass --repo {loaded_issue.repo_url} to start from that repository.", style="dim"), soft_wrap=True)
+    else:
+        try:
+            task_text = resolve_task(task, task_file)
+        except (ValueError, FileNotFoundError) as exc:
+            _fail(str(exc), soft_wrap=True)
+            return
 
     try:
         parsed_elves = _parse_elves_option(elves)
@@ -248,6 +265,7 @@ def run(
             brain_timeout=timeout,
             env_file=env_file.resolve(),
             console=console,
+            source_issue=source_issue,
         )
     except (ConfigError, OrchestratorError) as exc:
         _fail_friendly(exc)
