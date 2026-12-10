@@ -101,6 +101,37 @@ def test_truncate_keeps_head_and_tail():
     assert truncate_output("short") == "short"
 
 
+@pytest.mark.parametrize("max_chars", [100, 101, 10, 3, 0, 300])
+def test_truncate_output_small_max_boundaries(max_chars):
+    text = "x" * 400
+    out = truncate_output(text, max_chars)
+
+    assert len(out) <= max_chars
+    assert len(out) < len(text)
+    if max_chars == 0:
+        assert out == ""
+    elif max_chars >= 300:
+        assert "[truncated" in out
+    elif max_chars >= 4:
+        assert out.endswith("...")
+
+
+def test_truncate_output_multibyte_unicode_small_and_normal_limits():
+    text = "é" * 151 + "🎄" * 150
+
+    small = truncate_output(text, 10)
+    assert len(small) <= 10
+    assert "\ufffd" not in small
+    assert small.endswith("...")
+
+    normal = truncate_output(text, 300)
+    assert len(normal) <= 300
+    assert "\ufffd" not in normal
+    assert "[truncated" in normal
+    assert normal.startswith("é")
+    assert normal.endswith("🎄")
+
+
 def test_resolve_path():
     assert resolve_sandbox_path("/work", "a/b.txt") == "/work/a/b.txt"
     assert resolve_sandbox_path("/work", "/etc/x") == "/etc/x"
