@@ -74,7 +74,8 @@ def check_archil_key(settings: Settings, env_file: Path | str | None = None) -> 
     if not key:
         if not path.is_file():
             raise PreflightError(
-                f"ARCHIL_API_KEY is not set and there is no {path} (see .env.example).",
+                f"ARCHIL_API_KEY is not set and there is no {path} (looked for {path.resolve()}; "
+                "see .env.example).",
                 "In the repository root run `cp .env.example .env`, put your Archil API key on its "
                 "ARCHIL_API_KEY= line, then retry.",
             )

@@ -324,3 +324,12 @@ def test_proxy_and_ca_settings_reach_the_brains_but_credentials_do_not():
     assert env["HTTPS_PROXY"] == "http://proxy.local:3128"
     assert env["NODE_EXTRA_CA_CERTS"] == "/etc/ssl/corp.pem"
     assert "ANTHROPIC_API_KEY" not in env and "ARCHIL_API_KEY" not in env
+
+
+def test_missing_env_file_message_shows_where_elves_looked(tmp_path):
+    from elves.config import Settings
+    from elves.preflight import PreflightError, check_archil_key
+
+    with pytest.raises(PreflightError) as caught:
+        check_archil_key(Settings(), ".env")
+    assert str((tmp_path / ".env").resolve()) in str(caught.value)
