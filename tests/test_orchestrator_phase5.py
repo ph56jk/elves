@@ -111,7 +111,7 @@ def test_dag_tasks_reuse_two_sandboxes_and_run_three_waves(monkeypatch):
     state = wire(monkeypatch, plan=dag_plan())
     client = ScriptedClient({})
 
-    result = run_with(client)
+    result = run_with(client, soft_cross_elf=False)
 
     assert result.status == "done", result.error
     assert len(state["batches"]) == 3

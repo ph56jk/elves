@@ -3109,12 +3109,33 @@ class WishListScenario:
         _, head = s.bash("git rev-parse --abbrev-ref HEAD && git status --short")
         if head.split("\n", 1)[0] != branch:
             raise ScriptError(f"checked out {head.split()[0]!r}, the prompt says {branch!r}")
+        have_store = True
         if task["depends_on"]:
-            # The upstream elf's handoff (posted in the previous wave) names the commit it pushed.
-            mentions = s.ok("chat_read", mentions_only=True)
-            self.handoffs_seen.setdefault(s.agent, []).append(mentions)
-            if "addWish" not in s.read("src/store.js"):
-                raise ScriptError("the upstream store module is not merged into this checkout")
+            files = s.ok("list_files", path=".")
+            if "src/store.js" in files:
+                # Upstream wave was already merged into /work; check mentions and verify store.js.
+                mentions = s.ok("chat_read", mentions_only=True)
+                self.handoffs_seen.setdefault(s.agent, []).append(mentions)
+                if "addWish" not in s.read("src/store.js"):
+                    raise ScriptError("the upstream store module is not merged into this checkout")
+            else:
+                # Running in parallel in Wave 1: wait briefly for upstream handoff and merge its branch.
+                up_match = re.search(r"\(in this wave, branch ([^)]+)\)", s.prompt)
+                up_branch = up_match.group(1) if up_match else "elf-1/store"
+                seen = ""
+                for _ in range(2):
+                    chunk = s.ok("chat_read", wait_seconds=self.chat_wait_seconds, mentions_only=True)
+                    if chunk:
+                        self.handoffs_seen.setdefault(s.agent, []).append(chunk)
+                        seen += "\n" + chunk
+                    if "src/store.js is pushed" in seen:
+                        break
+                if "src/store.js is pushed" in seen:
+                    s.bash(f"git fetch -q origin {up_branch} && git merge -q --no-edit origin/{up_branch}")
+                    if "addWish" not in s.read("src/store.js"):
+                        raise ScriptError("the upstream store module is not merged into this checkout")
+                else:
+                    have_store = False
         if task["id"] == "ui":
             s.ok("chat_say", message="@elf-2 does POST /api/wishes answer 201 with the new wish as JSON?")
         for path in self.FILES_BY_TASK[task["id"]]:
@@ -3124,8 +3145,9 @@ class WishListScenario:
             s.ok("write_file", path=path, content=content)
         self._append_readme(s, task)
         s.ok("list_files", path=".")
-        s.ok("grep", pattern="module.exports", path="src")
-        s.bash("npm install --no-audit --no-fund >/dev/null && npm test")
+        if have_store:
+            s.ok("grep", pattern="module.exports", path="src")
+            s.bash("npm install --no-audit --no-fund >/dev/null && npm test")
         s.bash(f"git add -A && (git diff --cached --quiet || git commit -qm 'feat: {task['title'].lower()}') "
                f"&& git push -q origin {branch}")
         if task["id"] == "store":

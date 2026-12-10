@@ -46,7 +46,7 @@ def _plan(tasks: list[TaskSpec]) -> WorkshopPlan:
     return WorkshopPlan(summary="random", contract=CONTRACT, tasks=tasks)
 
 
-def run_plan(monkeypatch, tasks, n_slots, kinds, decide):
+def run_plan(monkeypatch, tasks, n_slots, kinds, decide, *, soft_cross_elf: bool = False):
     """Run ``tasks`` on ``n_slots`` elves; ``decide(task_id, attempt, brain) -> bool`` says if a brain succeeds."""
     attempts: list[dict] = []  # one entry per brain run, in order
     batches: list[list[dict]] = []
@@ -100,6 +100,7 @@ def run_plan(monkeypatch, tasks, n_slots, kinds, decide):
         console=Console(file=io.StringIO(), width=200),
         verify_url=False,
         keep_alive_minutes=0,
+        soft_cross_elf=soft_cross_elf,
     )
     return result, client, attempts, batches
 
@@ -268,6 +269,7 @@ def test_santa_keeps_the_merge_commits_of_earlier_waves(monkeypatch):
     result = run_job(
         Settings(), "waves", elves=2, mock=False, client=Client(), disk=MemDisk(),
         console=Console(file=io.StringIO(), width=200), verify_url=False, keep_alive_minutes=0,
+        soft_cross_elf=False,
     )
     assert result.status == "done", result.error
     assert result.commits_by_agent["santa"] == [
@@ -296,3 +298,147 @@ def test_a_final_failure_stops_the_run_before_merging_that_wave(monkeypatch):
     santa = client.created[0]
     assert merge_count(santa.commands, c_branch) == 0
     assert merge_count(santa.commands, "elf-1/a") == 1  # a fed c in the first wave
+
+
+def test_soft_cross_elf_runs_three_elf_chain_in_one_wave_with_in_wave_branch_prompts(monkeypatch):
+    tasks = [
+        TaskSpec(id="store", agent="elf-1", title="title store", instructions="store", owns=["store.js"], provides="s"),
+        TaskSpec(
+            id="api",
+            agent="elf-2",
+            title="title api",
+            instructions="api",
+            owns=["api.js"],
+            depends_on=["store"],
+            provides="a",
+        ),
+        TaskSpec(id="ui", agent="elf-3", title="title ui", instructions="ui", owns=["ui.js"], depends_on=["api"]),
+    ]
+    prompts: dict[str, str] = {}
+    real_build = orchestrator._build_task_spec
+
+    def spy(*args, **kwargs):
+        spec, cleanup = real_build(*args, **kwargs)
+        prompts[kwargs["task_spec"].id if "task_spec" in kwargs else args[2].id] = _prompt_of(spec)
+        return spec, cleanup
+
+    monkeypatch.setattr(orchestrator, "_build_task_spec", spy)
+    result, _client, _attempts, batches = run_plan(
+        monkeypatch, tasks, 3, ["claude"], lambda *_: True, soft_cross_elf=True
+    )
+    assert result.status == "done", result.error
+    assert len(batches) == 1
+    assert [run["task"] for run in batches[0]] == ["store", "api", "ui"]
+    assert "elf-2 (in this wave)" in prompts["store"]
+    assert "elf-1 (in this wave, branch elf-1/store)" in prompts["api"]
+    assert "elf-2 (in this wave, branch elf-2/api)" in prompts["ui"]
+
+
+def test_soft_cross_elf_runs_six_elf_eight_task_dag_in_two_waves(monkeypatch):
+    tasks = [
+        TaskSpec(id="store", agent="elf-1", title="title store", instructions="store", owns=["store.js"], provides="s"),
+        TaskSpec(
+            id="sleigh",
+            agent="elf-2",
+            title="title sleigh",
+            instructions="sleigh",
+            owns=["sleigh.js"],
+            depends_on=["store"],
+            provides="sl",
+        ),
+        TaskSpec(
+            id="presents",
+            agent="elf-3",
+            title="title presents",
+            instructions="presents",
+            owns=["presents.js"],
+            depends_on=["store"],
+            provides="p",
+        ),
+        TaskSpec(
+            id="stats",
+            agent="elf-4",
+            title="title stats",
+            instructions="stats",
+            owns=["stats.js"],
+            depends_on=["sleigh", "presents"],
+            provides="st",
+        ),
+        TaskSpec(
+            id="ui-list",
+            agent="elf-5",
+            title="title ui-list",
+            instructions="ui-list",
+            owns=["list.js"],
+            depends_on=["sleigh"],
+        ),
+        TaskSpec(
+            id="ui-map",
+            agent="elf-6",
+            title="title ui-map",
+            instructions="ui-map",
+            owns=["map.js"],
+            depends_on=["stats"],
+            provides="m",
+        ),
+        TaskSpec(
+            id="polish",
+            agent="elf-1",
+            title="title polish",
+            instructions="polish",
+            owns=["polish.js"],
+            depends_on=["store", "ui-map"],
+        ),
+        TaskSpec(
+            id="qa",
+            agent="elf-2",
+            title="title qa",
+            instructions="qa",
+            owns=["qa.js"],
+            depends_on=["stats", "ui-list", "ui-map"],
+        ),
+    ]
+    result, _client, _attempts, batches = run_plan(
+        monkeypatch, tasks, 6, ["claude"], lambda *_: True, soft_cross_elf=True
+    )
+    assert result.status == "done", result.error
+    assert len(batches) == 2
+    assert [run["task"] for run in batches[0]] == ["store", "sleigh", "presents", "stats", "ui-list", "ui-map"]
+    assert [run["task"] for run in batches[1]] == ["polish", "qa"]
+
+
+def test_soft_cross_elf_permanent_upstream_failure_blocks_running_dependent_cleanly(monkeypatch):
+    tasks = [
+        TaskSpec(id="store", agent="elf-1", title="title store", instructions="store", owns=["store.js"], provides="s"),
+        TaskSpec(id="api", agent="elf-2", title="title api", instructions="api", owns=["api.js"], depends_on=["store"]),
+    ]
+    # Both fail wave 1; on wave 2 retry, store hits permanent failure while api is also running in the same wave.
+    result, _client, _attempts, batches = run_plan(
+        monkeypatch,
+        tasks,
+        2,
+        ["claude"],
+        lambda task_id, attempt, brain: task_id == "api" and attempt == 2,
+        soft_cross_elf=True,
+    )
+    assert result.status == "failed"
+    assert "elf-1 (store)" in (result.error or "")
+    assert [[r["task"] for r in batch] for batch in batches] == [["store", "api"], ["store", "api"]]
+
+
+def test_soft_cross_elf_upstream_retry_merges_before_downstream_in_topological_order(monkeypatch):
+    tasks = [
+        TaskSpec(id="store", agent="elf-1", title="title store", instructions="store", owns=["store.js"], provides="s"),
+        TaskSpec(id="api", agent="elf-2", title="title api", instructions="api", owns=["api.js"], depends_on=["store"]),
+    ]
+    result, _client, _attempts, batches = run_plan(
+        monkeypatch,
+        tasks,
+        2,
+        ["claude"],
+        lambda task_id, attempt, brain: not (task_id == "store" and attempt == 1),
+        soft_cross_elf=True,
+    )
+    assert result.status == "done", result.error
+    assert [[r["task"] for r in batch] for batch in batches] == [["store", "api"], ["store"]]
+    assert result.merged_branches == ["elf-1/store-r2", "elf-2/api"]

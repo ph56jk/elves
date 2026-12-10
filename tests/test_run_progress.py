@@ -73,7 +73,7 @@ def run(console: Console, **kwargs):
 
 def test_a_run_prints_six_numbered_phases_in_order_with_the_key_details(wired):
     console = capture()
-    result, _ = run(console)
+    result, _ = run(console, soft_cross_elf=False)
     out = console.file.getvalue()
     assert result.status == "done", result.error
     headers = re.findall(r"^(\d)/6 ([A-Z &]+?) · ", out, flags=re.M)
@@ -93,7 +93,7 @@ def test_a_run_prints_six_numbered_phases_in_order_with_the_key_details(wired):
 
 
 def test_each_wave_publishes_its_number_and_task_states_for_watch(wired):
-    result, disk = run(capture())
+    result, disk = run(capture(), soft_cross_elf=False)
     assert result.status == "done", result.error
     assert wired["batches"] == [["elf-1"], ["elf-2"]]
     first, second = wired["metas"]
@@ -109,7 +109,7 @@ def test_a_failed_wave_says_so_before_the_job_fails(wired, monkeypatch):
 
     monkeypatch.setattr(orchestrator, "run_brains_parallel", failing)
     console = capture()
-    result, _ = run(console)
+    result, _ = run(console, soft_cross_elf=False)
     out = console.file.getvalue()
     assert result.status == "failed"
     assert "wave 1 finished in 0s: 0 pushed, 1 retrying on another brain (0/2 tasks done)" in out

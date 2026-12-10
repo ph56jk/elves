@@ -15,15 +15,83 @@ It also owns two decisions the orchestrator must never get wrong when sandboxes 
 
 from __future__ import annotations
 
+import heapq
 import math
 import re
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import TypeVar
 
 from .models import TaskSpec
 
 TASK_STATES = ("pending", "running", "completed", "failed", "blocked")
 DEFAULT_BRAIN = "claude"
+_T = TypeVar("_T")
+
+
+def topological_order(tasks: list[TaskSpec]) -> list[str]:
+    """Return task ids in deterministic topological order, breaking ties by plan order."""
+    if not tasks:
+        return []
+    known_ids = {task.id for task in tasks}
+    position = {task.id: index for index, task in enumerate(tasks)}
+    dependencies = {
+        task.id: {dep for dep in task.depends_on if dep in known_ids and dep != task.id}
+        for task in tasks
+    }
+    dependents: dict[str, list[str]] = {task.id: [] for task in tasks}
+    indegree: dict[str, int] = {}
+    for task in tasks:
+        deps = dependencies[task.id]
+        indegree[task.id] = len(deps)
+        for dependency in deps:
+            dependents[dependency].append(task.id)
+    heap = [position[task.id] for task in tasks if indegree[task.id] == 0]
+    heapq.heapify(heap)
+    order: list[str] = []
+    while heap:
+        node = tasks[heapq.heappop(heap)].id
+        order.append(node)
+        for child in dependents[node]:
+            indegree[child] -= 1
+            if indegree[child] == 0:
+                heapq.heappush(heap, position[child])
+    return order
+
+
+def sort_topologically(tasks: list[TaskSpec], items: list[_T], task_id_of: Callable[[_T], str]) -> list[_T]:
+    """Order ``items`` so upstream dependencies precede dependents, preserving input order on ties."""
+    if len(items) < 2:
+        return list(items)
+    deps_by_id = {task.id: set(task.depends_on) for task in tasks}
+    indices_by_id: dict[str, list[int]] = {}
+    for index, item in enumerate(items):
+        indices_by_id.setdefault(task_id_of(item), []).append(index)
+    dependents: dict[int, list[int]] = {index: [] for index in range(len(items))}
+    indegree = [0] * len(items)
+    for index, item in enumerate(items):
+        for dep_id in deps_by_id.get(task_id_of(item), ()):
+            for upstream_idx in indices_by_id.get(dep_id, ()):
+                if upstream_idx != index:
+                    dependents[upstream_idx].append(index)
+                    indegree[index] += 1
+    heap = [index for index, deg in enumerate(indegree) if deg == 0]
+    heapq.heapify(heap)
+    ordered: list[_T] = []
+    visited = [False] * len(items)
+    while heap:
+        index = heapq.heappop(heap)
+        visited[index] = True
+        ordered.append(items[index])
+        for child_idx in dependents[index]:
+            indegree[child_idx] -= 1
+            if indegree[child_idx] == 0:
+                heapq.heappush(heap, child_idx)
+    for index, seen in enumerate(visited):
+        if not seen:
+            ordered.append(items[index])
+    return ordered
 
 
 def validate_task_graph(tasks: list[TaskSpec]) -> list[str]:
@@ -158,12 +226,14 @@ class TaskQueue:
     ``completed`` is a set, while ``failed`` and ``blocked`` map task ids to human-readable reasons.
     """
 
-    def __init__(self, tasks: list[TaskSpec]) -> None:
+    def __init__(self, tasks: list[TaskSpec], *, soft_cross_elf: bool = False) -> None:
         problems = validate_task_graph(tasks)
         if problems:
             raise ValueError("invalid task graph: " + "; ".join(problems))
         self._tasks = {task.id: task for task in tasks}
         self._order = [task.id for task in tasks]
+        self._soft_cross_elf = soft_cross_elf
+        self._topo_order = topological_order(tasks)
         self._dependents: dict[str, list[str]] = {task.id: [] for task in tasks}
         for task in tasks:
             for dependency in task.depends_on:
@@ -276,7 +346,19 @@ class TaskQueue:
         task = self._require_task(task_id)
         if task_id not in self.pending:
             raise ValueError(f"task {task_id!r} is {self._state(task_id)}, not pending")
-        incomplete = [dep for dep in task.depends_on if dep not in self.completed]
+        if self._soft_cross_elf:
+            incomplete = [
+                dep
+                for dep in task.depends_on
+                if dep not in self.completed
+                and not (
+                    dep in self.running
+                    and self.running[dep].agent != agent
+                    and self._tasks[dep].agent != task.agent
+                )
+            ]
+        else:
+            incomplete = [dep for dep in task.depends_on if dep not in self.completed]
         if incomplete:
             raise ValueError(f"task {task_id!r} is waiting on incomplete dependencies: {', '.join(incomplete)}")
         attempt = self.attempts[task_id] + 1
@@ -379,10 +461,38 @@ class TaskQueue:
         brains = list(available_brains) if available_brains else list(dict.fromkeys(slot_brains.values()))
         free = list(dict.fromkeys(slots))
         wave: list[WaveItem] = []
-        for task in self.next_ready(len(free)):
+        if self._soft_cross_elf:
+            chosen_slots: dict[str, str] = {}
+            pending_set = set(self.pending)
+            candidates = [self._tasks[task_id] for task_id in self._topo_order if task_id in pending_set]
+        else:
+            chosen_slots = {}
+            candidates = self.next_ready(len(free))
+
+        for task in candidates:
             if not free:
                 break
-            slot = task.agent if task.agent in free else free[0]
+            if self._soft_cross_elf:
+                if task.agent in free:
+                    slot = task.agent
+                elif any(dep not in self.completed for dep in task.depends_on):
+                    # Needs a spill slot while a planned slot is busy: wait for unfinished dependencies first.
+                    continue
+                else:
+                    slot = free[0]
+                if not all(
+                    dep in self.completed
+                    or (
+                        dep in chosen_slots
+                        and chosen_slots[dep] != slot
+                        and self._tasks[dep].agent != task.agent
+                    )
+                    for dep in task.depends_on
+                ):
+                    continue
+                chosen_slots[task.id] = slot
+            else:
+                slot = task.agent if task.agent in free else free[0]
             configured = slot_brains.get(slot, DEFAULT_BRAIN)
             brain = configured
             if configured in self.excluded_brains(task.id):

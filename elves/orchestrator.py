@@ -109,7 +109,7 @@ from .santa import (  # noqa: F401
     render_prompt,
     run_claude_json,
 )
-from .scheduler import TaskQueue, brain_batches
+from .scheduler import TaskQueue, WaveItem, brain_batches, sort_topologically
 from .term import safe_text
 from .watch_format import BAD_STYLE, MUTED_STYLE, OK_STYLE, WARN_STYLE, dag_levels
 from .workshop import (
@@ -1064,6 +1064,8 @@ def _build_task_spec(
     brain_timeout: int,
     env_file: Path | None,
     previous_failure: str | None = None,
+    wave_by_task_id: dict[str, WaveItem] | None = None,
+    completed_task_ids: set[str] | None = None,
 ) -> tuple[BrainSpec, list[Path]]:
     """Build one wave-specific brain invocation and return its temporary cleanup paths."""
     elves_bin = bridge_command() or str(Path(sys.executable).parent / "elves")
@@ -1093,8 +1095,24 @@ def _build_task_spec(
         )
 
     instructions = task_spec.instructions
-    if task_spec.depends_on:
-        instructions += "\n\nPrerequisite tasks already completed and merged: " + ", ".join(task_spec.depends_on) + "."
+    in_wave = wave_by_task_id or {}
+    done_deps = completed_task_ids or set()
+    by_id = {o.id: o for o in plan.tasks}
+    merged_deps = [dep for dep in task_spec.depends_on if dep in done_deps]
+    same_wave_deps = [
+        in_wave[dep]
+        for dep in task_spec.depends_on
+        if dep in in_wave and in_wave[dep].slot != slot
+    ]
+    if merged_deps:
+        instructions += "\n\nPrerequisite tasks already completed and merged into /work: " + ", ".join(merged_deps) + "."
+    if same_wave_deps:
+        instructions += (
+            "\n\nUpstream teammates running in parallel in this wave (write your files against CONTRACT.md first, "
+            "then merge their branch once their readiness @mention arrives): "
+            + ", ".join(f"@{w.slot} (task {w.task.id}, branch `{w.branch}`)" for w in same_wave_deps)
+            + "."
+        )
     if attempt > 1:
         why = f" The previous attempt failed: {redact_secrets(previous_failure)[:300]}." if previous_failure else ""
         instructions = (
@@ -1105,9 +1123,29 @@ def _build_task_spec(
     peers = "\n".join(
         f"- {o.agent}: {o.title} (owns: {', '.join(o.owns)})" for o in plan.tasks if o.agent != slot
     ) or "none"
-    by_id = {o.id: o for o in plan.tasks}
-    upstream = list(dict.fromkeys(by_id[dep].agent for dep in task_spec.depends_on if dep in by_id and by_id[dep].agent != slot))
-    downstream = list(dict.fromkeys(o.agent for o in plan.tasks if task_spec.id in o.depends_on and o.agent != slot))
+    upstream_notes: list[str] = []
+    for dep in task_spec.depends_on:
+        if dep in in_wave and in_wave[dep].slot != slot:
+            w = in_wave[dep]
+            note = f"{w.slot} (in this wave, branch {w.branch})"
+        elif dep in by_id and by_id[dep].agent != slot:
+            note = f"{by_id[dep].agent} (already merged into /work)"
+        else:
+            continue
+        if note not in upstream_notes:
+            upstream_notes.append(note)
+    downstream_notes: list[str] = []
+    for o in plan.tasks:
+        if task_spec.id not in o.depends_on:
+            continue
+        if o.id in in_wave and in_wave[o.id].slot != slot:
+            note = f"{in_wave[o.id].slot} (in this wave)"
+        elif o.agent != slot:
+            note = f"{o.agent} (later wave)"
+        else:
+            continue
+        if note not in downstream_notes:
+            downstream_notes.append(note)
     prompt = render_prompt(
         "elf_work.md",
         agent=slot,
@@ -1120,8 +1158,8 @@ def _build_task_spec(
         peers=peers,
         minutes=max(1, brain_timeout // 60),
         team=_team_lines(plan, slot),
-        upstream=", ".join(upstream) or "none",
-        downstream=", ".join(downstream) or "none",
+        upstream=", ".join(upstream_notes) or "none",
+        downstream=", ".join(downstream_notes) or "none",
         provides=task_spec.provides.strip() or "nothing (no teammate runs your code)",
     )
     adapter = _brain_adapter(brain_kind)
@@ -1224,7 +1262,8 @@ def _merge_intermediate_branches(
         for item in result.ownership_checks
         if isinstance(item, dict) and item.get("branch")
     }
-    for slot, branch, task_id in branches:
+    ordered_branches = sort_topologically(plan.tasks, branches, lambda item: item[2]) if plan is not None else branches
+    for slot, branch, task_id in ordered_branches:
         if branch in already_merged:
             continue
         branch_ref = f"origin/{branch}"
@@ -1306,10 +1345,11 @@ def _execute_task_waves(
     brain_timeout: int,
     env_file: Path | None,
     contained_dir_checks: list[dict[str, Any]] | None = None,
+    soft_cross_elf: bool = True,
 ) -> tuple[list[tuple[str, str, str]], set[str]]:
     """Run the validated task DAG in dependency waves over a fixed pool of elf sandboxes."""
     try:
-        queue = TaskQueue(plan.tasks)
+        queue = TaskQueue(plan.tasks, soft_cross_elf=soft_cross_elf)
     except ValueError as exc:
         raise OrchestratorError(str(exc)) from exc
 
@@ -1334,6 +1374,8 @@ def _execute_task_waves(
         cleanup_paths: list[Path] = []
         contained_targets: list[dict[str, str]] = []
         specs: list[BrainSpec] = []
+        wave_by_task_id = {item.task.id: item for item in wave}
+        completed_task_ids = set(queue.completed)
         for item in wave:
             task_spec, slot, branch, brain_kind, attempt = (
                 item.task, item.slot, item.branch, item.brain_kind, item.attempt
@@ -1375,6 +1417,8 @@ def _execute_task_waves(
                 brain_timeout=brain_timeout,
                 env_file=env_file,
                 previous_failure=queue.failure_reasons[task_spec.id][-1] if attempt > 1 else None,
+                wave_by_task_id=wave_by_task_id,
+                completed_task_ids=completed_task_ids,
             )
             cleanup_paths.extend(cleanup)
             specs.append(spec)
@@ -1440,6 +1484,19 @@ def _execute_task_waves(
                 branch=branch,
                 failure=failure_reason,
             )
+            if task_spec.id not in queue.running:
+                if task_spec.id in queue.blocked:
+                    _update_board(
+                        run.disk,
+                        run.job_id,
+                        slot,
+                        "blocked",
+                        queue.blocked[task_spec.id],
+                        task_id=task_spec.id,
+                        title=task_spec.title,
+                        brain=brain_kind,
+                    )
+                continue
 
             if failure_reason is None:
                 queue.mark_done(task_spec.id)
@@ -1612,6 +1669,7 @@ def _integrate(
             continue
         seen_merges.add(branch_name)
         merge_items.append((agent, branch_name, task_id))
+    merge_items = sort_topologically(plan.tasks, merge_items, lambda item: item[2])
 
     fetch_branches = [branch_name for _, branch_name, _ in merge_items] or [t.agent for t in plan.tasks]
     _sh(santa, _fetch_until_pushed_cmd(fetch_branches), cwd=WORK, timeout=150, what="santa: fetch")
@@ -1996,6 +2054,7 @@ def run_job(
     qa_runner: Any = None,
     sandbox_limit: int = ARCHIL_DEFAULT_SANDBOX_LIMIT,
     live_interval: float = WRITE_INTERVAL_SECONDS,
+    soft_cross_elf: bool = True,
 ) -> RunResult:
     console = console or Console()
     resolved_elves = _resolve_elves(elves)
@@ -2407,6 +2466,7 @@ def run_job(
             brain_timeout=brain_timeout,
             env_file=child_env_file,
             contained_dir_checks=contained_dir_checks,
+            soft_cross_elf=soft_cross_elf,
         )
         lap("work_s")
 

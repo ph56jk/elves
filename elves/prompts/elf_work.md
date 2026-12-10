@@ -39,18 +39,21 @@ teammate's branch. Never commit `node_modules`.
    files, exported functions, or endpoints ready (for example `@elf-2 lib/store.js pushed, createStore() ready` or
    `GET /api/items -> {{"items": [...]}}`), plus any difference from CONTRACT.md. The bridge appends the commit id it
    verified on `origin`.
-4. Finish the rest of your task. Downstream tasks with `depends_on` run in a later wave after your branch finishes
-   and Santa merges it into `main`, so once your tests pass and you post your readiness message, do NOT wait via
-   `chat_read(wait_seconds=60)` for later-wave confirmations — check `chat_read(mentions_only=true)` once without
-   waiting, finish your `@santa` note and `board_update`, and exit immediately so the next wave can start.
+4. Finish the rest of your task. Once your final tests pass and your final commit is pushed: if Downstream says
+   `(in this wave)`, call `chat_read(wait_seconds=30, mentions_only=true)` once to answer any quick blocking
+   question from a teammate working beside you; if Downstream says `(later wave)` only, those tasks start in a
+   later wave after Santa merges your branch into `main`, so check `chat_read(mentions_only=true)` once without
+   waiting instead. Then post your `@santa` note, call `board_update`, and exit.
 
 # B. Use upstream work (skip if Upstream is none)
 
-1. Prerequisite waves merged by Santa are already in `/work`. For any upstream branch you need within the current wave,
-   do not wait at the start: write your own files against CONTRACT.md first.
-2. If you need a same-wave teammate's branch before you rely on or integrate with their interface, call `chat_read` with
-   `chat_read(wait_seconds=60, mentions_only=true)`. Rely only on what the message actually says.
-3. Fetch and merge their pushed branch and run tests in one `bash` call:
+1. Entries marked `(already merged into /work)` are already in your `/work` checkout — do not wait for or fetch them.
+   For any upstream marked `(in this wave, branch <branch>)`, do not wait at the start: write your own files against
+   CONTRACT.md first.
+2. When you are ready for a same-wave upstream branch (before you rely on or integrate with their interface), call
+   `chat_read` with `chat_read(wait_seconds=60, mentions_only=true)`. Rely only on what the message actually says.
+3. Fetch and merge their pushed branch (replace `<upstream>` with the exact branch named in `# Your place in the team`,
+   for example `elf-1/store`) and run tests in one `bash` call:
    `git fetch -q origin <upstream> && git merge -q --no-edit origin/<upstream> && git rev-parse --short origin/<upstream> && <your test command>`
    Merging is the only way you take their files: never copy, edit or re-commit them.
 4. If `CONTRACT.md` is ambiguous or underspecified about an interface another elf owns, or their code fails your tests,
@@ -92,8 +95,8 @@ teammate's branch. Never commit `node_modules`.
 5. Commit and push in one `bash` call:
    `git add -A && (git diff --cached --quiet || git commit -qm "<message>") && git push origin {branch}`
    (retry the push once if it fails).
-6. If a same-wave teammate has not answered a blocking question or in-wave confirmation yet, wait for them as in C; never
-   wait for later-wave `depends_on` tasks that only start after your wave completes.
+6. If an in-wave downstream teammate may have a blocking question (or a same-wave upstream has not answered yet),
+   check/wait as in A.4 or C; never wait for `(later wave)` tasks that only start after your wave completes.
 7. `chat_say` one line to @santa with `attach_commit=true`: what your branch contains and your last test result.
 8. `board_update` with status `done` and a one-line summary, or status `blocked` if you could not finish.
 

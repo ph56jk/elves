@@ -7,7 +7,7 @@ import re
 import pytest
 
 from elves.models import TaskSpec
-from elves.scheduler import TaskQueue, next_branch_name, validate_task_graph
+from elves.scheduler import TaskQueue, next_branch_name, sort_topologically, topological_order, validate_task_graph
 
 
 def task(task_id: str, depends_on: list[str] | None = None, agent: str = "elf-1") -> TaskSpec:
@@ -340,3 +340,58 @@ def test_next_branch_name_has_safe_fallback_components():
         agent_part, task_part = next_branch_name(agent, task_id).split("/", 1)
         assert re.fullmatch(r"[a-z0-9_-]+", agent_part)
         assert re.fullmatch(r"[a-z0-9_-]+(?:-r\d+)?", task_part)
+
+
+# ---------------------------------------------------------------------------
+# Cross-elf soft handoffs & topological ordering
+# ---------------------------------------------------------------------------
+
+
+def test_soft_cross_elf_assigns_distinct_elf_chain_into_one_wave():
+    tasks = [
+        task("store", agent="elf-1"),
+        task("api", ["store"], agent="elf-2"),
+        task("ui", ["store", "api"], agent="elf-3"),
+    ]
+    queue = TaskQueue(tasks, soft_cross_elf=True)
+    wave = queue.assign_wave(["elf-1", "elf-2", "elf-3"], {"elf-1": "claude", "elf-2": "claude", "elf-3": "claude"})
+    assert [item.task.id for item in wave] == ["store", "api", "ui"]
+    assert [item.slot for item in wave] == ["elf-1", "elf-2", "elf-3"]
+
+
+def test_soft_cross_elf_keeps_same_elf_and_slot_overflow_as_hard_waves():
+    tasks = [
+        task("store", agent="elf-1"),
+        task("sleigh", ["store"], agent="elf-2"),
+        task("stats", ["sleigh"], agent="elf-1"),
+        task("ui", ["stats"], agent="elf-2"),
+    ]
+    queue = TaskQueue(tasks, soft_cross_elf=True)
+    wave1 = queue.assign_wave(["elf-1", "elf-2"], {"elf-1": "claude", "elf-2": "claude"})
+    assert [item.task.id for item in wave1] == ["store", "sleigh"]
+    for item in wave1:
+        queue.mark_done(item.task.id)
+    wave2 = queue.assign_wave(["elf-1", "elf-2"], {"elf-1": "claude", "elf-2": "claude"})
+    assert [item.task.id for item in wave2] == ["stats", "ui"]
+
+
+def test_soft_cross_elf_out_of_order_tasks_still_schedule_in_topological_order():
+    tasks = [
+        task("ui", ["api"], agent="elf-3"),
+        task("api", ["store"], agent="elf-2"),
+        task("store", agent="elf-1"),
+    ]
+    assert topological_order(tasks) == ["store", "api", "ui"]
+    queue = TaskQueue(tasks, soft_cross_elf=True)
+    wave = queue.assign_wave(["elf-1", "elf-2", "elf-3"], {"elf-1": "claude", "elf-2": "claude", "elf-3": "claude"})
+    assert [item.task.id for item in wave] == ["store", "api", "ui"]
+
+
+def test_sort_topologically_moves_retried_upstream_before_downstream_while_keeping_unrelated_order():
+    tasks = [
+        task("store", agent="elf-1"),
+        task("api", ["store"], agent="elf-2"),
+        task("ui", ["store"], agent="elf-3"),
+    ]
+    assert sort_topologically(tasks, ["api", "ui", "store"], lambda t: t) == ["store", "api", "ui"]
+    assert sort_topologically(tasks, ["store", "ui", "api"], lambda t: t) == ["store", "ui", "api"]
