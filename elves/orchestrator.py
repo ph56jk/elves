@@ -1313,6 +1313,11 @@ def _execute_task_waves(
                     brain=brain_kind,
                 )
 
+        if final_failures:
+            # Continue no further (and merge nothing more: the run fails, so a merge would only waste time
+            # and could hide this error behind a merge error). Dependents are already blocked by the queue.
+            raise OrchestratorError("elves failed: " + "; ".join(final_failures))
+
         completed_ids = {task_id for _, _, task_id in wave_completed}
         feeds_pending = any(
             dependency in completed_ids
@@ -1323,10 +1328,6 @@ def _execute_task_waves(
             pushed_sha = _merge_intermediate_branches(run, result, main_branch, wave_completed, premerged, plan=plan)
             if pushed_sha:
                 expected_main_sha = pushed_sha
-
-        if final_failures:
-            # Continue no further: dependencies of final failures have already been blocked by the queue.
-            raise OrchestratorError("elves failed: " + "; ".join(final_failures))
 
     if queue.failed or queue.blocked:
         details = [f"{task_id}: {reason}" for task_id, reason in sorted(queue.failed.items())]
