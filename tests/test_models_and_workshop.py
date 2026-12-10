@@ -25,9 +25,9 @@ from fakes import MemDisk
 
 def test_make_job_id():
     now = datetime(2026, 12, 10, 8, 30, tzinfo=timezone.utc)
-    assert make_job_id("Build a tiny Node app!", now) == "20261210-0830-build-a-tiny-node-app"
-    assert make_job_id("!!!", now) == "20261210-0830-job"
-    assert len(make_job_id("x" * 200, now)) <= 15 + 30
+    assert make_job_id("Build a tiny Node app!", now) == "20261210-0830Z-build-a-tiny-node-app"
+    assert make_job_id("!!!", now) == "20261210-0830Z-job"
+    assert len(make_job_id("x" * 200, now)) <= 16 + 30
 
 
 def test_plan_and_meta_roundtrip():
@@ -88,14 +88,37 @@ def test_logs_redact_secrets_and_latest_skips_stream_events():
     assert read_latest_logs(disk, "j1")["elf-1"][-1].tool == "chat_say"
 
 
-def test_list_jobs_newest_first_and_tolerates_missing_meta():
+def test_make_job_id_is_always_utc():
+    from datetime import timedelta
+
+    local = datetime(2026, 12, 10, 15, 30, tzinfo=timezone(timedelta(hours=7)))
+    assert make_job_id("x", local) == "20261210-0830Z-x"
+
+
+def test_list_jobs_modern_first_newest_first_then_legacy():
     disk = MemDisk()
-    write_job_meta(disk, JobMetadata(job_id="20261210-0900-a", task="old", created_at="x", status="done"))
-    write_job_meta(disk, JobMetadata(job_id="20261210-1000-b", task="new", created_at="y"))
-    disk.put_object("jobs/20261209-0800-c/task.md", "x")
-    ids = [j.job_id for j in list_jobs(disk)]
-    assert ids == ["20261210-1000-b", "20261210-0900-a", "20261209-0800-c"]
-    assert list_jobs(disk)[-1].status == "unknown"
+    write_job_meta(disk, JobMetadata(job_id="20261210-0900Z-a", task="old", created_at="2026-12-10T09:00:00+00:00", status="done"))
+    write_job_meta(disk, JobMetadata(job_id="20261210-1000Z-b", task="new", created_at="2026-12-10T10:00:00+00:00"))
+    disk.put_object("jobs/20261209-0800-c/task.md", "# Task\n\nlegacy thing")
+    disk.put_object("jobs/20261211-0800-d/chat/1-x.json", "{}")
+    jobs = list_jobs(disk)
+    assert [j.job_id for j in jobs] == ["20261210-1000Z-b", "20261210-0900Z-a", "20261211-0800-d", "20261209-0800-c"]
+    assert [j.status for j in jobs][2:] == ["legacy", "legacy"]
+    assert jobs[-1].task == "legacy thing" and jobs[-1].mode == "-"
+    assert "jobs/20261209-0800-c/task.md" in disk.store  # nothing is deleted
+
+
+def test_read_result_and_all_tool_logs():
+    from elves.workshop import read_all_tool_logs, read_result, write_result
+
+    disk = MemDisk()
+    assert read_result(disk, "j") is None
+    write_result(disk, "j", {"a": 1})
+    assert read_result(disk, "j") == {"a": 1}
+    for i in range(5):
+        append_log_event(disk, "j", LogEvent(ts_ms=i, agent="elf-1", tool=f"t{i}"))
+    append_log_event(disk, "j", LogEvent(ts_ms=9, agent="elf-1", tool="s", kind="stream"))
+    assert [e.tool for e in read_all_tool_logs(disk, "j")["elf-1"]] == ["t0", "t1", "t2", "t3", "t4"]
 
 
 def test_redact_secrets_patterns():
@@ -105,3 +128,15 @@ def test_redact_secrets_patterns():
         assert secret not in out
     assert "safe key-short" in out
     assert json.dumps(out)
+
+
+def test_unique_job_id_never_reuses_an_existing_job():
+    from elves.workshop import unique_job_id
+
+    disk = MemDisk()
+    now = datetime(2026, 12, 10, 8, 30, tzinfo=timezone.utc)
+    assert unique_job_id(disk, "My task", now) == "20261210-0830Z-my-task"
+    disk.put_object("jobs/20261210-0830Z-my-task/task.md", "x")
+    assert unique_job_id(disk, "My task", now) == "20261210-0830Z-my-task-2"
+    disk.put_object("jobs/20261210-0830Z-my-task-2/meta.json", "{}")
+    assert unique_job_id(disk, "My task", now) == "20261210-0830Z-my-task-3"

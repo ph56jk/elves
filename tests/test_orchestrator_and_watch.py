@@ -168,8 +168,11 @@ def test_claude_command_never_uses_bare_and_env_is_cleaned(monkeypatch):
     assert "--strict-mcp-config" in cmd and "mcp__elves__*" in cmd
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "y")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "z")
     env = clean_claude_env()
-    assert "ANTHROPIC_API_KEY" not in env and "CLAUDE_CODE_OAUTH_TOKEN" not in env and "PATH" in env
+    for var in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"):
+        assert var not in env
+    assert "PATH" in env
 
 
 # ----------------------------------------------------------------------------- watch view
@@ -203,13 +206,6 @@ def test_watch_view_handles_empty_job():
 # ----------------------------------------------------------------------------- orchestrator (offline)
 def quiet():
     return Console(file=io.StringIO(), force_terminal=False)
-
-
-def test_claude_mode_is_rejected_before_any_sandbox_exists():
-    client = FakeClient()
-    with pytest.raises(OrchestratorError, match="phase 3"):
-        run_job(Settings(), "t", mock=False, client=client, disk=MemDisk(), console=quiet())
-    assert client.created == []
 
 
 def test_setup_failure_deletes_every_sandbox_and_marks_job_failed():
@@ -250,3 +246,14 @@ def test_failed_elf_fails_the_job_and_cleans_up(monkeypatch):
     assert result.status == "failed" and "elves failed" in result.error
     assert all(box.deleted for box in client.created)
     assert result.elf_results["elf-1"]["ok"] is False
+
+
+def test_sandbox_names_satisfy_archil_rules():
+    import re
+
+    from elves.orchestrator import sandbox_name
+
+    for job in ("20261210-0841Z-mock-report-check", "20261210-0841Z-" + "x" * 40):
+        for agent in ("santa", "elf-3"):
+            name = sandbox_name(job, agent)
+            assert re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", name), name

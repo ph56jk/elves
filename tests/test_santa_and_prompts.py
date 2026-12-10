@@ -1,0 +1,162 @@
+import json
+
+import pytest
+
+from elves.mock_elf import build_mock_plan
+from elves.models import IntegrationConfig, TaskSpec, WorkshopPlan
+from elves.santa import (
+    PLAN_JSON_SCHEMA,
+    PlanningError,
+    extract_structured_json,
+    plan_with_santa,
+    render_prompt,
+    validate_plan,
+)
+
+CONTRACT = "# Contract\n" + "GET /api/groups returns {groups: []}. " * 4
+
+
+def plan(owns_a=("package.json", "server.js"), owns_b=("public/index.html",), contract=CONTRACT, agents=("elf-1", "elf-2")):
+    return WorkshopPlan(
+        summary="s",
+        contract=contract,
+        tasks=[
+            TaskSpec(id="api", agent=agents[0], title="api", instructions="i", owns=list(owns_a)),
+            TaskSpec(id="ui", agent=agents[1], title="ui", instructions="i", owns=list(owns_b)),
+        ],
+        integration=IntegrationConfig(),
+    )
+
+
+# ------------------------------------------------------------------ extract_structured_json
+def test_extract_from_structured_output_field():
+    raw = json.dumps({"type": "result", "is_error": False, "result": "ok", "structured_output": {"tasks": [], "x": 1}})
+    assert extract_structured_json(raw) == {"tasks": [], "x": 1}
+
+
+def test_extract_from_result_string_dict_and_fenced_block():
+    data = {"summary": "s", "tasks": []}
+    assert extract_structured_json(json.dumps({"result": json.dumps(data)})) == data
+    assert extract_structured_json(json.dumps({"result": data})) == data
+    fenced = "Here is the plan:\n```json\n" + json.dumps(data) + "\n```\nDone."
+    assert extract_structured_json(json.dumps({"result": fenced})) == data
+    assert extract_structured_json(json.dumps(data)) == data
+
+
+def test_extract_errors():
+    with pytest.raises(PlanningError, match="boom"):
+        extract_structured_json(json.dumps({"is_error": True, "result": "boom"}))
+    with pytest.raises(PlanningError):
+        extract_structured_json("not json at all")
+    with pytest.raises(PlanningError):
+        extract_structured_json(json.dumps({"result": "no object here"}))
+    with pytest.raises(PlanningError):
+        extract_structured_json(json.dumps([1, 2]))
+
+
+# ------------------------------------------------------------------ validate_plan
+def test_valid_plans_pass():
+    assert validate_plan(plan(), 2) == []
+    for n in (1, 2, 3, 5):
+        assert validate_plan(build_mock_plan("x", n), n) == []
+
+
+def test_overlap_rules():
+    assert any("overlapping" in p for p in validate_plan(plan(owns_a=("server.js",), owns_b=("server.js",)), 2))
+    assert any("overlapping" in p for p in validate_plan(plan(owns_a=("public/",), owns_b=("public/app.js",)), 2))
+    assert any("overlapping" in p for p in validate_plan(plan(owns_a=("./src",), owns_b=("src/a.js",)), 2))
+    assert validate_plan(plan(owns_a=("src",), owns_b=("src2/a.js",)), 2) == []  # prefix of the name is not a parent
+
+
+def test_other_rules():
+    assert any("CONTRACT.md" in p for p in validate_plan(plan(owns_b=("CONTRACT.md",)), 2))
+    assert any("invalid path" in p for p in validate_plan(plan(owns_b=(".",)), 2))
+    assert any("invalid path" in p for p in validate_plan(plan(owns_b=("../x",)), 2))
+    assert any("invalid path" in p for p in validate_plan(plan(owns_b=("/etc/x",)), 2))
+    assert any("too short" in p for p in validate_plan(plan(contract="tiny"), 2))
+    assert any("exactly" in p for p in validate_plan(plan(), 3))
+    assert any("exactly" in p for p in validate_plan(plan(agents=("elf-1", "elf-9")), 2))
+    assert any("owns no files" in p for p in validate_plan(plan(owns_b=()), 2))
+    bad = plan()
+    bad.integration.port = 0
+    assert any("port" in p for p in validate_plan(bad, 2))
+    dup = plan()
+    dup.tasks[1].id = "api"
+    assert any("unique" in p for p in validate_plan(dup, 2))
+
+
+# ------------------------------------------------------------------ plan_with_santa
+def envelope(p: WorkshopPlan) -> str:
+    return json.dumps({"type": "result", "is_error": False, "structured_output": p.model_dump()})
+
+
+def test_plan_with_santa_first_try():
+    calls = []
+
+    def runner(prompt, schema, model, timeout):
+        calls.append((prompt, schema, model))
+        return envelope(plan())
+
+    got = plan_with_santa("Build X", "README.md", 2, "opus", runner=runner)
+    assert got.tasks[0].agent == "elf-1" and len(calls) == 1
+    assert calls[0][2] == "opus" and json.loads(calls[0][1]) == PLAN_JSON_SCHEMA
+    assert "Build X" in calls[0][0] and "elf-1, elf-2" in calls[0][0]
+
+
+def test_plan_with_santa_retries_once_with_feedback():
+    prompts = []
+    answers = [envelope(plan(owns_a=("server.js",), owns_b=("server.js",))), envelope(plan())]
+
+    def runner(prompt, schema, model, timeout):
+        prompts.append(prompt)
+        return answers.pop(0)
+
+    got = plan_with_santa("Build X", "", 2, "opus", runner=runner)
+    assert got.tasks[1].owns == ["public/index.html"]
+    assert len(prompts) == 2 and "previous plan was rejected" in prompts[1] and "overlapping ownership" in prompts[1]
+
+
+def test_plan_with_santa_gives_up_after_two_bad_answers():
+    count = []
+
+    def runner(prompt, schema, model, timeout):
+        count.append(1)
+        return "garbage"
+
+    with pytest.raises(PlanningError, match="valid plan"):
+        plan_with_santa("Build X", "", 2, "opus", runner=runner)
+    assert len(count) == 2
+
+
+def test_plan_with_santa_handles_schema_violation():
+    answers = [json.dumps({"structured_output": {"summary": "only a summary"}}), envelope(plan())]
+    got = plan_with_santa("t", "", 2, "opus", runner=lambda *a: answers.pop(0))
+    assert len(got.tasks) == 2
+
+
+# ------------------------------------------------------------------ prompts
+def test_santa_plan_prompt_demands_a_concrete_contract():
+    text = render_prompt("santa_plan.md", task="T", repo_tree="README.md", elves_count=3, elf_names="elf-1, elf-2, elf-3")
+    for needle in ("CONTRACT.md", "CommonJS", "package.json", "overlap", "3", "npm test", "3000", "element ids"):
+        assert needle in text, needle
+
+
+def test_elf_prompt_contains_the_protocol():
+    text = render_prompt(
+        "elf_work.md", agent="elf-2", branch="elf-2", task_title="UI", task_instructions="Build it", job_task="Big goal",
+        contract="THE CONTRACT TEXT", owned_files="- public/index.html", peers="elf-1, elf-3", minutes=20,
+    )
+    for needle in ("elf-2", "UI", "Build it", "Big goal", "THE CONTRACT TEXT", "- public/index.html", "elf-1, elf-3",
+                   "chat_say", "chat_read", "@mention", "board_update", "git push origin elf-2", "ONLY these files",
+                   "node_modules", "0.5 to 1 second", "20 minutes", "bash"):
+        assert needle in text, needle
+    assert '{"items": [...]}' in text  # the escaped example braces render correctly
+
+
+def test_integrate_prompt():
+    text = render_prompt(
+        "santa_integrate.md", round_num=1, max_rounds=2, failure_kind="tests failed", details="not ok 3", contract="C",
+        install_cmd="npm install", test_cmd="npm test",
+    )
+    for needle in ("round 1 of 2", "tests failed", "not ok 3", "npm install", "npm test", "conflict", "chat_say"):
+        assert needle in text, needle

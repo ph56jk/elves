@@ -5,7 +5,9 @@ Every sandbox created here is tracked and removed in a ``finally`` block (and Ar
 
 from __future__ import annotations
 
+import re
 import shlex
+import shutil
 import signal
 import sys
 import tempfile
@@ -19,7 +21,6 @@ from pathlib import Path
 from typing import Any
 
 from rich.console import Console
-from rich.panel import Panel
 
 from .archil_client import (
     create_client,
@@ -31,13 +32,24 @@ from .archil_client import (
     safe_delete_sandbox,
 )
 from .bridge import BridgeCore
-from .brain_runner import BrainRunResult, BrainSpec, clean_claude_env, run_brains_parallel
+from .brain_runner import (
+    BrainRunResult,
+    BrainSpec,
+    build_claude_brain_cmd,
+    claude_login_method,
+    clean_claude_env,
+    run_brains_parallel,
+    write_mcp_config,
+)
 from .config import Settings
 from .mock_elf import build_mock_plan
 from .models import JobMetadata, RunResult, WorkshopPlan
+from .report import publish_report
+from .santa import PlanningError, heal_with_santa, plan_with_santa, render_prompt, run_claude_json  # noqa: F401
 from .workshop import (
-    make_job_id,
+    unique_job_id,
     post_chat,
+    read_result,
     repo_path_in_sandbox,
     update_board,
     write_job_meta,
@@ -48,6 +60,7 @@ from .workshop import (
 
 MOUNT = "/workshop"
 WORK = "/work"
+MAX_HEAL_ROUNDS = 2
 
 
 def _raise_interrupt(*_: Any) -> None:
@@ -77,6 +90,8 @@ def http_check(url: str, tries: int = 6, delay: float = 2.0, expect: str | None 
                     return resp.status, body
                 last = f"unexpected body: {body[:100]}"
         except urllib.error.HTTPError as exc:
+            if exc.code < 500:  # the server answered (an API-only app may 404 on '/')
+                return exc.code, ""
             last = f"HTTP {exc.code}"
         except Exception as exc:
             last = f"{type(exc).__name__}: {exc}"
@@ -116,9 +131,15 @@ class _Run:
         return [agent for agent, ok in done if ok]
 
 
+def sandbox_name(job_id: str, agent: str) -> str:
+    """Archil names: 1-63 chars, lowercase letters, digits and hyphens, starting and ending alphanumeric."""
+    name = re.sub(r"[^a-z0-9-]+", "-", f"elves-{job_id}-{agent}".lower())
+    return name[:63].strip("-")
+
+
 def _make_elf(run: _Run, agent: str, main_branch: str, repo: str) -> None:
     box = create_elf_sandbox(
-        run.client, run.disk, name=f"elves-{run.job_id}-{agent}"[:60], job_id=run.job_id, agent=agent, max_ttl_seconds=1800
+        run.client, run.disk, name=sandbox_name(run.job_id, agent), job_id=run.job_id, agent=agent, max_ttl_seconds=1800
     )
     run.track_elf(agent, box)
     _sh(
@@ -142,6 +163,154 @@ def _make_elf(run: _Run, agent: str, main_branch: str, repo: str) -> None:
     )
 
 
+def _git_commits(sandbox: Any, rev_range: str) -> list[str]:
+    res = exec_with_retry(sandbox, f"git log --format='%h %s' {rev_range}", cwd=WORK, timeout_seconds=60)
+    return [line.strip() for line in res.stdout.splitlines() if line.strip()] if res.exit_code == 0 else []
+
+
+def _elf_specs(
+    run: _Run,
+    plan: WorkshopPlan,
+    task: str,
+    *,
+    mock: bool,
+    brain_dir: str,
+    brain_timeout: int,
+    env_file: Path | None,
+) -> list[BrainSpec]:
+    specs = []
+    elves_bin = str(Path(sys.executable).parent / "elves")
+    for t in plan.tasks:
+        others = [o.agent for o in plan.tasks if o.agent != t.agent]
+        sandbox_id = run.elves[t.agent].id
+        if mock:
+            cmd = [
+                sys.executable, "-m", "elves.mock_elf", "--job", run.job_id, "--agent", t.agent,
+                "--sandbox", sandbox_id, "--task-id", t.id, "--cwd", WORK, "--peers", ",".join(others),
+            ]
+            if env_file:
+                cmd += ["--env-file", str(env_file)]
+            specs.append(
+                BrainSpec(agent=t.agent, command=cmd, cwd=brain_dir, timeout_seconds=brain_timeout, env=clean_claude_env())
+            )
+            continue
+        cfg = write_mcp_config(
+            Path(brain_dir), elves_bin=elves_bin, job_id=run.job_id, agent=t.agent, sandbox_id=sandbox_id,
+            cwd=WORK, env_file=str(env_file) if env_file else None,
+        )
+        prompt = render_prompt(
+            "elf_work.md",
+            agent=t.agent,
+            branch=t.agent,
+            task_title=t.title,
+            task_instructions=t.instructions,
+            job_task=task,
+            contract=plan.contract,
+            owned_files="\n".join(f"- {o}" for o in t.owns),
+            peers=", ".join(others) or "none",
+            minutes=max(1, brain_timeout // 60),
+        )
+        specs.append(
+            BrainSpec(
+                agent=t.agent,
+                command=build_claude_brain_cmd(prompt, cfg, run.settings.elves_model),
+                cwd=brain_dir,
+                timeout_seconds=brain_timeout,
+                env=clean_claude_env(),
+                retry_on_zero_tools=True,
+            )
+        )
+    return specs
+
+
+def _integrate(
+    run: _Run,
+    plan: WorkshopPlan,
+    result: RunResult,
+    *,
+    main_branch: str,
+    mock: bool,
+    brain_dir: str,
+    env_file: Path | None,
+) -> None:
+    """Merge every elf branch into main, then install and test; Santa repairs problems (max 2 rounds)."""
+    santa = run.santa
+    elves_bin = str(Path(sys.executable).parent / "elves")
+
+    def heal(kind: str, details: str) -> None:
+        result.heal_rounds += 1
+        run.stage(f"Santa repair round {result.heal_rounds}/{MAX_HEAL_ROUNDS}: {kind}")
+        cfg = write_mcp_config(
+            Path(brain_dir), elves_bin=elves_bin, job_id=run.job_id, agent="santa", sandbox_id=santa.id,
+            cwd=WORK, env_file=str(env_file) if env_file else None,
+        )
+        prompt = render_prompt(
+            "santa_integrate.md",
+            round_num=result.heal_rounds,
+            max_rounds=MAX_HEAL_ROUNDS,
+            failure_kind=kind,
+            details=redact_secrets(details)[-3000:],
+            contract=plan.contract,
+            install_cmd=plan.integration.install,
+            test_cmd=plan.integration.test,
+        )
+        post_chat(run.disk, run.job_id, "santa", f"Repair round {result.heal_rounds}: {kind}")
+        brain = heal_with_santa(
+            prompt=prompt,
+            mcp_config=cfg,
+            model=run.settings.elves_santa_model,
+            job_id=run.job_id,
+            disk=run.disk,
+            cwd=brain_dir,
+            timeout_seconds=600,
+            cancel_event=run.cancel,
+        )
+        if not brain.ok:
+            raise OrchestratorError(f"Santa's repair round {result.heal_rounds} failed: {brain.error}")
+
+    _sh(santa, "git fetch -q origin", cwd=WORK, what="santa: fetch")
+    for t in plan.tasks:
+        result.commits_by_agent[t.agent] = _git_commits(santa, f"origin/{shlex.quote(main_branch)}..origin/{shlex.quote(t.agent)}")
+    for t in plan.tasks:
+        merged = exec_with_retry(
+            santa, f"git merge --no-ff -q -m 'Merge {t.agent} ({t.id})' origin/{shlex.quote(t.agent)}", cwd=WORK,
+            timeout_seconds=120,
+        )
+        if merged.exit_code != 0:
+            result.merge_conflicts.append(t.agent)
+            detail = (merged.stdout + merged.stderr)[-1500:]
+            if mock or result.heal_rounds >= MAX_HEAL_ROUNDS:
+                exec_with_retry(santa, "git merge --abort", cwd=WORK, timeout_seconds=60)
+                raise OrchestratorError(f"merge of {t.agent} failed: {detail}")
+            status = exec_with_retry(santa, "git status --short", cwd=WORK, timeout_seconds=60).stdout
+            heal(f"merging origin/{t.agent} into {main_branch} produced conflicts", f"{detail}\n\n{status}")
+            left = exec_with_retry(santa, "git diff --name-only --diff-filter=U", cwd=WORK, timeout_seconds=60).stdout.strip()
+            if not left:  # resolved but maybe not committed yet
+                exec_with_retry(santa, "test -f .git/MERGE_HEAD && git commit -q --no-edit || true", cwd=WORK, timeout_seconds=60)
+                left = exec_with_retry(santa, "git diff --name-only --diff-filter=U", cwd=WORK, timeout_seconds=60).stdout.strip()
+            if left:
+                exec_with_retry(santa, "git merge --abort", cwd=WORK, timeout_seconds=60)
+                raise OrchestratorError(f"Santa could not resolve the conflicts in: {left}")
+        result.merged_branches.append(t.agent)
+
+    while True:
+        install = exec_with_retry(santa, plan.integration.install, cwd=WORK, timeout_seconds=300)
+        tested = (
+            exec_with_retry(santa, plan.integration.test, cwd=WORK, timeout_seconds=300) if install.exit_code == 0 else install
+        )
+        output = redact_secrets((tested.stdout or "") + (tested.stderr or ""))[-3000:]
+        result.tests_passed = install.exit_code == 0 and tested.exit_code == 0
+        result.test_output = output
+        if result.tests_passed:
+            break
+        if mock or result.heal_rounds >= MAX_HEAL_ROUNDS:
+            raise OrchestratorError("integration tests failed:\n" + output[-800:])
+        what = "install failed" if install.exit_code != 0 else "tests failed"
+        heal(f"{what} after merging all branches", output)
+    result.commits_by_agent["santa"] = _git_commits(santa, f"origin/{shlex.quote(main_branch)}..HEAD")
+    _sh(santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push main")
+
+
 def run_job(
     settings: Settings,
     task: str,
@@ -158,13 +327,19 @@ def run_job(
     verify_url: bool = True,
 ) -> RunResult:
     console = console or Console()
-    if not mock:
-        raise OrchestratorError("Claude-powered elves arrive in phase 3. Use --mock for now.")
     elves = max(1, elves)
+    if not mock:  # fail fast, before any sandbox exists: Elves must use the logged-in Claude subscription only
+        method = claude_login_method()
+        if method != "claude.ai":
+            raise OrchestratorError(
+                "Claude Code is not logged in with a claude.ai account"
+                + (f" (auth method: {method})" if method else "")
+                + ". Run `claude` once and log in. Elves never uses API keys or tokens."
+            )
     client = client or create_client(settings)
     disk = disk or open_workshop_disk(settings)
     started = time.monotonic()
-    job_id = make_job_id(task)
+    job_id = unique_job_id(disk, task)
     run = _Run(settings, client, disk, job_id, console)
     meta = JobMetadata(
         job_id=job_id,
@@ -176,6 +351,13 @@ def run_job(
     result = RunResult(job_id=job_id, status="running")
     repo = repo_path_in_sandbox(job_id, MOUNT)
     keep_santa = False
+    brain_dir = tempfile.mkdtemp(prefix="elves-brains-")
+    mark = {"t": time.monotonic()}
+
+    def lap(name: str) -> None:
+        now = time.monotonic()
+        result.step_timings[name] = round(now - mark["t"], 1)
+        mark["t"] = now
 
     def set_status(status: str) -> None:
         meta.status = status
@@ -185,18 +367,35 @@ def run_job(
         except Exception:
             pass
 
+    def summary_dict() -> dict[str, Any]:
+        return {
+            "status": result.status,
+            "error": result.error,
+            "app_url": result.app_url,
+            "tests_passed": result.tests_passed,
+            "merged_branches": result.merged_branches,
+            "merge_conflicts": result.merge_conflicts,
+            "heal_rounds": result.heal_rounds,
+            "sandboxes_used": result.sandboxes_used,
+            "commits_by_agent": result.commits_by_agent,
+            "step_timings": result.step_timings,
+            "duration_seconds": round(time.monotonic() - started, 1),
+            "keep_alive_minutes": keep_alive_minutes,
+            "elf_results": result.elf_results,
+        }
+
     previous_term = None
     in_main = threading.current_thread() is threading.main_thread()
     if in_main:
         previous_term = signal.signal(signal.SIGTERM, _raise_interrupt)
     try:
         # 1. INIT JOB
-        run.stage(f"Job [bold]{job_id}[/bold]: creating Santa's sandbox")
+        run.stage(f"Job [bold]{job_id}[/bold] ({'mock' if mock else 'Claude'}): creating Santa's sandbox")
         write_task(disk, job_id, task)
         set_status("starting")
         ttl = max(1800, (keep_alive_minutes + 20) * 60)
         run.santa = create_elf_sandbox(
-            client, disk, name=f"elves-{job_id}-santa"[:60], job_id=job_id, agent="santa", max_ttl_seconds=ttl
+            client, disk, name=sandbox_name(job_id, "santa"), job_id=job_id, agent="santa", max_ttl_seconds=ttl
         )
         meta.santa_sandbox_id = run.santa.id
         result.santa_sandbox_id = run.santa.id
@@ -215,11 +414,13 @@ def run_job(
                 run.santa, f"git --git-dir={shlex.quote(repo)} symbolic-ref --short HEAD", what="detect main branch"
             ).strip() or "main"
             _sh(run.santa, f"git clone -q {shlex.quote(repo)} {WORK}", timeout=300, what="santa: clone")
+            repo_tree = _sh(run.santa, "git ls-files | head -200", cwd=WORK, what="list repo files").strip()
         else:
             main_branch = "main"
             _sh(run.santa, f"git init -q --bare -b main {shlex.quote(repo)}", what="init bare repo")
             _sh(run.santa, f"git init -q -b main {WORK}", what="santa: init work tree")
             santa_core.write_file("README.md", f"# {task}\n\nBuilt by Santa's elves.\n")
+            santa_core.write_file(".gitignore", "node_modules/\n.env\n")
             _sh(
                 run.santa,
                 f"git add -A && git commit -q -m 'chore: initial commit' && git remote add origin {shlex.quote(repo)} "
@@ -227,11 +428,18 @@ def run_job(
                 cwd=WORK,
                 what="santa: seed repo",
             )
+            repo_tree = "README.md\n.gitignore"
+        lap("init_s")
 
         # 2. PLAN
         set_status("planning")
-        run.stage("Planning (mock plan)")
-        plan: WorkshopPlan = build_mock_plan(task, elves)
+        if mock:
+            run.stage("Planning (mock plan)")
+            plan: WorkshopPlan = build_mock_plan(task, elves)
+        else:
+            run.stage(f"Santa is planning with Claude ({settings.elves_santa_model})")
+            plan = plan_with_santa(task, repo_tree, elves, settings.elves_santa_model)
+        result.sandboxes_used = 1 + len(plan.tasks)
         write_plan(disk, job_id, plan)
         santa_core.write_file("CONTRACT.md", plan.contract)
         _sh(
@@ -252,6 +460,7 @@ def run_job(
         for t in plan.tasks:
             update_board(disk, job_id, t.agent, "queued", t.title, task_id=t.id, title=t.title)
         update_board(disk, job_id, "santa", "working", "waiting for the elves")
+        lap("plan_s")
 
         # 3. SPAWN (parallel)
         set_status("spawning")
@@ -266,23 +475,12 @@ def run_job(
                     errors.append(f"{type(exc).__name__}: {exc}")
         if errors:
             raise OrchestratorError("could not set up elves: " + " | ".join(errors))
+        lap("spawn_s")
 
         # 4. WORK
         set_status("working")
-        run.stage("Elves are working")
-        brain_dir = tempfile.mkdtemp(prefix="elves-brains-")
-        specs = []
-        for t in plan.tasks:
-            others = [o.agent for o in plan.tasks if o.agent != t.agent]
-            cmd = [
-                sys.executable, "-m", "elves.mock_elf", "--job", job_id, "--agent", t.agent,
-                "--sandbox", run.elves[t.agent].id, "--task-id", t.id, "--cwd", WORK, "--peers", ",".join(others),
-            ]
-            if env_file:
-                cmd += ["--env-file", str(env_file)]
-            specs.append(
-                BrainSpec(agent=t.agent, command=cmd, cwd=brain_dir, timeout_seconds=brain_timeout, env=clean_claude_env())
-            )
+        run.stage("Elves are working" + ("" if mock else f" (Claude {settings.elves_model})"))
+        specs = _elf_specs(run, plan, task, mock=mock, brain_dir=brain_dir, brain_timeout=brain_timeout, env_file=env_file)
         brain_results: dict[str, BrainRunResult] = run_brains_parallel(specs, disk, job_id, run.cancel)
         for agent, br in brain_results.items():
             result.elf_results[agent] = {
@@ -298,33 +496,22 @@ def run_job(
         failed = [a for a, br in brain_results.items() if not br.ok]
         if failed:
             raise OrchestratorError("elves failed: " + "; ".join(f"{a}: {brain_results[a].error}" for a in failed))
+        lap("work_s")
 
         # 5. INTEGRATE
         set_status("integrating")
         run.stage("Santa is merging the elf branches")
-        _sh(run.santa, "git fetch -q origin", cwd=WORK, what="santa: fetch")
-        for t in plan.tasks:
-            _sh(
-                run.santa,
-                f"git merge --no-ff -q -m 'Merge {t.agent} ({t.id})' origin/{shlex.quote(t.agent)}",
-                cwd=WORK,
-                what=f"santa: merge {t.agent}",
-            )
-            result.merged_branches.append(t.agent)
-        _sh(run.santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push main")
-        _sh(run.santa, plan.integration.install, cwd=WORK, timeout=300, what="install")
-        tested = exec_with_retry(run.santa, plan.integration.test, cwd=WORK, timeout_seconds=300)
-        result.tests_passed = tested.exit_code == 0
-        result.test_output = redact_secrets((tested.stdout or "") + (tested.stderr or ""))[-3000:]
+        _integrate(run, plan, result, main_branch=main_branch, mock=mock, brain_dir=brain_dir, env_file=env_file)
         meta.tests_passed = result.tests_passed
         post_chat(
             disk,
             job_id,
             "santa",
-            f"Merged {', '.join('@' + a for a in result.merged_branches)}. Tests {'PASSED' if result.tests_passed else 'FAILED'}.",
+            f"Merged {', '.join('@' + a for a in result.merged_branches)}"
+            + (f" (conflicts in {', '.join(result.merge_conflicts)}, repaired)" if result.merge_conflicts else "")
+            + f". Tests {'PASSED' if result.tests_passed else 'FAILED'}.",
         )
-        if not result.tests_passed:
-            raise OrchestratorError("integration tests failed:\n" + result.test_output[-800:])
+        lap("integrate_s")
 
         # 6. SHOWTIME
         set_status("showtime")
@@ -332,13 +519,15 @@ def run_job(
         app_proc = run.santa.run(plan.integration.start, cwd=WORK)
         port = plan.integration.port
         probe = (
-            f"python3 -c \"import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:{port}/api/health',"
-            f"timeout=3).status)\""
+            "python3 -c \"import urllib.request,urllib.error\n"
+            "try:\n print(urllib.request.urlopen('http://127.0.0.1:%d/',timeout=3).status)\n"
+            "except urllib.error.HTTPError as e:\n print(e.code)\"" % port
         )
         up = False
-        for _ in range(20):
+        for _ in range(25):
             probe_res = exec_with_retry(run.santa, probe, timeout_seconds=15)
-            if probe_res.exit_code == 0 and probe_res.stdout.strip() == "200":
+            out = probe_res.stdout.strip()
+            if probe_res.exit_code == 0 and out.isdigit() and int(out) < 500:
                 up = True
                 break
             time.sleep(1)
@@ -357,34 +546,15 @@ def run_job(
         result.app_url = url
         meta.app_url = url
         if verify_url:
-            status, body = http_check(url.rstrip("/") + "/api/health", expect="ok")
-            if status != 200:
+            status, body = http_check(url)
+            if status is None:
                 raise OrchestratorError(f"public URL {url} not reachable: {body}")
         post_chat(disk, job_id, "santa", f"The app is live at {url}")
         update_board(disk, job_id, "santa", "done", f"app live at {url}")
         result.status = "done"
         set_status("done")
         keep_santa = keep_alive_minutes > 0
-        write_result(
-            disk,
-            job_id,
-            {
-                "status": "done",
-                "app_url": url,
-                "tests_passed": result.tests_passed,
-                "merged_branches": result.merged_branches,
-                "duration_seconds": round(time.monotonic() - started, 1),
-                "keep_alive_minutes": keep_alive_minutes,
-            },
-        )
-        console.print(
-            Panel(
-                f"[bold green]{url}[/bold green]\n"
-                + (f"Santa's sandbox stays up for about {keep_alive_minutes} min, then Archil deletes it."
-                   if keep_santa else "Santa's sandbox is being deleted."),
-                title="App is live",
-            )
-        )
+        lap("showtime_s")
         return result
     except KeyboardInterrupt:
         run.cancel.set()
@@ -399,18 +569,38 @@ def run_job(
         return result
     finally:
         run.cancel.set()
-        if result.status != "done":
-            try:
-                write_result(disk, job_id, {"status": result.status, "error": result.error})
-            except Exception:
-                pass
+        try:
+            write_result(disk, job_id, summary_dict())
             set_status(result.status)
+            report_started = time.monotonic()
+            result.report_url = publish_report(disk, job_id)
+            result.step_timings["report_s"] = round(time.monotonic() - report_started, 1)
+            meta.report_url = result.report_url
+        except Exception as exc:  # the report is a bonus: never block cleanup
+            console.print(f"[yellow]could not publish the report: {type(exc).__name__}: {exc}[/yellow]")
         deleted = run.delete_elves()
         if run.santa is not None and not keep_santa:
             safe_delete_sandbox(run.santa)
         result.duration_seconds = round(time.monotonic() - started, 1)
+        result.step_timings["total_s"] = result.duration_seconds
+        try:
+            write_result(disk, job_id, {**(read_result(disk, job_id) or {}), **summary_dict()})
+            set_status(result.status)
+        except Exception:
+            pass
+        shutil.rmtree(brain_dir, ignore_errors=True)
         if result.status == "done":
-            set_status("done")
+            console.print("[bold green]Done.[/bold green]")
+            console.print(f"[bold green]App:[/bold green]    {result.app_url}", soft_wrap=True)
+            if result.report_url:
+                console.print(f"[bold cyan]Report:[/bold cyan] {result.report_url}", soft_wrap=True)
+            console.print(
+                f"Santa's sandbox stays up for about {keep_alive_minutes} min, then Archil deletes it."
+                if keep_santa
+                else "Santa's sandbox was deleted."
+            )
+        elif result.report_url:
+            console.print(f"Report: {result.report_url}", soft_wrap=True)
         console.print(f"Cleaned up {len(deleted)} elf sandbox(es){'' if keep_santa else ' and Santa'}.")
         if in_main and previous_term is not None:
             signal.signal(signal.SIGTERM, previous_term)

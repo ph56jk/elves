@@ -100,16 +100,12 @@ def cleanup(
     console.print(f"Deleted {len(deleted)} sandbox(es).")
 
 
-def _phase3(name: str) -> None:
-    console.print(f"[yellow]`elves {name}` arrives in a later phase.[/yellow]")
-
-
 @app.command()
 def run(
     task: str = typer.Argument(..., help="The coding task."),
     elves: int = typer.Option(3, "--elves", min=1, max=10, help="Number of elves."),
     repo: Optional[str] = typer.Option(None, "--repo", help="Git URL to start from (default: a fresh repo)."),
-    mock: bool = typer.Option(False, "--mock", help="Use scripted mock elves instead of Claude (no LLM calls)."),
+    mock: bool = typer.Option(False, "--mock", help="Use scripted mock elves instead of Claude (no LLM calls, no Claude quota)."),
     keep_alive: int = typer.Option(30, "--keep-alive", help="Minutes Santa's sandbox (and the app) stays up."),
     timeout: int = typer.Option(1200, "--timeout", help="Per-elf brain timeout in seconds."),
     env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
@@ -137,7 +133,9 @@ def run(
         return
     console.print(
         f"Job [bold]{result.job_id}[/bold]: {result.status} in {result.duration_seconds:.0f}s"
-        + (f" | {result.app_url}" if result.app_url else "")
+        + (f" | app {result.app_url}" if result.app_url else "")
+        + (f" | report {result.report_url}" if result.report_url else ""),
+        soft_wrap=True,
     )
     if result.status != "done":
         raise typer.Exit(1)
@@ -177,13 +175,31 @@ def jobs(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
     except ConfigError as exc:
         _fail(str(exc))
         return
-    table = Table("Job", "Status", "Mode", "Task", "App")
+    table = Table("Job", "Status", "Mode", "Task", "App", "Report")
+    table.columns[0].no_wrap = True
     for j in found:
-        table.add_row(j.job_id, j.status, j.mode, j.task[:50], j.app_url or "-")
+        table.add_row(
+            j.job_id, j.status, j.mode, j.task[:40], (j.app_url or "-")[:36], "yes" if j.report_url else "-"
+        )
     console.print(table if found else "No jobs yet.")
 
 
 @app.command()
-def report(job: str = typer.Argument(..., help="Job id.")) -> None:
-    """Show the report of a job (later phase)."""
-    _phase3("report")
+def report(
+    job: str = typer.Argument(..., help="Job id."),
+    env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
+) -> None:
+    """Rebuild report.html for a job from the disk and print a fresh 7-day share link."""
+    from .archil_client import open_workshop_disk
+    from .report import publish_report
+
+    try:
+        disk = open_workshop_disk(load_settings(env_file))
+        url = publish_report(disk, job)
+    except ConfigError as exc:
+        _fail(str(exc))
+        return
+    except Exception as exc:
+        _fail(f"Could not build the report: {type(exc).__name__}: {exc}")
+        return
+    console.print(f"Report for [bold]{job}[/bold]: {url}", soft_wrap=True)

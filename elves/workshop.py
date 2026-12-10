@@ -43,7 +43,20 @@ def next_ts_ms() -> int:
 def make_job_id(task: str, now: datetime | None = None) -> str:
     now = now or datetime.now(timezone.utc)
     slug = re.sub(r"[^a-z0-9]+", "-", task.lower()).strip("-")[:30].strip("-") or "job"
-    return f"{now.strftime('%Y%m%d-%H%M')}-{slug}"
+    now = now.astimezone(timezone.utc)
+    return f"{now.strftime('%Y%m%d-%H%M')}Z-{slug}"
+
+
+def unique_job_id(disk: Any, task: str, now: datetime | None = None) -> str:
+    """``make_job_id`` plus ``-2``, ``-3``... when a job with that id already exists on the disk."""
+    base = make_job_id(task, now)
+    candidate, n = base, 2
+    while True:
+        listing = disk.list_objects(f"jobs/{candidate}/")
+        if not listing.objects and not listing.common_prefixes:
+            return candidate
+        candidate = f"{base}-{n}"
+        n += 1
 
 
 def job_prefix(job_id: str) -> str:
@@ -184,12 +197,57 @@ def read_latest_logs(disk: Any, job_id: str, tail: int = 1) -> dict[str, list[Lo
     return out
 
 
+def read_result(disk: Any, job_id: str) -> dict[str, Any] | None:
+    return _get_json(disk, f"{job_prefix(job_id)}/result/summary.json")
+
+
+def read_all_tool_logs(disk: Any, job_id: str) -> dict[str, list[LogEvent]]:
+    """Every tool-call event per agent (oldest first), for the report."""
+    listing = disk.list_objects(f"{job_prefix(job_id)}/logs/", recursive=True)
+    out: dict[str, list[LogEvent]] = {}
+    for obj in listing.objects:
+        name = obj.key.rsplit("/", 1)[-1]
+        if not name.endswith(".jsonl"):
+            continue
+        try:
+            raw = disk.get_object(obj.key).decode("utf-8", "replace")
+        except Exception:
+            continue
+        events: list[LogEvent] = []
+        for line in raw.splitlines():
+            try:
+                ev = LogEvent.model_validate(json.loads(line))
+            except Exception:
+                continue
+            if ev.kind == "tool":
+                events.append(ev)
+        if events:
+            out[name[: -len(".jsonl")]] = events
+    return out
+
+
+def _legacy_task(disk: Any, job_id: str) -> str:
+    text = read_task(disk, job_id)
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            return line
+    return "(legacy)"
+
+
 def list_jobs(disk: Any) -> list[JobMetadata]:
-    """Jobs on the disk, newest first (by job id, which starts with a UTC timestamp)."""
+    """Jobs with metadata first (newest first); legacy jobs (no meta.json) last. Nothing is ever deleted."""
     listing = disk.list_objects("jobs/")
     ids = sorted({p.rstrip("/").rsplit("/", 1)[-1] for p in listing.common_prefixes}, reverse=True)
-    jobs: list[JobMetadata] = []
+    modern: list[JobMetadata] = []
+    legacy: list[JobMetadata] = []
     for job_id in ids:
         meta = read_job_meta(disk, job_id)
-        jobs.append(meta or JobMetadata(job_id=job_id, task="(no metadata)", created_at="", status="unknown"))
-    return jobs
+        if meta:
+            modern.append(meta)
+        else:
+            legacy.append(
+                JobMetadata(job_id=job_id, task=_legacy_task(disk, job_id), created_at="", status="legacy", mode="-")
+            )
+    modern.sort(key=lambda m: (m.created_at, m.job_id), reverse=True)
+    return modern + legacy

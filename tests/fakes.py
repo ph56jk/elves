@@ -87,3 +87,86 @@ class FakeClient:
         self.fail_on = fail_on
         self.created: list[FakeSandbox] = []
         self.sandboxes = FakeSandboxes(self)
+
+
+def _share(self, key, expires_in=None):
+    return SimpleNamespace(url=f"https://share.invalid/{key}?exp={expires_in}", expires_in=expires_in)
+
+
+MemDisk.share = _share
+
+
+class _Files:
+    def __init__(self) -> None:
+        self.uploaded: dict[str, bytes] = {}
+
+    def upload_file(self, local_path, remote_path, *, mode=None):
+        from pathlib import Path
+
+        self.uploaded[remote_path] = Path(local_path).read_bytes()
+
+    def download_file(self, remote_path, local_path):
+        from pathlib import Path
+
+        Path(local_path).write_bytes(self.uploaded[remote_path])
+
+
+class _Proc:
+    def disconnect(self):
+        pass
+
+    def kill(self):
+        pass
+
+
+class ScriptedSandbox(FakeSandbox):
+    """A sandbox whose answers depend on shared ``state`` (used to script merge conflicts and failing tests)."""
+
+    def __init__(self, state: dict, **kwargs) -> None:
+        super().__init__()
+        self.state = state
+        self.files = _Files()
+        self.kwargs = kwargs
+
+    def exec(self, command, **kwargs):
+        self.commands.append(command)
+        st = self.state
+        if "git merge --no-ff" in command and "origin/elf-2" in command and st.get("conflict") and not st.get("healed"):
+            return FakeResult(exit_code=1, stdout="CONFLICT (content): Merge conflict in server.js")
+        if "--diff-filter=U" in command:
+            return FakeResult(stdout="" if st.get("healed") or not st.get("conflict") else "server.js\n")
+        if command.startswith("npm test"):
+            fails = st.get("test_fail_until_heals", 0)
+            if st.get("heals", 0) < fails:
+                return FakeResult(exit_code=1, stdout="not ok 1 - something broke")
+            return FakeResult(stdout="ok 1 - all good")
+        if command.startswith("git log --format"):
+            return FakeResult(stdout="abc1234 feat: some work\n")
+        if "urllib.request" in command:
+            return FakeResult(stdout="200\n")
+        return FakeResult(stdout="ok\n")
+
+    def run(self, command, **kwargs):
+        return _Proc()
+
+    def expose_port(self, port):
+        return f"{port}-fake.example.app"
+
+    def set_timeout(self, *a, **k):
+        pass
+
+
+class ScriptedClient(FakeClient):
+    def __init__(self, state: dict) -> None:
+        super().__init__()
+        self.state = state
+        outer = self
+
+        class _Boxes:
+            def create(self, **kwargs):
+                box = ScriptedSandbox(outer.state, **kwargs)
+                box.kwargs = kwargs
+                outer.created.append(box)
+                return box
+
+        self.sandboxes = _Boxes()

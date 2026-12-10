@@ -68,6 +68,7 @@ class JobMetadata(BaseModel):
     santa_sandbox_id: str | None = None
     duration_seconds: float | None = None
     tests_passed: bool | None = None
+    report_url: str | None = None
 
 
 class RunResult(BaseModel):
@@ -81,3 +82,9 @@ class RunResult(BaseModel):
     elf_results: dict[str, Any] = Field(default_factory=dict)
     merged_branches: list[str] = Field(default_factory=list)
     error: str | None = None
+    report_url: str | None = None
+    step_timings: dict[str, float] = Field(default_factory=dict)
+    merge_conflicts: list[str] = Field(default_factory=list)
+    heal_rounds: int = 0
+    sandboxes_used: int = 0
+    commits_by_agent: dict[str, list[str]] = Field(default_factory=dict)

@@ -31,6 +31,19 @@ def clean_claude_env(base: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def claude_login_method() -> str | None:
+    """Auth method Claude Code uses once token variables are removed ('claude.ai' = the subscription login)."""
+    try:
+        done = subprocess.run(
+            ["claude", "auth", "status"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+            env=clean_claude_env(),
+        )
+        info = json.loads(done.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return str(info.get("authMethod")) if info.get("loggedIn") else None
+
+
 def write_mcp_config(
     directory: Path, *, elves_bin: str, job_id: str, agent: str, sandbox_id: str, cwd: str, env_file: str | None
 ) -> Path:

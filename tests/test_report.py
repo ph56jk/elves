@@ -1,0 +1,145 @@
+import json
+import re
+
+from elves.models import BoardEntry, ChatMessage, JobMetadata, LogEvent, TaskSpec, WorkshopPlan
+from elves.report import ReportData, collect_report_data, publish_report, render_report_html
+from elves.workshop import (
+    append_log_event,
+    post_chat,
+    update_board,
+    write_job_meta,
+    write_plan,
+    write_result,
+    write_task,
+)
+
+from fakes import MemDisk
+
+PLAN = WorkshopPlan(
+    summary="Secret Santa app",
+    contract="# Contract\nPOST /api/groups -> 201 {id}\n<script>alert('contract')</script>",
+    tasks=[
+        TaskSpec(id="api", agent="elf-1", title="API", instructions="Do the api", owns=["server.js"]),
+        TaskSpec(id="ui", agent="elf-2", title="UI", instructions="Do the ui", owns=["public/"]),
+    ],
+)
+
+
+def data(**over):
+    base = dict(
+        job_id="20261210-0900Z-demo",
+        task="Build <b>Secret Santa</b>",
+        meta=JobMetadata(job_id="20261210-0900Z-demo", task="t", created_at="2026-12-10T09:00:00+00:00", status="done",
+                         mode="claude", app_url="https://app.example"),
+        plan=PLAN,
+        summary={
+            "status": "done", "tests_passed": True, "duration_seconds": 321, "app_url": "https://app.example",
+            "sandboxes_used": 4, "merge_conflicts": ["elf-2"], "heal_rounds": 1,
+            "step_timings": {"init_s": 5.0, "work_s": 200.0},
+            "commits_by_agent": {"elf-1": ["abc1234 feat: api"], "santa": ["def5678 Merge elf-1"]},
+        },
+        board=[BoardEntry(agent="elf-1", status="done", summary="api <i>done</i>"),
+               BoardEntry(agent="elf-2", status="blocked", summary="waiting"),
+               BoardEntry(agent="santa", status="done", summary="live")],
+        chat=[
+            ChatMessage(ts_ms=1_700_000_000_000, agent="santa", message="@elf-1 takes api; @elf-2 takes ui"),
+            ChatMessage(ts_ms=1_700_000_001_000, agent="elf-1", message="@elf-2 the list returns {items: []} <script>x</script>"),
+        ],
+        tool_logs={
+            "elf-1": [
+                LogEvent(ts_ms=1, agent="elf-1", tool="bash", args={"command": "npm test"}, duration_ms=900),
+                LogEvent(ts_ms=2, agent="elf-1", tool="write_file", args={"path": "server.js"}, duration_ms=300),
+                LogEvent(ts_ms=3, agent="elf-1", tool="bash", args={"command": "boom"}, ok=False, error="x"),
+            ]
+        },
+    )
+    base.update(over)
+    return ReportData(**base)
+
+
+def test_report_is_self_contained_and_themed():
+    html = render_report_html(data())
+    assert html.startswith("<!doctype html>")
+    assert "@media (prefers-color-scheme: dark)" in html
+    assert "<style>" in html and "<link" not in html and "<script" not in html.replace("&lt;script", "")
+    assert not re.search(r"(src|href)=\"(?!https://app\.example)(https?:)?//", html)
+    assert "@import" not in html and "url(http" not in html and "cdn" not in html.lower()
+
+
+def test_report_sections_and_numbers():
+    html = render_report_html(data())
+    for needle in ("Secret Santa", "Sandboxes", ">4<", "321s", "PASS", "Merge conflicts", "Repair rounds",
+                   "Board", "Chat", "What each agent did", "Plan and contract", "CONTRACT.md",
+                   "abc1234 feat: api", "def5678 Merge elf-1", "npm test", "server.js", "failed", "init 5s", "work 200s",
+                   "POST /api/groups"):
+        assert needle in html, needle
+    assert '<a href="https://app.example"' in html
+
+
+def test_report_highlights_mentions_with_agent_colors():
+    html = render_report_html(data())
+    assert html.count('class="chip"') >= 3  # @elf-1, @elf-2 in two messages
+    santa_hue = re.search(r'class="badge" style="--h:(\d+)">santa', html).group(1)
+    elf1_hue = re.search(r'class="badge" style="--h:(\d+)">elf-1', html).group(1)
+    elf2_hue = re.search(r'class="badge" style="--h:(\d+)">elf-2', html).group(1)
+    assert len({santa_hue, elf1_hue, elf2_hue}) == 3
+
+
+def test_report_escapes_everything():
+    html = render_report_html(data(task="<script>alert(1)</script>"))
+    assert "<script>alert" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "<b>Secret" not in render_report_html(data())
+    assert "<i>done</i>" not in html
+    evil = data(meta=JobMetadata(job_id="j", task="t", created_at="x", app_url="javascript:alert(1)"),
+                summary={"app_url": "javascript:alert(1)"})
+    assert 'href="javascript:' not in render_report_html(evil)
+
+
+def test_report_handles_a_nearly_empty_job():
+    html = render_report_html(ReportData(job_id="j1"))
+    assert "no board entries" in html and "no messages" in html and "no plan stored" in html
+
+
+def test_report_includes_error_for_failed_runs():
+    html = render_report_html(data(summary={"status": "failed", "error": "elves failed: elf-2 <boom>"}))
+    assert "elves failed" in html and "&lt;boom&gt;" in html
+
+
+def seeded_disk():
+    disk = MemDisk()
+    job = "20261210-0900Z-demo"
+    write_task(disk, job, "Build Secret Santa")
+    write_plan(disk, job, PLAN)
+    write_job_meta(disk, JobMetadata(job_id=job, task="Build Secret Santa", created_at="2026-12-10T09:00:00+00:00", status="done"))
+    write_result(disk, job, {"status": "done", "tests_passed": True, "duration_seconds": 12})
+    post_chat(disk, job, "elf-1", "hello @elf-2")
+    update_board(disk, job, "elf-1", "done", "ok")
+    append_log_event(disk, job, LogEvent(ts_ms=1, agent="elf-1", tool="bash", args={"command": "ls"}))
+    return disk, job
+
+
+def test_collect_and_publish_report_uploads_and_shares():
+    disk, job = seeded_disk()
+    collected = collect_report_data(disk, job)
+    assert collected.task == "Build Secret Santa" and len(collected.chat) == 1 and collected.tool_logs["elf-1"]
+    url = publish_report(disk, job)
+    assert url.startswith("https://share.invalid/") and "exp=604800" in url
+    key = f"jobs/{job}/result/report.html"
+    assert b"hello" in disk.store[key] and b"@elf-2" in disk.store[key]
+    assert json.loads(disk.store[f"jobs/{job}/meta.json"])["report_url"] == url
+    assert json.loads(disk.store[f"jobs/{job}/result/summary.json"])["report_url"] == url
+
+
+def test_publish_report_records_content_type():
+    disk, job = seeded_disk()
+    seen = {}
+    original = disk.put_object
+
+    def spy(key, body, content_type=None):
+        seen[key] = content_type
+        return original(key, body, content_type)
+
+    disk.put_object = spy
+    publish_report(disk, job)
+    assert seen[f"jobs/{job}/result/report.html"] == "text/html; charset=utf-8"
