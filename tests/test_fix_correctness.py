@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import io
+import os
+import subprocess
+import sys
+import time
 
 from rich.console import Console
 
-from elves import orchestrator
+from elves import brain_runner, orchestrator, santa
+from elves.brain_runner import BrainSpec, run_brain
 from elves.config import Settings
 from elves.orchestrator import MAX_HEAL_ROUNDS, elf_ttl_seconds, run_job, santa_ttl_seconds
 
@@ -43,3 +48,65 @@ def test_run_job_creates_sandboxes_with_budgeted_ttls():
     assert by_agent["santa"] == santa_ttl_seconds(1800, 10)
     assert by_agent["elf-1"] == by_agent["elf-2"] == elf_ttl_seconds(1800)
     assert orchestrator.elf_ttl_seconds(1800) >= 2 * 1800
+
+
+# ----------------------------------------------------------------------------- 2. brain stdout pump
+def test_brain_utf8_output_that_the_locale_codec_cannot_decode_is_not_a_timeout(tmp_path):
+    # "❌" is E2 9D 8C and "🎁" ends in 0x81: both are undefined in cp1252 (the Windows locale codec).
+    script = "import sys\nsys.stdout.buffer.write('tests: \\u274c 2 failed \\U0001f381\\n'.encode('utf-8'))\n"
+    spec = BrainSpec(agent="elf-1", command=[sys.executable, "-c", script], cwd=str(tmp_path), timeout_seconds=20,
+                     env=dict(os.environ))
+    started = time.monotonic()
+    result = run_brain(spec, MemDisk(), "job")
+    assert not result.timed_out and result.exit_code == 0
+    assert time.monotonic() - started < 10
+    assert any("\u274c" in line for line in result.tail)
+
+
+def test_a_crashing_stdout_reader_still_ends_the_run(monkeypatch, tmp_path):
+    seen: dict = {}
+
+    class ExplodingStdout:
+        def __iter__(self):
+            yield '{"type":"result","is_error":false,"result":"done"}\n'
+            raise OSError("pipe broke")
+
+    class FakePopen:
+        def __init__(self, *args, **kwargs):
+            seen.update(kwargs)
+            self.stdout = ExplodingStdout()
+            self.returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            self.returncode = 0
+            return 0
+
+        def terminate(self):
+            self.returncode = -15
+
+        def kill(self):
+            self.returncode = -9
+
+    monkeypatch.setattr(brain_runner.subprocess, "Popen", FakePopen)
+    spec = BrainSpec(agent="elf-1", command=["claude"], cwd=str(tmp_path), timeout_seconds=30, env={})
+    started = time.monotonic()
+    result = run_brain(spec, MemDisk(), "job")
+    assert time.monotonic() - started < 5, "the reader's death must not wait for the brain timeout"
+    assert not result.timed_out and result.exit_code == 0
+    assert any("stdout reader failed" in line for line in result.tail)
+    assert seen["encoding"] == "utf-8" and seen["errors"] == "replace"
+
+
+def test_santa_planning_decodes_claude_output_as_utf8(monkeypatch):
+    seen: dict = {}
+
+    def fake_run(cmd, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"result": "\u274c"}', stderr="")
+
+    monkeypatch.setattr(santa.subprocess, "run", fake_run)
+    santa.run_claude_json("plan", "{}", "opus", 5)
+    assert seen["encoding"] == "utf-8" and seen["errors"] == "replace"

@@ -4,8 +4,6 @@ The bridge path, symlink, missing-root and audit-byte regressions from the revie
 are covered as normal tests. These real bugs remain unfixed in other modules and stay xfailed:
 
 - ``claude_login_method`` crashes when ``claude auth status`` emits valid JSON that is not an object.
-- ``run_brain`` turns non-UTF-8 child output into a timeout because the pump thread dies before queueing
-  its end-of-stream sentinel.
 - ``update_env_disk_id`` follows a pre-existing ``.env.tmp`` symlink, so the temporary-file write can
   truncate and chmod a file outside the intended environment file.
 """
@@ -135,10 +133,6 @@ def test_claude_login_method_returns_none_for_valid_non_object_json(monkeypatch)
     assert claude_login_method() is None
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="the stdout pump dies on UnicodeDecodeError and never queues its sentinel, so EOF becomes a timeout",
-)
 def test_brain_output_with_invalid_utf8_does_not_turn_into_a_timeout(tmp_path):
     script = "import os\nos.write(1,b'\\xff\\xfe\\n')\n"
     spec = BrainSpec(

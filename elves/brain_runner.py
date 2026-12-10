@@ -54,7 +54,7 @@ def claude_login_method() -> str | None:
     try:
         done = subprocess.run(
             ["claude", "auth", "status"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
-            env=clean_claude_env(),
+            encoding="utf-8", errors="replace", env=clean_claude_env(),
         )
         info = json.loads(done.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -167,15 +167,22 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        # Claude writes UTF-8 whatever the locale (cp1252 on Windows would choke on bytes such as 0x9D in "❌").
+        encoding="utf-8",
+        errors="replace",
         bufsize=1,
     )
     lines: queue.Queue[str | None] = queue.Queue()
 
     def pump() -> None:
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            lines.put(line)
-        lines.put(None)
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                lines.put(line)
+        except Exception as exc:  # a dead reader must still end the run, not turn into a timeout
+            lines.put(f"[elves] stdout reader failed: {type(exc).__name__}: {exc}\n")
+        finally:
+            lines.put(None)
 
     threading.Thread(target=pump, daemon=True).start()
     deadline = start + spec.timeout_seconds
@@ -206,6 +213,11 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
             continue
         if isinstance(event, dict):
             result.tool_calls += _log_stream_event(disk, job_id, spec.agent, event)
+    if done and proc.poll() is None:
+        try:  # EOF: let the process finish exiting instead of SIGTERM-ing it in that window
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
     if proc.poll() is None:
         _stop(proc)
     result.exit_code = proc.returncode

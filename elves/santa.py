@@ -195,7 +195,8 @@ def run_claude_json(prompt: str, schema_json: str, model: str, timeout_seconds: 
     ]
     try:
         done = subprocess.run(
-            cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout_seconds, env=clean_claude_env()
+            cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout_seconds, env=clean_claude_env(),
         )
     except subprocess.TimeoutExpired as exc:
         raise PlanningError(f"Santa took longer than {timeout_seconds}s to plan") from exc
