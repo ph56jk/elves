@@ -36,16 +36,25 @@ Hands a task to Santa and a team of elves. Pass the task either inline or with `
 | `--task-file PATH` | none | Read the task from a UTF-8 file of at most 20,000 characters, for example `examples/secret-santa.md`. |
 | `--elves VALUE` | `auto` | Number of elves (`1-19`) or `auto` for Santa to decide based on task complexity and Archil sandbox capacity. |
 | `--team SPEC` | none | Comma-separated brain team spec, e.g. `claude:2,codex:2`. |
-| `--santa BRAIN` | `claude` | Planner brain to use for Santa. |
+| `--santa BRAIN` | `claude` | Planner brain to use for Santa. Only `claude` is accepted today; any other value is rejected before a sandbox is created. |
 | `--allow-contained` | off | Allow brains classified as `contained` (such as `codex`) instead of `isolated`. |
-| `--no-qa` | off | Skip the post-showtime automated QA verification loop. |
+| `--no-qa` | off | Skip the post-showtime QA elf. Without this flag, real (non-mock) runs check the live app with a QA elf for up to 2 rounds, with one Santa repair between them; mock runs never run it. QA findings never fail a finished job. |
 | `--repo URL` | a fresh repository | Git URL to start from. It is cloned inside Santa's sandbox, so local SSH keys and credential helpers are not available. Credentials embedded in an HTTPS URL are scrubbed from the stored remote after the clone. |
 | `--mock` | off | Use scripted mock elves: no Claude calls and no Claude quota. Real Archil sandboxes are still used, and the task text is ignored in favour of a fixed tiny Node app. |
 | `--keep-alive MINUTES` | `30` | How long Santa's sandbox, the app, and the live dashboard stay up after a successful run. `0` deletes Santa immediately, so the printed URLs stop working. |
 | `--timeout SECONDS` | `1200` | Per-attempt timeout for each elf brain (elf sandbox TTL scales via `elf_ttl_seconds(timeout)`). Planning and repair calls have their own fixed 600-second timeouts. |
 | `--env-file PATH` | `.env` | The `.env` file to read for configuration. |
 
-At the start of the run, the CLI prints the job id and `>> Live dashboard: https://...`. At the end, `elves run` prints the "Elves run summary" box (`Status`, `App`, `Dashboard`, `Report`, `Time`, `Cost`, and `Stays up`).
+At the start of the run, the CLI prints the job id and `>> Live dashboard: https://...`. At the end, `elves run` prints the "Elves run summary" box:
+
+- `Status`, with the parsed test counts when the `node --test` summary was found;
+- `App`, `Dashboard` and `Report`;
+- `Time` and `Cost`;
+- `Stays up` with a positive `--keep-alive`;
+- `Error` when the job failed;
+- `Pull` when a git bundle was exported.
+
+In an interactive terminal, a successful run with a positive `--keep-alive` also prints a QR code for the app URL under the box. The box does not show the QA result: read it in the chat or the report.
 
 ## `elves watch JOB`
 
@@ -85,7 +94,13 @@ Displays the shared-disk object hierarchy for one job (`task.md`, `plan.json`, `
 
 ## `elves pull JOB [DEST]`
 
-Imports the finished repository from the shared disk git bundle (`jobs/<job>/result/repo.bundle`) into `DEST` (or `./<job>`) via `disk.get_object` and `git clone` without executing any agent code locally.
+Imports the finished repository from the shared disk git bundle (`jobs/<job>/result/repo.bundle`) into `DEST` (or `./<job>`) via `disk.get_object` and `git clone` without executing any agent code locally. It then prints the commit count, the branches and a short `git log --graph`.
+
+Limits:
+- **Successful jobs only.** The bundle is written only after a successful integration. A job that failed before that has no bundle, and `pull` says `No git bundle found for job ...`.
+- **Taken before QA repairs.** The bundle is cut right after integration, so it does not contain a later QA repair commit.
+- **Publicly served.** The bundle sits in the `result/` folder that the live dashboard serves on port 8080 while Santa's sandbox is alive (see [SECURITY.md](SECURITY.md)).
+- **Untrusted files.** The pulled files are agent-written code: read them before running `npm` on the laptop.
 
 | Option | Default | Meaning |
 |---|---|---|
