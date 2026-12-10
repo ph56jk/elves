@@ -1861,7 +1861,6 @@ def _run_qa_loop(
                 f"QA round {round_num} could not produce a report: {type(exc).__name__}: {redact_secrets(str(exc))}",
             )
             break
-            break
 
         if attributed.passed and qa_rounds_data:
             for finding in qa_rounds_data[-1]["findings"]:  # the fix deployed after that round is now verified
@@ -1928,7 +1927,6 @@ def _run_qa_loop(
             if not repair.ok:
                 print_warning(console, f"QA repair failed: {repair.error}")
                 break
-                break
             install = exec_with_retry(run.santa, plan.integration.install, cwd=WORK, timeout_seconds=300)
             tested = (
                 exec_with_retry(run.santa, plan.integration.test, cwd=WORK, timeout_seconds=300)
@@ -1973,7 +1971,6 @@ def _run_qa_loop(
             print_warning(
                 console, f"QA repair round failed cleanly: {type(exc).__name__}: {redact_secrets(str(exc))}"
             )
-            break
             break
     return app_proc
 

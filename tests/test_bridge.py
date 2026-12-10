@@ -240,6 +240,18 @@ def test_chat_say_attach_commit_appends_only_a_pushed_head(core, monkeypatch):
     assert texts == ["@elf-2 store ready [pushed elf-1@abc1234]"]  # refused messages are never posted
 
 
+def test_chat_say_attach_commit_reports_current_task_branch_in_errors(core, monkeypatch):
+    heads = {"out": "branch=elf-1/store\nabc1234\nabc1234\n"}
+    monkeypatch.setattr(core.sandbox, "exec", lambda command, **_: FakeResult(stdout=heads["out"]))
+    assert core.chat_say("@elf-2 store ready", attach_commit=True).endswith("[pushed elf-1@abc1234]")
+    heads["out"] = "branch=elf-1/store\ndef5678\nabc1234\n"
+    mismatch = core.chat_say("@elf-2 v2 ready", attach_commit=True)
+    assert "origin/elf-1/store is at abc1234" in mismatch
+    heads["out"] = "branch=elf-1/store\n"
+    missing = core.chat_say("@elf-2 v3 ready", attach_commit=True)
+    assert "origin/elf-1/store not found" in missing
+
+
 def test_mcp_config_passes_the_team_roster(tmp_path):
     cfg = write_mcp_config(
         tmp_path, elves_bin="elves", job_id="j", agent="elf-1", sandbox_id="s", cwd="/work", env_file=None,
