@@ -31,6 +31,7 @@ The important consequence is that the laptop orchestrates and thinks, while untr
 | Module | Role |
 |---|---|
 | `elves/cli.py` | Typer entry point. Provides `elves init`, `run`, `doctor`, `ps`, `disk`, `pull`, `watch`, `jobs`, `report`, `cleanup`, and the internal `elves bridge` command (full option list: [CLI reference](CLI.md)). Runs preflight checks via `elves/preflight.py` and ends `elves run` with the summary box from `elves/run_summary.py`. |
+| `elves/bench.py` | `elves bench`: runs example tasks one after another through `run_job`, reads each job's `result/summary.json` and `meta.json`, runs the acceptance checks against the live app URL, and writes `docs/RESULTS.md` and `docs/RESULTS.json` after every job. |
 | `elves/acceptance.py` | The curl-style acceptance-check language of the `acceptance` blocks in `examples/*.md` (`METHOD /path [body] -> STATUS [assertions]`, jq-style paths, saved `$variables`) and its runner: plain HTTP requests from the laptop that report redirects instead of following them. |
 | `elves/run_summary.py` | Renders the ASCII/Unicode summary box at the end of `elves run` (status, app, dashboard, report, time, cost estimate, keep-alive status). |
 | `elves/preflight.py` | Fast local preflight checks (`.env`, `ARCHIL_API_KEY`, `ARCHIL_REGION`, bridge binary, Ctrl+C cleanup guard, disk lookup/save helpers) before any sandbox is created. |

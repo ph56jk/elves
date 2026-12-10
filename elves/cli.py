@@ -12,6 +12,7 @@ from rich.console import Console
 from rich.text import Text
 
 from . import __version__
+from .bench import bench_command
 from .capacity import MAX_ELVES
 from .config import (
     ConfigError,
@@ -257,6 +258,9 @@ def run(
     print_run_summary(console, result, show_qr=_interactive())
     if result.status != "done":
         raise typer.Exit(1)
+
+
+app.command(name="bench")(bench_command)  # options and help live in elves/bench.py
 
 
 @app.command()

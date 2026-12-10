@@ -47,6 +47,27 @@ Hands a task to Santa and a team of elves. Pass the task either inline or with `
 
 At the start of the run, the CLI prints the job id and `>> Live dashboard: https://...`. At the end, `elves run` prints the "Elves run summary" box (`Status`, `App`, `Dashboard`, `Report`, `Time`, `Cost`, and `Stays up`).
 
+## `elves bench [EXAMPLES]...`
+
+Runs example tasks one after another through the same pipeline as `elves run`. After each job it reads the job's `result/summary.json`, runs the example's `acceptance` checks against the live app URL (plain HTTP requests from the laptop), and rewrites [RESULTS.md](RESULTS.md) and `docs/RESULTS.json`, so an interrupted bench keeps the jobs it finished. The command exits with status 1 unless every job ends `done` with passing tests and acceptance checks. The check format is described in `elves/acceptance.py` and at the end of every example task.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `EXAMPLES` | every `examples/*.md`, smallest first | Example task files to run, in order. |
+| `--mock` | off | Scripted mock elves: no Claude calls. Every job builds the fixed demo app, so the mock app's own acceptance checks run instead of the example's. |
+| `--elves VALUE` | `auto` | Number of elves (`1-19`) or `auto`, for every task. |
+| `--team SPEC` | none | Brain team spec for every task, e.g. `claude:2,codex:2`. |
+| `--allow-contained` | off | Allow brains classified as `contained`. |
+| `--no-qa` | off | Skip the QA elf after each job. |
+| `--keep-alive MINUTES` | `5` | How long each app stays up after its job. The acceptance checks need at least `1`; `0` skips them. |
+| `--timeout SECONDS` | `1200` | Per-attempt timeout for each elf brain. |
+| `--out PATH` | `docs/RESULTS.md` | Markdown results file. |
+| `--json PATH` | `docs/RESULTS.json` | JSON results file (one object per job plus totals). |
+| `--check-url URL` | none | Run no job: run one example's acceptance checks (with `--mock`, the mock app's) against an app that is already running, and print a `curl` command for every failure. |
+| `--dry-run` | off | Run no job: validate every example's acceptance block and list its checks. Exits with status 1 when an example has none. |
+| `--fail-fast` | off | Stop after the first job that does not end `done`. |
+| `--env-file PATH` | `.env` | The `.env` file to read for configuration. |
+
 ## `elves watch JOB`
 
 Shows a live view of one job: the header, the board with each agent's latest tool call, and the last 12 chat messages. It reads only the shared disk.
