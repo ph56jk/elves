@@ -347,6 +347,19 @@ def _log_stream_event(disk: Any, job_id: str, agent: str, event: dict[str, Any])
 def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.Event | None) -> BrainRunResult:
     result = BrainRunResult(agent=spec.agent, brain_kind=spec.brain_kind)
     start = time.monotonic()
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def pump() -> None:
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                lines.put(line)
+        except Exception as exc:  # a dead reader must still end the run, not turn into a timeout
+            lines.put(f"[elves] stdout reader failed: {type(exc).__name__}: {exc}\n")
+        finally:
+            lines.put(None)
+
+    # Start the brain right before `try`: a Ctrl+C landing between the two would orphan the process.
     proc = subprocess.Popen(
         spec.command,
         cwd=spec.cwd,
@@ -360,18 +373,6 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
         errors="replace",
         bufsize=1,
     )
-    lines: queue.Queue[str | None] = queue.Queue()
-
-    def pump() -> None:
-        try:
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                lines.put(line)
-        except Exception as exc:  # a dead reader must still end the run, not turn into a timeout
-            lines.put(f"[elves] stdout reader failed: {type(exc).__name__}: {exc}\n")
-        finally:
-            lines.put(None)
-
     try:
         threading.Thread(target=pump, daemon=True).start()
         deadline = start + spec.timeout_seconds
