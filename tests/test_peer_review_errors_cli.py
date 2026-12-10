@@ -400,10 +400,6 @@ def _patch_bridge_ready(monkeypatch) -> None:
     monkeypatch.setattr(archil_client, "open_workshop_disk", lambda settings: object())
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="elves bridge only catches ConfigError; Archil setup failures escape with a traceback",
-)
 def test_bridge_handles_archil_error_during_setup_without_traceback(runner, monkeypatch):
     _patch_bridge_ready(monkeypatch)
     client = SimpleNamespace(sandboxes=SimpleNamespace(get=_raise_archil))
@@ -413,10 +409,6 @@ def test_bridge_handles_archil_error_during_setup_without_traceback(runner, monk
     assert "Archil" in result.output
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="elves bridge invokes run_bridge_stdio outside its error handler, so serving failures escape",
-)
 def test_bridge_handles_archil_error_while_serving_without_traceback(runner, monkeypatch):
     _patch_bridge_ready(monkeypatch)
     client = SimpleNamespace(sandboxes=SimpleNamespace(get=lambda sandbox_id: object()))
@@ -427,10 +419,6 @@ def test_bridge_handles_archil_error_while_serving_without_traceback(runner, mon
     assert "Archil" in result.output
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="elves run catches ConfigError and OrchestratorError but lets Archil errors escape with a traceback",
-)
 def test_run_handles_archil_error_without_traceback(runner, monkeypatch):
     _patch_valid_settings(monkeypatch)
     monkeypatch.setattr(orchestrator_module, "create_client", lambda settings: object())
@@ -440,10 +428,6 @@ def test_run_handles_archil_error_without_traceback(runner, monkeypatch):
     assert "Archil" in result.output
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="elves watch does not catch Archil errors raised while opening or reading the disk",
-)
 def test_watch_handles_archil_error_without_traceback(runner, monkeypatch):
     _patch_valid_settings(monkeypatch)
     monkeypatch.setattr(archil_client, "open_workshop_disk", lambda settings: object())
@@ -453,10 +437,6 @@ def test_watch_handles_archil_error_without_traceback(runner, monkeypatch):
     assert "Archil" in result.output
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="elves jobs does not catch Archil errors raised while opening or listing the disk",
-)
 def test_jobs_handles_archil_error_without_traceback(runner, monkeypatch):
     _patch_valid_settings(monkeypatch)
     monkeypatch.setattr(archil_client, "open_workshop_disk", lambda settings: object())
@@ -466,10 +446,6 @@ def test_jobs_handles_archil_error_without_traceback(runner, monkeypatch):
     assert "Archil" in result.output
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="CLI paths that do catch Archil errors print raw exception text, leaking token-like secrets",
-)
 @pytest.mark.parametrize("command_name", ["init", "cleanup", "report"])
 def test_caught_cli_archil_errors_do_not_leak_secrets(runner, monkeypatch, command_name):
     secret = "key-supersecret123"
