@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import shutil
 import signal
@@ -21,6 +22,7 @@ from typer.testing import CliRunner
 
 from elves import archil_client, brain_runner, cli, mock_elf, orchestrator, santa, watch
 from elves.brain_runner import BrainSpec, run_brain
+from elves.bridge import BridgeCore
 from elves.config import Settings, load_settings
 from elves.mock_elf import build_mock_plan
 from elves.models import JobMetadata
@@ -34,7 +36,7 @@ from elves.orchestrator import (
 from elves.watch import fetch_watch_snapshot, render_watch_view
 from elves.workshop import update_board, write_job_meta
 
-from fakes import FakeClient, MemDisk, ScriptedClient
+from fakes import FakeClient, FakeSandbox, MemDisk, ScriptedClient
 
 
 def quiet() -> Console:
@@ -448,3 +450,22 @@ def test_cleanup_skips_sandboxes_that_are_already_deleting(monkeypatch):
     deleted, remaining = archil_client.cleanup_job_sandboxes(client, "job-1")
     assert deleted == ["sbx-0", "sbx-1", "sbx-2"] and remaining == []
     assert [box.deletes for box in boxes] == [1, 1, 1]
+
+
+# ----------------------------------------------------------------------------- 13. chat messages that land late
+def _post(disk, ts, agent, message):
+    payload = {"ts_ms": ts, "agent": agent, "message": message, "mentions": []}
+    disk.put_object(f"jobs/j1/chat/{ts}-{agent}.json", json.dumps(payload), "application/json")
+
+
+def test_chat_read_delivers_a_message_that_landed_after_a_newer_one_was_read():
+    disk = MemDisk()
+    core = BridgeCore(FakeSandbox(), disk, "j1", "elf-1")
+    now = int(time.time() * 1000)
+    _post(disk, now, "elf-2", "API is ready")
+    assert "API is ready" in core.chat_read(since_ms=0)
+    _post(disk, now - 300, "elf-3", "renamed /api/items")  # stamped earlier, its upload finished later
+    late = core.chat_read(since_ms=now)
+    assert "renamed /api/items" in late and "API is ready" not in late
+    assert core.chat_read(since_ms=now) == "No new messages."  # delivered once
+    assert "API is ready" in core.chat_read(since_ms=0)  # an explicit re-read still returns the history
