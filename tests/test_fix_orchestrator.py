@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import io
+import json
 import shlex
+import signal
+import time
+from types import SimpleNamespace
 
 import pytest
 from rich.console import Console
 
-from elves import orchestrator
+from elves import archil_client, orchestrator
 from elves.archil_client import cleanup_job_sandboxes, redact_url_userinfo, safe_delete_sandbox
 from elves.brain_runner import BrainRunResult
 from elves.config import Settings
 from elves.mock_elf import build_mock_plan
 from elves.orchestrator import OrchestratorError, run_job
+from elves.santa import PlanningError
 
 from fakes import FakeResult, FakeSandbox, MemDisk, ScriptedClient, ScriptedSandbox
 
@@ -190,3 +195,152 @@ def test_cleanup_job_sandboxes_respects_keep_ids_and_delete_retries():
     assert worker.deleted and orphan.deleted and not keeper.deleted
     assert set(deleted) == {worker.id, orphan.id}
     assert remaining == []
+
+
+# ----------------------------------------------------------------------------- cleanup on every failure path
+
+
+class StageFailingSandbox(ScriptedSandbox):
+    """Fails every command containing ``state["fail_cmd"]`` inside the sandbox of ``state["fail_agent"]``."""
+
+    def exec(self, command, **kwargs):
+        st = self.state
+        agent = self.kwargs.get("labels", {}).get("agent")
+        if st.get("fail_cmd") and st["fail_cmd"] in command and agent == st.get("fail_agent"):
+            self.commands.append(command)
+            return FakeResult(exit_code=1, stderr=f"simulated failure in {agent}")
+        return super().exec(command, **kwargs)
+
+
+def blind_client(state):
+    """A client whose label listing sees nothing: only the orchestrator's own bookkeeping can delete sandboxes."""
+    client = ScriptedClient(state)
+
+    def create(**kwargs):
+        if kwargs["labels"]["agent"] == state.get("create_fails_for"):
+            raise RuntimeError("archil: sandbox capacity exhausted")
+        box = StageFailingSandbox(state, **kwargs)
+        client.created.append(box)
+        return box
+
+    client.sandboxes.create = create
+    client.sandboxes.list = lambda labels: []  # eventual consistency or a broken list call: no safety net
+    return client
+
+
+FAILURE_STAGES = {
+    "santa-setup": ({"fail_agent": "santa", "fail_cmd": "git config --global"}, "santa: git config failed"),
+    "planning": ({"plan_error": True}, "PlanningError"),
+    "elf-create": ({"create_fails_for": "elf-2"}, "could not set up elves"),
+    "elf-clone": ({"fail_agent": "elf-2", "fail_cmd": "git clone -q"}, "elf-2: clone failed"),
+    "elf-brain": ({"brain_fails": True}, "elves failed: elf-1"),
+    "merge": ({"fail_agent": "santa", "fail_cmd": "git rev-parse --verify"}, "did not push origin/elf-1"),
+    "tests": ({"test_fail_until_heals": 99}, "integration tests failed"),
+    "app-start": ({"fail_agent": "santa", "fail_cmd": "urllib.request"}, "did not start listening"),
+    "public-url": ({"url_down": True}, "not reachable"),
+}
+
+
+@pytest.mark.parametrize("stage", list(FAILURE_STAGES))
+def test_every_failure_stage_deletes_every_sandbox_without_the_label_safety_net(monkeypatch, stage):
+    knobs, expected_error = FAILURE_STAGES[stage]
+    state = success_wiring(monkeypatch)
+    state.update(knobs)
+    monkeypatch.setattr(orchestrator, "time", SimpleNamespace(monotonic=time.monotonic, sleep=lambda _s: None))
+    if knobs.get("plan_error"):
+
+        def no_plan(*args, **kwargs):
+            raise PlanningError("Santa could not produce a valid plan: tasks must be assigned to exactly 2 elves")
+
+        monkeypatch.setattr(orchestrator, "plan_with_santa", no_plan)
+    if knobs.get("brain_fails"):
+        monkeypatch.setattr(
+            orchestrator,
+            "run_brains_parallel",
+            lambda specs, disk, job_id, cancel=None: {
+                s.agent: BrainRunResult(agent=s.agent, exit_code=1 if s.agent == "elf-1" else 0, error="exit code 1")
+                for s in specs
+            },
+        )
+    if knobs.get("url_down"):
+        monkeypatch.setattr(orchestrator, "http_check", lambda url, **kw: (None, "connection refused"))
+    client, disk = blind_client(state), MemDisk()
+
+    # keep-alive is requested on purpose: a failed run must still delete Santa's sandbox
+    result = run_with_client(client, disk=disk, keep_alive_minutes=30, verify_url=bool(knobs.get("url_down")))
+
+    assert result.status == "failed"
+    assert expected_error in result.error  # the run really failed at the intended stage, not earlier
+    assert client.created, "at least Santa's sandbox must exist"
+    leaked = [box.kwargs["labels"]["agent"] for box in client.created if not box.deleted]
+    assert leaked == [], f"{stage}: sandboxes left running: {leaked}"
+    summary = json.loads(disk.store[f"jobs/{result.job_id}/result/summary.json"])
+    assert summary["status"] == "failed" and summary["remaining_sandboxes"] == []
+    assert f"jobs/{result.job_id}/result/report.html" in disk.store  # every failure still gets a report
+
+
+def test_cleanup_survives_a_failing_report_and_an_undeletable_sandbox(monkeypatch):
+    state = success_wiring(monkeypatch)
+    monkeypatch.setattr(archil_client, "time", SimpleNamespace(sleep=lambda _s: None))  # cleanup retry backoff
+
+    def broken_publish(disk, job_id):
+        raise RuntimeError("share service unavailable")
+
+    monkeypatch.setattr(orchestrator, "publish_report", broken_publish)
+    client, disk = ScriptedClient(state), MemDisk()
+    stuck = []
+
+    def create(**kwargs):
+        box = ScriptedSandbox(state, **kwargs)
+        if kwargs["labels"]["agent"] == "elf-1":
+
+            def refuse_delete():
+                raise RuntimeError("permission denied")
+
+            box.delete = refuse_delete
+            stuck.append(box)
+        client.created.append(box)
+        return box
+
+    client.sandboxes.create = create
+    printed = io.StringIO()
+
+    result = run_with_client(client, disk=disk, console=Console(file=printed, width=300, force_terminal=False))
+
+    assert result.status == "done", result.error  # a report failure never turns a good run into a failed one
+    assert result.report_url is None
+    others = [box for box in client.created if box not in stuck]
+    assert len(others) == 2 and all(box.deleted for box in others)  # one stuck elf does not stop the rest
+    summary = json.loads(disk.store[f"jobs/{result.job_id}/result/summary.json"])
+    assert summary["remaining_sandboxes"] == [stuck[0].id]  # the leak is recorded, not silently dropped
+    assert "could not publish the report" in printed.getvalue()
+    assert stuck[0].id in printed.getvalue()
+
+
+def test_sigterm_during_work_is_a_cancellation_that_cleans_up_and_restores_the_handler(monkeypatch):
+    success_wiring(monkeypatch)
+    seen = {}
+
+    def terminated_mid_work(specs, disk, job_id, cancel=None):
+        seen["cancel"] = cancel
+        signal.raise_signal(signal.SIGTERM)  # what `docker stop`, systemd or a cancelled CI job delivers
+        raise AssertionError("SIGTERM should have interrupted the work phase")
+
+    monkeypatch.setattr(orchestrator, "run_brains_parallel", terminated_mid_work)
+
+    def caller_handler(signum, frame):  # if run_job forgot its own handler, this harmlessly swallows the signal
+        seen["caller_handler_ran"] = True
+
+    original = signal.signal(signal.SIGTERM, caller_handler)
+    try:
+        client = ScriptedClient({})
+        result = run_with_client(client)
+        handler_after = signal.getsignal(signal.SIGTERM)
+    finally:
+        signal.signal(signal.SIGTERM, original)
+
+    assert result.status == "cancelled" and result.error == "cancelled by user"
+    assert "caller_handler_ran" not in seen
+    assert seen["cancel"].is_set()  # brain subprocesses are told to stop
+    assert client.created and all(box.deleted for box in client.created)
+    assert handler_after is caller_handler  # the caller's SIGTERM handler is put back
