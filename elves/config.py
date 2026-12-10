@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 from pathlib import Path
 
 from dotenv import dotenv_values
@@ -23,13 +24,17 @@ class Settings(BaseModel):
     elves_disk_id: str | None = None
     elves_model: str = "sonnet"
     elves_santa_model: str = "opus"
+    elves_santa_effort: str = "medium"
+    elves_elf_effort: str = "medium"
 
     def __repr__(self) -> str:  # never leak the key
         key = "<set>" if self.archil_api_key else "<unset>"
         return (
             f"Settings(archil_api_key={key}, archil_region={self.archil_region!r}, "
             f"elves_disk_id={self.elves_disk_id!r}, elves_model={self.elves_model!r}, "
-            f"elves_santa_model={self.elves_santa_model!r})"
+            f"elves_santa_model={self.elves_santa_model!r}, "
+            f"elves_santa_effort={self.elves_santa_effort!r}, "
+            f"elves_elf_effort={self.elves_elf_effort!r})"
         )
 
     __str__ = __repr__
@@ -40,6 +45,20 @@ def _clean(value: str | None) -> str | None:
         return None
     value = value.strip()
     return value or None
+
+
+_VALID_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
+
+
+def _clean_effort(value: str | None, var: str) -> str | None:
+    value = _clean(value)
+    if value is None:
+        return None
+    effort = value.lower()
+    if effort not in _VALID_EFFORTS:
+        valid = ", ".join(sorted(_VALID_EFFORTS))
+        raise ConfigError(f"{var} must be one of {valid}; got {value!r}.")
+    return effort
 
 
 def load_settings(env_path: Path | None = None) -> Settings:
@@ -59,6 +78,13 @@ def load_settings(env_path: Path | None = None) -> Settings:
         ("elves_santa_model", "ELVES_SANTA_MODEL"),
     ):
         value = _clean(env.get(var))
+        if value:
+            kwargs[field] = value
+    for field, var in (
+        ("elves_santa_effort", "ELVES_SANTA_EFFORT"),
+        ("elves_elf_effort", "ELVES_ELF_EFFORT"),
+    ):
+        value = _clean_effort(env.get(var), var)
         if value:
             kwargs[field] = value
     return Settings(**kwargs)
@@ -100,13 +126,15 @@ def update_env_disk_id(env_path: Path, disk_id: str) -> None:
         if lines and not lines[-1].endswith(b"\n"):
             lines[-1] += b"\n"
         lines.append(new_line + b"\n")
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(b"".join(lines))
         os.chmod(tmp, mode)
         os.replace(tmp, path)
     finally:
-        if tmp.exists():
+        try:
             tmp.unlink()
+        except FileNotFoundError:
+            pass

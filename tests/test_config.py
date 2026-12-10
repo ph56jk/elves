@@ -15,16 +15,73 @@ def test_settings_repr_redacts_key():
 
 
 def test_load_settings_reads_env_file(tmp_path, monkeypatch):
-    for var in ("ARCHIL_API_KEY", "ARCHIL_REGION", "ELVES_DISK_ID", "ELVES_MODEL", "ELVES_SANTA_MODEL"):
+    for var in (
+        "ARCHIL_API_KEY",
+        "ARCHIL_REGION",
+        "ELVES_DISK_ID",
+        "ELVES_MODEL",
+        "ELVES_SANTA_MODEL",
+        "ELVES_SANTA_EFFORT",
+        "ELVES_ELF_EFFORT",
+    ):
         monkeypatch.delenv(var, raising=False)
     env = tmp_path / ".env"
-    env.write_text("ARCHIL_API_KEY=key-abc\nARCHIL_REGION=aws-eu-west-1\nELVES_DISK_ID=\nELVES_MODEL=haiku\n")
+    env.write_text(
+        "ARCHIL_API_KEY=key-abc\n"
+        "ARCHIL_REGION=aws-eu-west-1\n"
+        "ELVES_DISK_ID=\n"
+        "ELVES_MODEL=haiku\n"
+        "ELVES_SANTA_EFFORT=max\n"
+        "ELVES_ELF_EFFORT=low\n"
+    )
     s = load_settings(env)
     assert s.archil_api_key == "key-abc"
     assert s.archil_region == "aws-eu-west-1"
     assert s.elves_disk_id is None
     assert s.elves_model == "haiku"
     assert s.elves_santa_model == "opus"
+    assert s.elves_santa_effort == "max"
+    assert s.elves_elf_effort == "low"
+
+
+def test_effort_settings_default_to_medium_and_appear_in_repr(tmp_path, monkeypatch):
+    monkeypatch.delenv("ELVES_SANTA_EFFORT", raising=False)
+    monkeypatch.delenv("ELVES_ELF_EFFORT", raising=False)
+
+    settings = load_settings(tmp_path / "missing.env")
+
+    assert settings.elves_santa_effort == "medium"
+    assert settings.elves_elf_effort == "medium"
+    assert "elves_santa_effort='medium'" in repr(settings)
+    assert "elves_elf_effort='medium'" in repr(settings)
+
+
+def test_load_settings_strips_and_lowercases_process_effort_values(tmp_path, monkeypatch):
+    monkeypatch.setenv("ELVES_SANTA_EFFORT", " HIGH ")
+    monkeypatch.setenv("ELVES_ELF_EFFORT", "XHigh")
+
+    settings = load_settings(tmp_path / "missing.env")
+
+    assert settings.elves_santa_effort == "high"
+    assert settings.elves_elf_effort == "xhigh"
+
+
+@pytest.mark.parametrize("var", ("ELVES_SANTA_EFFORT", "ELVES_ELF_EFFORT"))
+def test_load_settings_rejects_invalid_non_empty_effort(tmp_path, monkeypatch, var):
+    monkeypatch.setenv(var, "extreme")
+
+    with pytest.raises(ConfigError, match=var):
+        load_settings(tmp_path / "missing.env")
+
+
+@pytest.mark.parametrize("var", ("ELVES_SANTA_EFFORT", "ELVES_ELF_EFFORT"))
+def test_load_settings_treats_blank_effort_as_unset(tmp_path, monkeypatch, var):
+    monkeypatch.setenv(var, "   ")
+
+    settings = load_settings(tmp_path / "missing.env")
+
+    assert settings.elves_santa_effort == "medium"
+    assert settings.elves_elf_effort == "medium"
 
 
 def test_require_helpers():
