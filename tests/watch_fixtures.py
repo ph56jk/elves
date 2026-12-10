@@ -110,7 +110,7 @@ def busy_snapshot(elves: int = 19) -> dict:
     chat = [
         ChatMessage(ts_ms=NOW_MS - 700 * SEC, agent="santa", message="Plan ready: @elf-1 takes 'Module 1'; @elf-2 takes 'Module 2'; and 22 more. Read CONTRACT.md and own only your files."),
         ChatMessage(ts_ms=NOW_MS - 300 * SEC, agent="elf-7", message="@elf-17 /api/routes is stable: GET returns [{id, stops}]"),
-        ChatMessage(ts_ms=NOW_MS - 90 * SEC, agent="santa", message="@elf-19 switched from claude to claude for t19: exit code 1"),
+        ChatMessage(ts_ms=NOW_MS - 90 * SEC, agent="santa", message="@elf-19 t19 failed twice (exit code 1); its dependants are blocked"),
         ChatMessage(ts_ms=NOW_MS - 40 * SEC, agent="elf-3", message="t03 pushed with tests\nnext: nothing, waiting"),
         ChatMessage(ts_ms=NOW_MS - 1 * SEC, agent="elf-17", message="@elf-7 is /api/routes stable?"),
     ]
