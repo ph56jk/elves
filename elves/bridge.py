@@ -1,7 +1,8 @@
 """MCP stdio bridge: lets a Claude brain on the laptop act inside an Archil sandbox.
 
-Every tool executes in the agent's own sandbox (``sandbox.exec`` / ``sandbox.files``) or writes to the shared
-workshop disk. Nothing the agent asks for ever runs on the laptop. Logging goes to stderr only, because stdout
+Every tool executes in the agent's own sandbox (``sandbox.exec`` / ``sandbox.files``) or writes to the job's
+isolated workshop area. The sandbox-visible ``/workshop`` mount exposes only that job's ``jobs/<job_id>``
+subdirectory. Nothing the agent asks for ever runs on the laptop. Logging goes to stderr only, because stdout
 carries the MCP protocol.
 """
 
@@ -35,7 +36,13 @@ def truncate_output(text: str, max_chars: int = MAX_OUTPUT_CHARS) -> str:
     """Keep the head and the tail of long output, dropping the middle."""
     if len(text) <= max_chars:
         return text
-    keep = max(0, (max_chars - 100) // 2)
+    if max_chars <= 0:
+        return ""
+    keep = (max_chars - 100) // 2
+    if keep <= 0:
+        if max_chars >= 4:
+            return text[: max_chars - 3] + "..."
+        return text[:max_chars]
     dropped = len(text) - 2 * keep
     return f"{text[:keep]}\n... [truncated {dropped} chars] ...\n{text[-keep:]}"
 
@@ -54,7 +61,11 @@ def _within_root(path: str, root: str) -> bool:
 
 
 def allowed_sandbox_roots(cwd: str) -> tuple[str, ...]:
-    """Filesystem roots a bridge file tool may use: the checkout, the workshop mount, and cwd."""
+    """Filesystem roots a bridge file tool may use: the checkout, the isolated job workshop mount, and cwd.
+
+    The workshop mount is not the whole shared disk in the sandbox view; it is limited to this job's
+    ``jobs/<job_id>`` subdirectory.
+    """
     roots: list[str] = []
     for root in (_WORK_ROOT, _WORKSHOP_ROOT, cwd):
         if root.startswith("/"):
@@ -67,8 +78,8 @@ def allowed_sandbox_roots(cwd: str) -> tuple[str, ...]:
 def resolve_sandbox_path(cwd: str, path: str) -> str:
     """Resolve ``path`` against ``cwd`` and reject results outside the bridge's working roots.
 
-    Absolute paths are explicit sandbox paths (for example ``/workshop`` or the working checkout) and
-    are only normalized. Relative paths are confined to the working roots, so their ``..`` segments may
+    Absolute paths are explicit sandbox paths (for example the job-isolated ``/workshop`` mount or the
+    working checkout) and are only normalized. Relative paths are confined to the working roots, so their ``..`` segments may
     move around inside those roots but may not escape them.
     """
     if "\0" in path:
