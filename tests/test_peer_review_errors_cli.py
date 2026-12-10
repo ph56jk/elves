@@ -1,0 +1,492 @@
+from types import SimpleNamespace
+
+import archil
+import pytest
+from typer.testing import CliRunner
+
+import elves.archil_client as archil_client
+import elves.bridge as bridge_module
+import elves.cli as cli
+import elves.orchestrator as orchestrator_module
+import elves.report as report_module
+import elves.watch as watch_module
+import elves.workshop as workshop_module
+from elves.config import ConfigError, Settings
+from elves.errors import MAX_ERROR_CHARS, format_friendly_error
+from elves.orchestrator import OrchestratorError
+from elves.santa import PlanningError
+
+
+def _combined(message: str, hint: str | None) -> str:
+    return message + " " + (hint or "")
+
+
+def _assert_bounded_single_line(text: str) -> None:
+    assert text
+    assert len(text) <= MAX_ERROR_CHARS
+    assert "\n" not in text and "\r" not in text
+    assert text == text.strip()
+
+
+# ----------------------------------------------------------------------------- friendly errors: configuration
+@pytest.mark.parametrize(
+    ("detail", "hint_needle"),
+    [
+        ("ARCHIL_API_KEY is not set", "ARCHIL_API_KEY"),
+        ("elves_disk_id is missing", "elves init"),
+        ("the model name is unsupported", "configuration"),
+    ],
+)
+def test_config_error_branches_choose_specific_hints(detail, hint_needle):
+    message, hint = format_friendly_error(ConfigError(detail))
+    assert message == detail
+    assert hint is not None and hint_needle in hint
+
+
+def test_empty_config_error_still_has_a_message_and_hint():
+    message, hint = format_friendly_error(ConfigError())
+    assert message == "Configuration error."
+    assert hint is not None and "configuration" in hint.lower()
+
+
+# ----------------------------------------------------------------------------- friendly errors: Archil branches
+@pytest.mark.parametrize(
+    ("code", "detail"),
+    [
+        ("network_plan_required", "bridge networking requires a different plan"),
+        ("plan_required", "networking is plan required for sandboxes"),
+        ("plan_limit", "network plan limit reached"),
+        ("insufficient_plan", "insufficient plan for outbound networking"),
+        ("upgrade_required", "upgrade required for network access"),
+        ("forbidden", "network access is not included in your plan"),
+    ],
+)
+def test_archil_network_plan_branch_before_generic_auth(code, detail):
+    exc = archil.ArchilApiError(detail, 403, code)
+    message, hint = format_friendly_error(exc)
+    assert "plan limits" in message.lower()
+    assert hint is not None and "plan" in hint.lower()
+    assert "ARCHIL_API_KEY" not in hint
+
+
+def test_archil_network_plan_wording_without_403_is_not_a_plan_error():
+    exc = archil.ArchilApiError("network access is not included in your plan", 400, "bad_request")
+    message, hint = format_friendly_error(exc)
+    assert "plan limits do not allow" not in message
+    assert "Archil error" in message
+    assert hint is not None and "service status" in hint
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["invalid_name", "name_invalid", "name_taken", "name_already_exists", "name_rejected", "duplicate_name", "name_conflict"],
+)
+def test_archil_name_rejection_can_be_detected_from_machine_code(code):
+    exc = archil.ArchilApiError("request rejected", 422, code)
+    message, hint = format_friendly_error(exc)
+    assert "sandbox name" in message.lower()
+    assert hint is not None and "1-63" in hint and "lowercase" in hint
+
+
+@pytest.mark.parametrize(
+    ("status", "detail"),
+    [
+        (400, "sandbox name is invalid"),
+        (409, "sandbox name is already taken"),
+        (422, "Name must use lowercase letters, digits and hyphens"),
+    ],
+)
+def test_archil_name_rejection_can_be_detected_from_realistic_detail(status, detail):
+    message, hint = format_friendly_error(archil.ArchilApiError(detail, status, "validation_failed"))
+    assert "sandbox name" in message.lower()
+    assert hint is not None and "hyphens" in hint
+
+
+def test_archil_name_like_detail_at_an_unexpected_status_falls_through_to_generic():
+    exc = archil.ArchilApiError("name is invalid for this internal object", 500, "internal_error")
+    message, hint = format_friendly_error(exc)
+    assert message.startswith("Archil error (HTTP 500, internal_error)")
+    assert not message.startswith("Archil rejected the sandbox name")
+    assert hint is not None and "service status" in hint
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_archil_auth_branch(status):
+    message, hint = format_friendly_error(archil.ArchilApiError("authentication failed", status, "forbidden"))
+    assert f"HTTP {status}" in message
+    assert hint is not None and "ARCHIL_API_KEY" in hint
+
+
+def test_archil_404_and_429_branches_are_distinct():
+    missing = format_friendly_error(archil.ArchilApiError("disk is missing", 404, "not_found"))
+    limited = format_friendly_error(archil.ArchilApiError("slow down", 429, "rate_limited"))
+    assert "disk or sandbox" in missing[0] and missing[1] is not None and "ELVES_DISK_ID" in missing[1]
+    assert "rate limit" in limited[0].lower() and limited[1] is not None and "fewer elves" in limited[1]
+
+
+def test_archil_generic_branch_with_empty_detail_omits_redundant_colon():
+    message, hint = format_friendly_error(archil.ArchilError("", 500))
+    assert message == "Archil error (HTTP 500)"
+    assert hint is not None and "elves cleanup" in hint
+
+
+def test_archil_s3_403_uses_auth_branch_without_losing_structured_detail():
+    exc = archil.ArchilS3Error(
+        operation="put_object",
+        status_code=403,
+        status_text="Forbidden",
+        code="AccessDenied",
+        message="access denied by object gateway",
+        request_id="req-offline",
+    )
+    message, hint = format_friendly_error(exc)
+    assert "HTTP 403" in message and "S3 put_object failed" in message
+    assert hint is not None and "ARCHIL_API_KEY" in hint
+
+
+# ----------------------------------------------------------------------------- friendly errors: planning and orchestration
+def test_planning_error_does_not_duplicate_an_existing_prefix():
+    detail = "Santa could not produce a valid plan: answer ended mid-JSON"
+    message, hint = format_friendly_error(PlanningError(detail))
+    assert message == detail
+    assert message.count("Santa could not produce a valid plan") == 1
+    assert hint is not None and "simplify or clarify" in hint
+
+
+def test_empty_planning_error_is_still_actionable():
+    message, hint = format_friendly_error(PlanningError())
+    assert message == "Santa could not produce a valid plan"
+    assert hint is not None and "simplify or clarify" in hint
+
+
+@pytest.mark.parametrize(
+    ("detail", "hint_needle"),
+    [
+        ("Claude Code is not logged in with a claude.ai account", "claude.ai account"),
+        ("integration tests failed: not ok 1 api", "integration test"),
+        ("merge conflict in server.js", "smaller task"),
+        ("merge failed while integrating elf-2", "smaller task"),
+        ("could not set up elves: sandbox create failed", "elves cleanup"),
+        ("an elf exited unexpectedly", "Try running the job again"),
+    ],
+)
+def test_orchestrator_error_hint_branches(detail, hint_needle):
+    message, hint = format_friendly_error(OrchestratorError(detail))
+    assert message.startswith("The job failed")
+    assert detail.split(":", 1)[0] in message
+    assert hint is not None and hint_needle in hint
+
+
+def test_empty_orchestrator_error_has_no_empty_detail_suffix():
+    message, hint = format_friendly_error(OrchestratorError())
+    assert message == "The job failed"
+    assert hint is not None and "elves cleanup" in hint
+
+
+# ----------------------------------------------------------------------------- friendly errors: local/network/fallback dispatch
+@pytest.mark.parametrize(
+    "exc",
+    [
+        FileNotFoundError(2, "No such file or directory", "claude"),
+        FileNotFoundError(2, "No such file or directory", "/usr/local/bin/claude"),
+        FileNotFoundError(2, "No such file or directory", r"C:\tools\claude.exe"),
+        FileNotFoundError("No such file or directory: 'claude'"),
+    ],
+)
+def test_missing_claude_dispatch_covers_posix_windows_and_message_only_forms(exc):
+    message, hint = format_friendly_error(exc)
+    assert "Claude Code" in message and "PATH" in message
+    assert hint is not None and "Install Claude Code" in hint
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        FileNotFoundError(2, "No such file or directory", "claude-wrapper"),
+        FileNotFoundError(2, "No such file or directory", "input.txt"),
+    ],
+)
+def test_other_missing_files_do_not_match_the_claude_binary_branch(exc):
+    message, hint = format_friendly_error(exc)
+    assert "Claude Code" not in message
+    assert "operating-system" in message
+    assert hint is not None and "network connection" in hint
+
+
+@pytest.mark.parametrize(
+    ("exc", "prefix"),
+    [
+        (ConnectionError("process connection closed before exit"), "Network connection failed"),
+        (TimeoutError("server did not answer"), "Network operation timed out"),
+        (OSError("socket reset by peer"), "Network or operating-system error"),
+    ],
+)
+def test_os_error_dispatch_branches(exc, prefix):
+    message, hint = format_friendly_error(exc)
+    assert message.startswith(prefix)
+    assert hint is not None and "network connection" in hint
+
+
+@pytest.mark.parametrize(
+    ("exc", "needle"),
+    [
+        (ValueError(), "ValueError"),
+        (RuntimeError(), "RuntimeError"),
+        (ConfigError(), "Configuration error"),
+        (PlanningError(), "valid plan"),
+        (OrchestratorError(), "The job failed"),
+        (OSError(), "operating-system"),
+        (archil.ArchilError("", 500), "Archil error"),
+    ],
+)
+def test_exceptions_with_empty_messages_never_produce_empty_output(exc, needle):
+    message, hint = format_friendly_error(exc)
+    _assert_bounded_single_line(message)
+    if hint is not None:
+        _assert_bounded_single_line(hint)
+    assert needle in message
+
+
+def test_unknown_exception_falls_back_to_type_and_non_ascii_message_unchanged():
+    message, hint = format_friendly_error(ValueError("café 🎄 ñandú — mauvaise entrée"))
+    assert message == "ValueError: café 🎄 ñandú — mauvaise entrée"
+    assert hint is None
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="format_friendly_error ignores actionable exception causes attached with raise ... from ...",
+)
+def test_exception_chain_uses_actionable_root_cause_for_hint():
+    cause = ConfigError("ELVES_DISK_ID is not set. Run `elves init` to create the workshop disk.")
+    try:
+        raise RuntimeError("could not open the workshop disk") from cause
+    except RuntimeError as exc:
+        message, hint = format_friendly_error(exc)
+    combined = _combined(message, hint)
+    assert "ELVES_DISK_ID" in combined
+    assert "elves init" in combined
+
+
+# ----------------------------------------------------------------------------- friendly errors: redaction, length, unicode
+KEY_SECRET = "key-supersecret123"
+BEARER_SECRET = "Bearer abcdefghijkl"
+GITHUB_SECRET = "ghp_abcdefghijkl"
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets"),
+    [
+        ("GET https://archil.invalid/v1/disks?api_key=" + KEY_SECRET + " failed", [KEY_SECRET]),
+        (
+            '{"headers":{"Authorization":"' + BEARER_SECRET + '"},"archil_key":"' + KEY_SECRET + '"}',
+            [KEY_SECRET, "abcdefghijkl"],
+        ),
+        (
+            "Traceback (most recent call last):\n  File \"worker.py\", line 7\nRuntimeError: "
+            + KEY_SECRET
+            + " and "
+            + GITHUB_SECRET,
+            [KEY_SECRET, GITHUB_SECRET],
+        ),
+    ],
+)
+def test_secrets_are_redacted_in_urls_json_and_tracebacks(text, secrets):
+    message, hint = format_friendly_error(RuntimeError(text))
+    combined = _combined(message, hint)
+    for secret in secrets:
+        assert secret not in combined
+    assert "[REDACTED]" in message
+    _assert_bounded_single_line(message)
+
+
+def test_redaction_happens_before_truncation_so_no_partial_secret_is_left():
+    secret = "key-" + "z" * 40
+    text = "x" * 350 + " " + secret + " " + "y" * 200
+    message, _ = format_friendly_error(RuntimeError(text))
+    assert len(message) == MAX_ERROR_CHARS
+    assert secret not in message
+    assert "zzzzzzzz" not in message
+    assert "[REDACTED]" in message
+
+
+def test_very_long_non_ascii_messages_are_bounded_and_single_line():
+    message, hint = format_friendly_error(ValueError("é🎄" * 260 + "\n" + "fin"))
+    assert len(message) == MAX_ERROR_CHARS
+    _assert_bounded_single_line(message)
+    assert "é🎄" in message
+    assert hint is None
+
+
+# ----------------------------------------------------------------------------- CLI helpers
+def _valid_settings() -> Settings:
+    return Settings(archil_api_key="key-fakeoffline123", elves_disk_id="dsk-offline")
+
+
+def _patch_valid_settings(monkeypatch) -> None:
+    monkeypatch.setattr(cli, "load_settings", lambda *args, **kwargs: _valid_settings())
+
+
+def _raise_archil(*args, **kwargs):
+    raise archil.ArchilApiError("simulated Archil backend failure", 500, "internal_error")
+
+
+def _assert_clean_cli_failure(result) -> None:
+    assert result.exit_code == 1
+    assert result.exception is None or isinstance(result.exception, SystemExit), f"uncaught {type(result.exception).__name__}"
+    assert result.output.strip()
+    assert "Traceback" not in result.output
+
+
+@pytest.fixture
+def runner():
+    return CliRunner()
+
+
+def _cli_args(command_name: str) -> list[str]:
+    return {
+        "init": ["init"],
+        "bridge": ["bridge", "--job", "job-1", "--agent", "elf-1", "--sandbox", "sbx-1"],
+        "cleanup": ["cleanup"],
+        "run": ["run", "build a tiny app", "--mock"],
+        "watch": ["watch", "job-1", "--once"],
+        "jobs": ["jobs"],
+        "report": ["report", "job-1"],
+    }[command_name]
+
+
+# ----------------------------------------------------------------------------- CLI configuration failures
+@pytest.mark.parametrize("command_name", ["init", "bridge", "cleanup", "run", "watch", "jobs", "report"])
+def test_disk_commands_handle_config_error_without_traceback(runner, monkeypatch, command_name):
+    def broken_settings(*args, **kwargs):
+        raise ConfigError("simulated configuration failure")
+
+    monkeypatch.setattr(cli, "load_settings", broken_settings)
+    result = runner.invoke(cli.app, _cli_args(command_name))
+    _assert_clean_cli_failure(result)
+    assert "simulated configuration failure" in result.output
+
+
+# ----------------------------------------------------------------------------- CLI Archil failures that already exit cleanly
+def test_init_handles_archil_error_without_traceback(runner, monkeypatch):
+    _patch_valid_settings(monkeypatch)
+    monkeypatch.setattr(archil_client, "open_workshop_disk", _raise_archil)
+    result = runner.invoke(cli.app, _cli_args("init"))
+    _assert_clean_cli_failure(result)
+    assert "Archil error" in result.output
+
+
+def test_cleanup_handles_archil_error_without_traceback(runner, monkeypatch):
+    _patch_valid_settings(monkeypatch)
+    monkeypatch.setattr(archil_client, "create_client", lambda settings: object())
+    monkeypatch.setattr(archil_client, "cleanup_sandboxes", _raise_archil)
+    result = runner.invoke(cli.app, _cli_args("cleanup"))
+    _assert_clean_cli_failure(result)
+    assert "Archil error" in result.output
+
+
+def test_report_handles_archil_error_without_traceback(runner, monkeypatch):
+    _patch_valid_settings(monkeypatch)
+    monkeypatch.setattr(archil_client, "open_workshop_disk", lambda settings: object())
+    monkeypatch.setattr(report_module, "publish_report", _raise_archil)
+    result = runner.invoke(cli.app, _cli_args("report"))
+    _assert_clean_cli_failure(result)
+    assert "Could not build the report" in result.output
+
+
+# ----------------------------------------------------------------------------- CLI Archil failures that currently escape
+def _patch_bridge_ready(monkeypatch) -> None:
+    _patch_valid_settings(monkeypatch)
+    monkeypatch.setattr(archil_client, "open_workshop_disk", lambda settings: object())
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="elves bridge only catches ConfigError; Archil setup failures escape with a traceback",
+)
+def test_bridge_handles_archil_error_during_setup_without_traceback(runner, monkeypatch):
+    _patch_bridge_ready(monkeypatch)
+    client = SimpleNamespace(sandboxes=SimpleNamespace(get=_raise_archil))
+    monkeypatch.setattr(archil_client, "create_client", lambda settings: client)
+    result = runner.invoke(cli.app, _cli_args("bridge"))
+    _assert_clean_cli_failure(result)
+    assert "Archil" in result.output
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="elves bridge invokes run_bridge_stdio outside its error handler, so serving failures escape",
+)
+def test_bridge_handles_archil_error_while_serving_without_traceback(runner, monkeypatch):
+    _patch_bridge_ready(monkeypatch)
+    client = SimpleNamespace(sandboxes=SimpleNamespace(get=lambda sandbox_id: object()))
+    monkeypatch.setattr(archil_client, "create_client", lambda settings: client)
+    monkeypatch.setattr(bridge_module, "run_bridge_stdio", _raise_archil)
+    result = runner.invoke(cli.app, _cli_args("bridge"))
+    _assert_clean_cli_failure(result)
+    assert "Archil" in result.output
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="elves run catches ConfigError and OrchestratorError but lets Archil errors escape with a traceback",
+)
+def test_run_handles_archil_error_without_traceback(runner, monkeypatch):
+    _patch_valid_settings(monkeypatch)
+    monkeypatch.setattr(orchestrator_module, "create_client", lambda settings: object())
+    monkeypatch.setattr(orchestrator_module, "open_workshop_disk", _raise_archil)
+    result = runner.invoke(cli.app, _cli_args("run"))
+    _assert_clean_cli_failure(result)
+    assert "Archil" in result.output
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="elves watch does not catch Archil errors raised while opening or reading the disk",
+)
+def test_watch_handles_archil_error_without_traceback(runner, monkeypatch):
+    _patch_valid_settings(monkeypatch)
+    monkeypatch.setattr(archil_client, "open_workshop_disk", lambda settings: object())
+    monkeypatch.setattr(watch_module, "watch_job", _raise_archil)
+    result = runner.invoke(cli.app, _cli_args("watch"))
+    _assert_clean_cli_failure(result)
+    assert "Archil" in result.output
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="elves jobs does not catch Archil errors raised while opening or listing the disk",
+)
+def test_jobs_handles_archil_error_without_traceback(runner, monkeypatch):
+    _patch_valid_settings(monkeypatch)
+    monkeypatch.setattr(archil_client, "open_workshop_disk", lambda settings: object())
+    monkeypatch.setattr(workshop_module, "list_jobs", _raise_archil)
+    result = runner.invoke(cli.app, _cli_args("jobs"))
+    _assert_clean_cli_failure(result)
+    assert "Archil" in result.output
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="CLI paths that do catch Archil errors print raw exception text, leaking token-like secrets",
+)
+@pytest.mark.parametrize("command_name", ["init", "cleanup", "report"])
+def test_caught_cli_archil_errors_do_not_leak_secrets(runner, monkeypatch, command_name):
+    secret = "key-supersecret123"
+
+    def raise_secret_archil(*args, **kwargs):
+        raise archil.ArchilApiError(f"backend rejected {secret}", 500, "internal_error")
+
+    _patch_valid_settings(monkeypatch)
+    if command_name == "init":
+        monkeypatch.setattr(archil_client, "open_workshop_disk", raise_secret_archil)
+    elif command_name == "cleanup":
+        monkeypatch.setattr(archil_client, "create_client", lambda settings: object())
+        monkeypatch.setattr(archil_client, "cleanup_sandboxes", raise_secret_archil)
+    else:
+        monkeypatch.setattr(archil_client, "open_workshop_disk", lambda settings: object())
+        monkeypatch.setattr(report_module, "publish_report", raise_secret_archil)
+
+    result = runner.invoke(cli.app, _cli_args(command_name))
+    _assert_clean_cli_failure(result)
+    assert secret not in result.output
