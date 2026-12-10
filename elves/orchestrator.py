@@ -98,7 +98,7 @@ from .santa import (  # noqa: F401
     render_prompt,
     run_claude_json,
 )
-from .scheduler import TaskQueue, next_branch_name
+from .scheduler import TaskQueue
 from .workshop import (
     post_chat,
     read_result,
@@ -1107,31 +1107,35 @@ def _execute_task_waves(
     used_slots: set[str] = set()
     expected_main_sha = ""
     task_by_id = {task.id: task for task in plan.tasks}
+    max_brains = getattr(run.settings, "elves_max_brains", 8)
 
     while not queue.is_finished():
-        ready = queue.next_ready(len(slots))
-        if not ready:
+        wave = queue.assign_wave(slots, agent_brains, available_brains, legacy_branches=simple_first_wave)
+        if not wave:
             raise OrchestratorError("task scheduler made no progress: pending tasks have incomplete dependencies")
 
         assignments: list[dict[str, Any]] = []
-        wave_slots: set[str] = set()
         cleanup_paths: list[Path] = []
         contained_targets: list[dict[str, str]] = []
         specs: list[BrainSpec] = []
-        for task_spec in ready:
-            free_slots = [slot for slot in slots if slot not in wave_slots]
-            if not free_slots:
-                break
-            slot = task_spec.agent if task_spec.agent in free_slots else free_slots[0]
-            brain_kind = agent_brains.get(slot, "claude")
-            attempt = queue.attempts[task_spec.id] + 1
-            branch = (
-                slot
-                if simple_first_wave and attempt == 1
-                else next_branch_name(slot, task_spec.id, attempt)
+        for item in wave:
+            task_spec, slot, branch, brain_kind, attempt = (
+                item.task, item.slot, item.branch, item.brain_kind, item.attempt
             )
-            queue.mark_running(task_spec.id, agent=slot, brain_kind=brain_kind, branch=branch)
-            wave_slots.add(slot)
+            if item.failover_from is not None:
+                agent_brains[slot] = brain_kind
+                meta.team[slot] = brain_kind
+                try:
+                    write_job_meta(run.disk, meta)
+                except Exception:
+                    pass
+                post_chat(
+                    run.disk,
+                    run.job_id,
+                    "santa",
+                    f"@{slot} switched from {item.failover_from} to {brain_kind} for {task_spec.id} "
+                    f"(attempt {attempt}): {queue.failure_reasons[task_spec.id][-1]}",
+                )
             _prepare_slot_for_branch(
                 run,
                 slot,
@@ -1167,13 +1171,7 @@ def _execute_task_waves(
             raise OrchestratorError("task scheduler could not assign any ready task to an elf sandbox")
 
         try:
-            brain_results = _call_run_brains_parallel(
-                specs,
-                run.disk,
-                run.job_id,
-                run.cancel,
-                getattr(run.settings, "elves_max_brains", 8),
-            )
+            brain_results = _call_run_brains_parallel(specs, run.disk, run.job_id, run.cancel, max_brains)
         finally:
             try:
                 _verify_contained_empty_dirs(run, contained_targets, contained_dir_checks)
@@ -1231,18 +1229,14 @@ def _execute_task_waves(
 
             requeued = queue.mark_failed(task_spec.id, failure_reason, retryable=True, max_attempts=2)
             if requeued:
+                # The retry's slot and brain are chosen when the next wave is assigned (assign_wave), which
+                # never reuses a brain kind that already failed this task while another kind is enabled.
                 next_brain = queue.pick_failover_brain(task_spec.id, available_brains) or brain_kind
-                agent_brains[slot] = next_brain
-                meta.team[slot] = next_brain
-                try:
-                    write_job_meta(run.disk, meta)
-                except Exception:
-                    pass
                 post_chat(
                     run.disk,
                     run.job_id,
                     "santa",
-                    f"@{slot} switched from {brain_kind} to {next_brain} for {task_spec.id}: {failure_reason}",
+                    f"@{slot} failed {task_spec.id} on {brain_kind}: {failure_reason}. Retrying it with {next_brain}.",
                 )
                 _update_board(
                     run.disk,
@@ -1255,7 +1249,7 @@ def _execute_task_waves(
                     brain=next_brain,
                 )
             else:
-                final_failures.append(f"{slot}: {failure_reason}")
+                final_failures.append(f"{slot} ({task_spec.id}): {failure_reason}")
                 _update_board(
                     run.disk,
                     run.job_id,
