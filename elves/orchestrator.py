@@ -1462,9 +1462,8 @@ def _integrate(
         output = redact_secrets((tested.stdout or "") + (tested.stderr or ""))[-3000:]
         result.tests_passed = install.exit_code == 0 and tested.exit_code == 0
         result.test_output = output
-        parsed_counts = parse_test_counts((tested.stdout or "") + "\n" + (tested.stderr or ""))
-        if parsed_counts is not None:
-            result.test_counts = parsed_counts
+        # counts describe this run only: an unparseable rerun must not keep the failing run's numbers
+        result.test_counts = parse_test_counts((tested.stdout or "") + "\n" + (tested.stderr or ""))
         if result.tests_passed:
             break
         if mock or result.heal_rounds >= MAX_HEAL_ROUNDS:

@@ -28,71 +28,275 @@ _LEGEND_ITEMS = [
     ("board", "#7c5cc4"),
 ]
 
-_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_NODE_TESTS = re.compile(r"^\s*(?:#|\u2139)\s*tests\s+(\d+)\s*$", re.MULTILINE)
-_NODE_PASS = re.compile(r"^\s*(?:#|\u2139)\s*pass\s+(\d+)\s*$", re.MULTILINE)
-_NODE_FAIL = re.compile(r"^\s*(?:#|\u2139)\s*fail\s+(\d+)\s*$", re.MULTILINE)
-_NODE_SKIPPED = re.compile(r"^\s*(?:#|\u2139)\s*skipped\s+(\d+)\s*$", re.MULTILINE)
-_NODE_TODO = re.compile(r"^\s*(?:#|\u2139)\s*todo\s+(\d+)\s*$", re.MULTILINE)
-_NODE_CANCELLED = re.compile(r"^\s*(?:#|\u2139)\s*cancelled\s+(\d+)\s*$", re.MULTILINE)
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
+
+# node --test (TAP "# pass 3" and the spec reporter's "ℹ pass 3"), and tape/TAP summaries.
+_NODE_LINE = re.compile(
+    r"^[ \t]*(?:#|ℹ)[ \t]*(tests|suites|pass|fail|cancelled|skipped|todo)[ \t]+(\d+)[ \t]*$", re.MULTILINE
+)
+# pytest: "==== 1 failed, 12 passed, 2 skipped in 0.41s ====", "-q" form "12 passed in 0.41s", "no tests ran in 0.01s".
+_PYTEST_LINE = re.compile(
+    r"^[ \t]*=*[ \t]*(?P<body>\d+ [a-z]+(?:,[ \t]*\d+ [a-z]+)*|no tests ran)[ \t]+in[ \t]+\d+(?:\.\d+)?s"
+    r"(?:[ \t]*\([0-9:.]+\))?[ \t]*=*[ \t]*$",
+    re.MULTILINE,
+)
+_PYTEST_ITEM = re.compile(r"(\d+) (passed|failed|errors?|skipped|xfailed|xpassed)\b")
+# jest: "Tests:       1 failed, 1 skipped, 2 todo, 5 passed, 9 total".
+_JEST_LINE = re.compile(r"^[ \t]*Tests:[ \t]+(?P<body>.*?)(?P<total>\d+) total[ \t]*$", re.MULTILINE)
+_JEST_ITEM = re.compile(r"(\d+) (passed|failed|skipped|todo|pending)\b")
+# vitest: "      Tests  1 failed | 10 passed | 2 skipped (13)".
+_VITEST_LINE = re.compile(r"^[ \t]*Tests[ \t]+(?P<body>\d+ [a-z]+(?:[ \t]*\|[ \t]*\d+ [a-z]+)*)[ \t]*\((?P<total>\d+)\)", re.MULTILINE)
+_VITEST_ITEM = re.compile(r"(\d+) (passed|failed|skipped|todo)\b")
+# mocha: "  12 passing (34ms)" / "  2 pending" / "  1 failing".
+_MOCHA_LINE = re.compile(r"^[ \t]*(\d+) (passing|failing|pending)\b(?:[ \t]*\([^)]*\))?[ \t]*$", re.MULTILINE)
+# python -m unittest: "Ran 5 tests in 0.002s" ... "OK (skipped=1)" / "FAILED (failures=1, errors=1)".
+_UNITTEST_RAN = re.compile(r"^Ran (\d+) tests? in \d+(?:\.\d+)?s[ \t]*$", re.MULTILINE)
+_UNITTEST_RESULT = re.compile(r"^(OK|FAILED|NO TESTS RAN)(?:[ \t]+\(([^)]*)\))?[ \t]*$", re.MULTILINE)
+# cargo test: "test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out" (one line per binary).
+_CARGO_LINE = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;", re.MULTILINE)
+# bun test: " 5 pass" / " 1 fail" / " 2 skip" followed by "Ran 8 tests across 2 files."
+_BUN_RAN = re.compile(r"^[ \t]*Ran (\d+) tests? across \d+ files?\b", re.MULTILINE)
+_BUN_LINE = re.compile(r"^[ \t]*(\d+) (pass|fail|skip|todo)[ \t]*$", re.MULTILINE)
+# deno test: "ok | 3 passed | 0 failed (15ms)" / "FAILED | 2 passed | 1 failed | 1 ignored (20ms)".
+_DENO_LINE = re.compile(r"^(?:ok|FAILED) \|(?P<body>[^\n]*\d+ passed[^\n]*)$", re.MULTILINE)
+_DENO_ITEM = re.compile(r"(\d+) (passed|failed|ignored)\b")
+# go test -v: top-level "--- PASS: TestX (0.00s)" lines (indented subtests are not counted twice). Without -v go
+# prints only failures, so these lines are trusted only next to the "=== RUN" lines that -v adds.
+_GO_LINE = re.compile(r"^--- (PASS|FAIL|SKIP): ", re.MULTILINE)
+_GO_RUN = re.compile(r"^=== RUN ", re.MULTILINE)
+# Bare TAP: "ok 1 - name", "not ok 2 - name # TODO later", "ok 3 # SKIP no db". The test number is required, so
+# a lone "ok" or go's "ok  example.com/pkg 0.01s" is not read as a passing test.
+_TAP_LINE = re.compile(r"^(not )?ok[ \t]+\d+\b(?P<rest>[^\n]*)$", re.MULTILINE)
+_TAP_DIRECTIVE = re.compile(r"#[ \t]*(skip|todo)\b", re.IGNORECASE)
+
+
+def _counts(passed: int = 0, failed: int = 0, skipped: int = 0, total: int | None = None) -> dict[str, int]:
+    computed = passed + failed + skipped
+    return {"passed": passed, "failed": failed, "skipped": skipped, "total": max(computed, total or 0)}
+
+
+def _node_blocks(text: str) -> list[dict[str, int]]:
+    blocks: list[dict[str, int]] = []
+    current: dict[str, int] = {}
+    for match in _NODE_LINE.finditer(text):
+        key, value = match.group(1), int(match.group(2))
+        if current and (key == "tests" or key in current):
+            blocks.append(current)
+            current = {}
+        current[key] = value
+    if current:
+        blocks.append(current)
+    out = []
+    for block in blocks:
+        if not {"tests", "pass", "fail"} & set(block):
+            continue
+        out.append(
+            _counts(
+                passed=block.get("pass", 0),
+                failed=block.get("fail", 0) + block.get("cancelled", 0),
+                skipped=block.get("skipped", 0) + block.get("todo", 0),
+                total=block.get("tests"),
+            )
+        )
+    return out
+
+
+def _pytest_blocks(text: str) -> list[dict[str, int]]:
+    out = []
+    for match in _PYTEST_LINE.finditer(text):
+        body = match.group("body")
+        if body == "no tests ran":
+            out.append(_counts())
+            continue
+        items = _PYTEST_ITEM.findall(body)
+        if not items:
+            continue
+        found: dict[str, int] = {}
+        for number, word in items:
+            key = "errors" if word.startswith("error") else word
+            found[key] = found.get(key, 0) + int(number)
+        out.append(
+            _counts(
+                passed=found.get("passed", 0) + found.get("xpassed", 0),
+                failed=found.get("failed", 0) + found.get("errors", 0),
+                skipped=found.get("skipped", 0) + found.get("xfailed", 0),
+            )
+        )
+    return out
+
+
+def _jest_blocks(text: str) -> list[dict[str, int]]:
+    out = []
+    for match in _JEST_LINE.finditer(text):
+        found = {word: int(number) for number, word in _JEST_ITEM.findall(match.group("body"))}
+        out.append(
+            _counts(
+                passed=found.get("passed", 0),
+                failed=found.get("failed", 0),
+                skipped=found.get("skipped", 0) + found.get("todo", 0) + found.get("pending", 0),
+                total=int(match.group("total")),
+            )
+        )
+    return out
+
+
+def _vitest_blocks(text: str) -> list[dict[str, int]]:
+    out = []
+    for match in _VITEST_LINE.finditer(text):
+        found = {word: int(number) for number, word in _VITEST_ITEM.findall(match.group("body"))}
+        if not found:
+            continue
+        out.append(
+            _counts(
+                passed=found.get("passed", 0),
+                failed=found.get("failed", 0),
+                skipped=found.get("skipped", 0) + found.get("todo", 0),
+                total=int(match.group("total")),
+            )
+        )
+    return out
+
+
+def _mocha_blocks(text: str) -> list[dict[str, int]]:
+    blocks: list[dict[str, int]] = []
+    current: dict[str, int] | None = None
+    for match in _MOCHA_LINE.finditer(text):
+        number, word = int(match.group(1)), match.group(2)
+        if word == "passing" or current is None or word in current:
+            current = {}
+            blocks.append(current)
+        current[word] = number
+    return [
+        _counts(passed=b.get("passing", 0), failed=b.get("failing", 0), skipped=b.get("pending", 0))
+        for b in blocks
+        if "passing" in b
+    ]
+
+
+def _unittest_blocks(text: str) -> list[dict[str, int]]:
+    out = []
+    for ran in _UNITTEST_RAN.finditer(text):
+        result = _UNITTEST_RESULT.search(text, ran.end())
+        if result is None or text.count("\n", ran.end(), result.start()) > 3:
+            continue
+        details: dict[str, int] = {}
+        for part in (result.group(2) or "").split(","):
+            name, _, value = part.partition("=")
+            if value.strip().isdigit():
+                details[name.strip()] = int(value)
+        total = int(ran.group(1))
+        failed = details.get("failures", 0) + details.get("errors", 0) + details.get("unexpected successes", 0)
+        skipped = details.get("skipped", 0) + details.get("expected failures", 0)
+        out.append(_counts(passed=max(0, total - failed - skipped), failed=failed, skipped=skipped, total=total))
+    return out
+
+
+def _cargo_blocks(text: str) -> list[dict[str, int]]:
+    return [
+        _counts(passed=int(p), failed=int(f), skipped=int(s)) for p, f, s in _CARGO_LINE.findall(text)
+    ]
+
+
+def _bun_blocks(text: str) -> list[dict[str, int]]:
+    out = []
+    start = 0
+    for ran in _BUN_RAN.finditer(text):
+        found: dict[str, int] = {}
+        for match in _BUN_LINE.finditer(text, start, ran.start()):
+            found[match.group(2)] = int(match.group(1))
+        start = ran.end()
+        if found:
+            out.append(
+                _counts(
+                    passed=found.get("pass", 0),
+                    failed=found.get("fail", 0),
+                    skipped=found.get("skip", 0) + found.get("todo", 0),
+                    total=int(ran.group(1)),
+                )
+            )
+    return out
+
+
+def _deno_blocks(text: str) -> list[dict[str, int]]:
+    out = []
+    for match in _DENO_LINE.finditer(text):
+        found = {word: int(number) for number, word in _DENO_ITEM.findall(match.group("body"))}
+        out.append(_counts(passed=found.get("passed", 0), failed=found.get("failed", 0), skipped=found.get("ignored", 0)))
+    return out
+
+
+def _go_blocks(text: str) -> list[dict[str, int]]:
+    verdicts = _GO_LINE.findall(text)
+    if not verdicts or not _GO_RUN.search(text):
+        return []
+    return [_counts(passed=verdicts.count("PASS"), failed=verdicts.count("FAIL"), skipped=verdicts.count("SKIP"))]
+
+
+def _tap_blocks(text: str) -> list[dict[str, int]]:
+    passed = failed = skipped = 0
+    seen = False
+    for match in _TAP_LINE.finditer(text):
+        seen = True
+        if _TAP_DIRECTIVE.search(match.group("rest")):
+            skipped += 1
+        elif match.group(1):
+            failed += 1
+        else:
+            passed += 1
+    return [_counts(passed, failed, skipped)] if seen else []
+
+
+_SUMMARY_PARSERS = (
+    _node_blocks,
+    _pytest_blocks,
+    _jest_blocks,
+    _vitest_blocks,
+    _mocha_blocks,
+    _unittest_blocks,
+    _cargo_blocks,
+    _bun_blocks,
+    _deno_blocks,
+    _go_blocks,
+)
 
 
 def parse_test_counts(output: str) -> dict[str, int] | None:
-    """Parse pass/fail/skip counts from ``node --test``, pytest, or TAP output."""
-    text = _ANSI_RE.sub("", str(output or ""))
+    """Pass/fail/skip counts from a test run's output; ``None`` when no known summary is found.
+
+    Understands ``node --test`` (TAP and spec reporters, through ``npm test`` too), tape, pytest, jest, vitest,
+    mocha, unittest, cargo, bun, deno and ``go test -v``, and falls back to counting bare TAP ``ok`` lines.
+    Summaries are anchored to each runner's own format, so a log line such as ``2 failed attempts`` is never read
+    as a result, and the summaries of several runs in one output (``npm run a && npm run b``) are added up.
+    ``skipped`` also holds todo, pending and expected-failure tests; ``failed`` also holds errors and cancellations.
+    """
+    text = _ANSI_RE.sub("", str(output or "")).replace("\r\n", "\n").replace("\r", "\n")
     if not text.strip():
         return None
+    blocks = [block for parser in _SUMMARY_PARSERS for block in parser(text)]
+    if not blocks:
+        blocks = _tap_blocks(text)
+    if not blocks:
+        return None
+    return {key: sum(block[key] for block in blocks) for key in ("passed", "failed", "skipped", "total")}
 
-    passes = _NODE_PASS.findall(text)
-    fails = _NODE_FAIL.findall(text)
-    tests = _NODE_TESTS.findall(text)
-    if passes or fails or tests:
-        passed = int(passes[-1]) if passes else 0
-        failed = int(fails[-1]) if fails else 0
-        skipped_matches = _NODE_SKIPPED.findall(text)
-        skipped = int(skipped_matches[-1]) if skipped_matches else 0
-        todo_matches = _NODE_TODO.findall(text)
-        cancelled_matches = _NODE_CANCELLED.findall(text)
-        total = int(tests[-1]) if tests else (
-            passed
-            + failed
-            + skipped
-            + (int(todo_matches[-1]) if todo_matches else 0)
-            + (int(cancelled_matches[-1]) if cancelled_matches else 0)
-        )
-        return {"passed": passed, "failed": failed, "skipped": skipped, "total": total}
 
-    for line in reversed(text.splitlines()):
-        if "passed" in line or "failed" in line:
-            p_m = re.search(r"(\d+)\s+passed\b", line)
-            f_m = re.search(r"(\d+)\s+failed\b", line)
-            s_m = re.search(r"(\d+)\s+skipped\b", line)
-            if p_m or f_m:
-                passed = int(p_m.group(1)) if p_m else 0
-                failed = int(f_m.group(1)) if f_m else 0
-                skipped = int(s_m.group(1)) if s_m else 0
-                return {"passed": passed, "failed": failed, "skipped": skipped, "total": passed + failed + skipped}
-
-    ok_lines = [line for line in text.splitlines() if re.match(r"^ok\s+\d+\b", line)]
-    not_ok_lines = [line for line in text.splitlines() if re.match(r"^not ok\s+\d+\b", line)]
-    if ok_lines or not_ok_lines:
-        skipped = sum(1 for line in ok_lines if "# SKIP" in line.upper())
-        passed = len(ok_lines) - skipped
-        failed = len(not_ok_lines)
-        return {"passed": passed, "failed": failed, "skipped": skipped, "total": passed + failed + skipped}
-
-    return None
+def _count_values(counts: Any) -> tuple[int, int, int] | None:
+    if not isinstance(counts, dict):
+        return None
+    values = (counts.get("passed"), counts.get("failed"), counts.get("skipped"))
+    if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in values):
+        return None
+    return values  # type: ignore[return-value]
 
 
 def format_test_counts(counts: dict[str, Any] | None) -> str:
-    """Format parsed test counts for cards, tables, and summaries."""
-    if not isinstance(counts, dict):
+    """Format parsed test counts for cards, tables, and summaries ("" when they are missing or malformed)."""
+    values = _count_values(counts)
+    if values is None:
         return ""
-    passed = counts.get("passed")
-    failed = counts.get("failed")
-    skipped = counts.get("skipped")
-    if any(isinstance(v, bool) or not isinstance(v, int) for v in (passed, failed, skipped)):
-        return ""
+    passed, failed, skipped = values
+    if passed == failed == skipped == 0:
+        return "no tests ran"
     return f"{passed} passed · {failed} failed · {skipped} skipped"
 
 
