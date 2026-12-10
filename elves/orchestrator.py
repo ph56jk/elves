@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import re
 import shlex
 import shutil
@@ -21,10 +22,11 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from rich.console import Console
 from rich.markup import escape
+from rich.text import Text
 
 from .archil_client import (
     cleanup_job_sandboxes,
@@ -92,13 +94,75 @@ MOUNT = "/workshop"
 WORK = "/work"
 MAX_HEAL_ROUNDS = 2
 
+# Time budgets of the phases a sandbox must outlive (they mirror the timeouts used below and in santa.py).
+PLAN_BUDGET_S = 2 * 600  # plan_with_santa: two attempts of 600 s
+INSTALL_TEST_BUDGET_S = 2 * 300  # one install + one test run
+REPAIR_BRAIN_S = 600  # one Santa repair brain
+SLACK_S = 900  # init, spawn, merges, showtime probes and the public URL check
+
+
+def elf_ttl_seconds(brain_timeout: int) -> int:
+    """Elf sandbox lifetime: two brain attempts (the zero-tool retry) plus setup slack."""
+    return max(1800, 2 * max(0, brain_timeout) + 600)
+
+
+def santa_ttl_seconds(brain_timeout: int, keep_alive_minutes: int) -> int:
+    """Santa's safety-net lifetime: the whole pipeline plus the keep-alive window.
+
+    ``set_timeout`` shortens it once the app is live and ``finally`` deletes Santa on failure, so a generous
+    value only matters if the CLI itself dies.
+    """
+    pipeline = (
+        PLAN_BUDGET_S
+        + 2 * max(0, brain_timeout)
+        + INSTALL_TEST_BUDGET_S
+        + MAX_HEAL_ROUNDS * (REPAIR_BRAIN_S + INSTALL_TEST_BUDGET_S)
+        + SLACK_S
+    )
+    return pipeline + max(0, keep_alive_minutes) * 60
+
 
 def _raise_interrupt(*_: Any) -> None:
     raise KeyboardInterrupt()
 
 
+def _ignore_interrupts() -> Callable[[], None]:
+    """Ignore SIGINT and SIGTERM (main thread only); returns a function that restores the previous handlers."""
+    previous = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGINT, signal.SIGTERM)}
+
+    def restore() -> None:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler if handler is not None else signal.SIG_DFL)
+
+    return restore
+
+
 class OrchestratorError(RuntimeError):
     """A step of the job failed; the message says which and why."""
+
+
+def _dotenv_quote(value: str) -> str:
+    """Single-quote ``value`` for python-dotenv (inside single quotes it only unescapes ``\\\\`` and ``\\'``)."""
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def write_child_env_file(settings: Settings, directory: str) -> Path:
+    """Write the Archil settings this run resolved to a private file for the bridge and mock-elf children.
+
+    Children get a scrubbed environment without ARCHIL_*, and the user's ``.env`` alone misses values that only
+    exist in the shell (``load_settings`` lets the process environment win). The brains run with ``--tools ""``,
+    so only the bridge and mock children read this file; ``run_job`` removes it with the brain directory.
+    """
+    values = {
+        "ARCHIL_API_KEY": settings.archil_api_key,
+        "ARCHIL_REGION": settings.archil_region,
+        "ELVES_DISK_ID": settings.elves_disk_id,
+    }
+    path = Path(directory) / "child.env"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+        fh.writelines(f"{name}={_dotenv_quote(value)}\n" for name, value in values.items() if value)
+    return path
 
 
 def _sh(sandbox: Any, command: str, *, cwd: str | None = None, timeout: int = 120, what: str = "") -> str:
@@ -440,9 +504,9 @@ def _prepare_slot_for_branch(
     )
 
 
-def _make_elf(run: _Run, agent: str, main_branch: str, repo: str) -> None:
+def _make_elf(run: _Run, agent: str, main_branch: str, repo: str, ttl: int = 1800) -> None:
     box = create_elf_sandbox(
-        run.client, run.disk, name=sandbox_name(run.job_id, agent), job_id=run.job_id, agent=agent, max_ttl_seconds=1800
+        run.client, run.disk, name=sandbox_name(run.job_id, agent), job_id=run.job_id, agent=agent, max_ttl_seconds=ttl
     )
     run.track_elf(agent, box)
     _sh(
@@ -788,7 +852,18 @@ def _execute_task_waves(
         if any(brain.cancelled for brain in brain_results.values()):
             raise KeyboardInterrupt()
 
-        _sh(run.santa, "git fetch -q --prune origin", cwd=WORK, what="santa: fetch elf branches")
+        ok_branches = [
+            item["branch"]
+            for item in assignments
+            if (br := brain_results.get(item["slot"])) is not None and br.ok
+        ]
+        _sh(
+            run.santa,
+            _fetch_until_pushed_cmd(ok_branches) if ok_branches else "git fetch -q --prune origin",
+            cwd=WORK,
+            timeout=150,
+            what="santa: fetch elf branches",
+        )
         wave_completed: list[tuple[str, str, str]] = []
         final_failures: list[str] = []
         for item in assignments:
@@ -883,6 +958,34 @@ def _execute_task_waves(
     return completed, premerged
 
 
+def _fetch_until_pushed_cmd(agents: list[str], tries: int = 30, delay: int = 2) -> str:
+    """Fetch until every elf branch is visible to Santa (pushes land on the shared disk from other sandboxes).
+
+    Exits with the last fetch's status, so a broken remote still fails; a branch that never shows up is reported
+    by the per-branch check that follows ("did not push").
+    """
+    refs = " ".join(shlex.quote(f"refs/remotes/origin/{agent}") for agent in agents)
+    return (
+        f"for i in $(seq 1 {tries}); do "
+        "if git fetch -q --prune origin; then missing=0; "
+        f'for r in {refs}; do git rev-parse --verify --quiet "$r" >/dev/null || missing=1; done; '
+        '[ "$missing" = 0 ] && exit 0; fi; '
+        f"sleep {delay}; done; git fetch -q --prune origin"
+    )
+
+
+def _pending_merge_scope(pending: list[str]) -> str:
+    """Tell a conflict-repair round that later branches are still unmerged, so it does not rebuild their work."""
+    if not pending:
+        return ""
+    return (
+        "Scope of this round: resolve and commit this merge only. These branches are not merged yet and are "
+        f"merged after you: {', '.join(pending)}. Their files are missing on purpose: do not write or stub their "
+        "code. If the install or the tests fail only because that work is missing, leave it; the orchestrator "
+        "installs and tests again once every branch is merged."
+    )
+
+
 def _integrate(
     run: _Run,
     plan: WorkshopPlan,
@@ -899,7 +1002,7 @@ def _integrate(
     santa = run.santa
     elves_bin = str(Path(sys.executable).parent / "elves")
 
-    def heal(kind: str, details: str) -> None:
+    def heal(kind: str, details: str, scope: str = "") -> None:
         result.heal_rounds += 1
         run.stage(f"Santa repair round {result.heal_rounds}/{MAX_HEAL_ROUNDS}: {kind}")
         cfg = write_mcp_config(
@@ -911,7 +1014,7 @@ def _integrate(
             round_num=result.heal_rounds,
             max_rounds=MAX_HEAL_ROUNDS,
             failure_kind=kind,
-            details=redact_secrets(details)[-3000:],
+            details=redact_secrets(details)[-3000:] + (f"\n\n{scope}" if scope else ""),
             contract=plan.contract,
             install_cmd=plan.integration.install,
             test_cmd=plan.integration.test,
@@ -931,9 +1034,19 @@ def _integrate(
         if not brain.ok:
             raise OrchestratorError(f"Santa's repair round {result.heal_rounds} failed: {brain.error}")
 
-    _sh(santa, "git fetch -q --prune origin", cwd=WORK, what="santa: fetch")
     items = completed_branches if completed_branches is not None else [(t.agent, t.agent, t.id) for t in plan.tasks]
     premerged = set(premerged_branches or ())
+    seen_merges: set[str] = set()
+    merge_items: list[tuple[str, str, str]] = []
+    for agent, branch_name, task_id in items:
+        if branch_name in seen_merges:
+            continue
+        seen_merges.add(branch_name)
+        merge_items.append((agent, branch_name, task_id))
+
+    fetch_branches = [branch_name for _, branch_name, _ in merge_items] or [t.agent for t in plan.tasks]
+    _sh(santa, _fetch_until_pushed_cmd(fetch_branches), cwd=WORK, timeout=150, what="santa: fetch")
+
     for agent, branch_name, _task_id in items:
         commits = _git_commits(santa, f"origin/{shlex.quote(main_branch)}..origin/{shlex.quote(branch_name)}")
         existing = result.commits_by_agent.setdefault(agent, [])
@@ -941,11 +1054,7 @@ def _integrate(
             if commit not in existing:
                 existing.append(commit)
 
-    seen_merges: set[str] = set()
-    for agent, branch_name, task_id in items:
-        if branch_name in seen_merges:
-            continue
-        seen_merges.add(branch_name)
+    for index, (agent, branch_name, task_id) in enumerate(merge_items):
         branch_ref = f"origin/{branch_name}"
         remote_ref = f"refs/remotes/{branch_ref}"
         branch = exec_with_retry(
@@ -979,7 +1088,11 @@ def _integrate(
             if not merge_in_progress and not unmerged:
                 raise OrchestratorError(f"merge of {branch_name} failed: {detail}")
             status = exec_with_retry(santa, "git status --short", cwd=WORK, timeout_seconds=60).stdout
-            heal(f"merging {branch_ref} into {main_branch} produced conflicts", f"{detail}\n\n{status}")
+            heal(
+                f"merging {branch_ref} into {main_branch} produced conflicts",
+                f"{detail}\n\n{status}",
+                _pending_merge_scope([b for _, b, _ in merge_items[index + 1 :]]),
+            )
             left = exec_with_retry(santa, "git diff --name-only --diff-filter=U", cwd=WORK, timeout_seconds=60).stdout.strip()
             if not left:  # resolved but maybe not committed yet
                 exec_with_retry(santa, "test -f .git/MERGE_HEAD && git commit -q --no-edit || true", cwd=WORK, timeout_seconds=60)
@@ -1265,7 +1378,7 @@ def run_job(
     mock: bool = True,
     keep_alive_minutes: int = 30,
     brain_timeout: int = 1200,
-    env_file: Path | None = None,
+    env_file: Path | None = None,  # kept for callers; children now get write_child_env_file(settings) instead
     console: Console | None = None,
     client: Any = None,
     disk: Any = None,
@@ -1380,7 +1493,9 @@ def run_job(
         run.stage(f"Job [bold]{job_id}[/bold] ({'mock' if mock else 'Claude'}): creating Santa's sandbox")
         write_task(disk, job_id, task)
         set_status("starting")
-        ttl = max(1800, (keep_alive_minutes + 20) * 60)
+        # The children (bridge, mock elf) read the settings this process resolved, not just the user's .env file.
+        child_env_file = write_child_env_file(settings, brain_dir)
+        ttl = santa_ttl_seconds(brain_timeout, keep_alive_minutes)
         run.santa = create_elf_sandbox(
             client, disk, name=sandbox_name(job_id, "santa"), job_id=job_id, agent="santa", max_ttl_seconds=ttl
         )
@@ -1501,7 +1616,8 @@ def run_job(
         slot_names = list(agent_brains)
         run.stage(f"Spawning {len(slot_names)} elf sandbox(es) in parallel")
         with ThreadPoolExecutor(max_workers=len(slot_names)) as pool:
-            futures = [pool.submit(_make_elf, run, slot, main_branch, repo) for slot in slot_names]
+            elf_ttl = elf_ttl_seconds(brain_timeout)
+            futures = [pool.submit(_make_elf, run, slot, main_branch, repo, elf_ttl) for slot in slot_names]
             errors: list[str] = []
             for fut in futures:
                 try:
@@ -1537,7 +1653,7 @@ def run_job(
             mock=mock,
             brain_dir=brain_dir,
             brain_timeout=brain_timeout,
-            env_file=env_file,
+            env_file=child_env_file,
             contained_dir_checks=contained_dir_checks,
         )
         lap("work_s")
@@ -1552,7 +1668,7 @@ def run_job(
             main_branch=main_branch,
             mock=mock,
             brain_dir=brain_dir,
-            env_file=env_file,
+            env_file=child_env_file,
             completed_branches=completed_branches,
             premerged_branches=premerged_branches,
         )
@@ -1592,7 +1708,7 @@ def run_job(
                 qa_rounds_data=qa_rounds_data,
                 qa_runner=qa_runner,
                 brain_dir=brain_dir,
-                env_file=env_file,
+                env_file=child_env_file,
                 app_proc=app_proc,
                 port=port,
                 main_branch=main_branch,
@@ -1622,7 +1738,7 @@ def run_job(
     except Exception as exc:
         result.status = "failed"
         result.error = redact_secrets(f"{type(exc).__name__}: {exc}")
-        console.print(f"[red]Job failed: {escape(result.error)}[/red]")
+        console.print(Text(f"Job failed: {result.error}", style="red"))  # the error may contain "[...]"
         return result
     finally:
         run.cancel.set()
@@ -1633,19 +1749,27 @@ def run_job(
             result.report_url = publish_report(disk, job_id)
             result.step_timings["report_s"] = round(time.monotonic() - report_started, 1)
             meta.report_url = result.report_url
+        except KeyboardInterrupt:  # a second Ctrl+C / SIGTERM skips the report, never the sandbox cleanup
+            console.print("[yellow]Report skipped; deleting sandboxes...[/yellow]")
         except Exception as exc:  # the report is a bonus: never block cleanup
             console.print(f"[yellow]could not publish the report: {type(exc).__name__}: {escape(str(exc))}[/yellow]")
-        deleted = run.delete_elves()
-        if run.santa is not None and not keep_santa:
-            safe_delete_sandbox(run.santa)
-        keep_ids = {run.santa.id} if keep_santa and run.santa is not None else set()
-        try:
-            _, remaining = cleanup_job_sandboxes(client, job_id, keep_ids=keep_ids)
-            remaining_sandbox_ids[:] = remaining
-        except Exception as exc:
-            console.print(
-                f"[yellow]could not reconcile sandboxes for cleanup: {type(exc).__name__}: {escape(str(exc))}[/yellow]"
-            )
+        deleted: list[str] = []
+        restore_signals = _ignore_interrupts() if in_main else None
+        try:  # paid sandboxes: finish deleting them even if the user presses Ctrl+C again
+            deleted = run.delete_elves()
+            if run.santa is not None and not keep_santa:
+                safe_delete_sandbox(run.santa)
+            keep_ids = {run.santa.id} if keep_santa and run.santa is not None else set()
+            try:
+                _, remaining = cleanup_job_sandboxes(client, job_id, keep_ids=keep_ids)
+                remaining_sandbox_ids[:] = remaining
+            except Exception as exc:
+                console.print(
+                    f"[yellow]could not reconcile sandboxes for cleanup: {type(exc).__name__}: {escape(str(exc))}[/yellow]"
+                )
+        finally:
+            if restore_signals is not None:
+                restore_signals()
         if remaining_sandbox_ids:
             console.print(
                 "[yellow]Could not delete sandbox(es) "

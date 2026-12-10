@@ -57,7 +57,7 @@ def claude_login_method() -> str | None:
     try:
         done = subprocess.run(
             ["claude", "auth", "status"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
-            env=clean_claude_env(),
+            encoding="utf-8", errors="replace", env=clean_claude_env(),
         )
         info = json.loads(done.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -120,6 +120,7 @@ class BrainRunResult:
     cancelled: bool = False
     tool_calls: int = 0
     retries: int = 0
+    no_tool_calls: bool = False  # a brain that must use tools never called one, even after its retry
     error: str | None = None
     tail: list[str] = field(default_factory=list)
     brain_kind: str = "claude"
@@ -129,7 +130,9 @@ class BrainRunResult:
 
     @property
     def ok(self) -> bool:
-        return self.exit_code == 0 and not (self.timed_out or self.cancelled or self.stalled or self.rate_limited)
+        return self.exit_code == 0 and not (
+            self.timed_out or self.cancelled or self.stalled or self.rate_limited or self.no_tool_calls
+        )
 
 
 def _stop(proc: subprocess.Popen) -> None:
@@ -276,6 +279,7 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        # Claude writes UTF-8 whatever the locale (cp1252 on Windows would choke on bytes such as 0x9D in "❌").
         encoding="utf-8",
         errors="replace",
         bufsize=1,
@@ -287,61 +291,70 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
             assert proc.stdout is not None
             for line in proc.stdout:
                 lines.put(line)
+        except Exception as exc:  # a dead reader must still end the run, not turn into a timeout
+            lines.put(f"[elves] stdout reader failed: {type(exc).__name__}: {exc}\n")
         finally:
             lines.put(None)
 
-    threading.Thread(target=pump, daemon=True).start()
-    deadline = start + spec.timeout_seconds
-    last_activity = start
-    done = False
-    while not done:
-        if cancel_event is not None and cancel_event.is_set():
-            result.cancelled = True
-            result.error = "cancelled"
-            _stop(proc)
-            break
-        if time.monotonic() > deadline:
-            result.timed_out = True
-            result.error = f"timed out after {spec.timeout_seconds}s"
-            _stop(proc)
-            break
-        if spec.stall_timeout_seconds is not None and (time.monotonic() - last_activity) > spec.stall_timeout_seconds:
-            result.stalled = True
-            result.error = f"stalled: no tool calls for {spec.stall_timeout_seconds}s"
-            _stop(proc)
-            break
-        try:
-            line = lines.get(timeout=0.5)
-        except queue.Empty:
-            continue
-        if line is None:
-            done = True
-            break
-        clean = redact_secrets(line.rstrip("\n"))
-        result.tail = (result.tail + [clean])[-8:]
-        tool_calls = 0
-        if spec.parse_event is not None:
-            parsed = spec.parse_event(clean)
-            if parsed is None:
-                events = []
-            elif isinstance(parsed, (list, tuple)):
-                events = list(parsed)
-            else:
-                events = [parsed]
-            for event in events:
-                tool_calls += _log_custom_event(disk, job_id, spec.agent, event)
-        else:
+    try:
+        threading.Thread(target=pump, daemon=True).start()
+        deadline = start + spec.timeout_seconds
+        last_activity = start
+        done = False
+        while not done:
+            if cancel_event is not None and cancel_event.is_set():
+                result.cancelled = True
+                result.error = "cancelled"
+                _stop(proc)
+                break
+            if time.monotonic() > deadline:
+                result.timed_out = True
+                result.error = f"timed out after {spec.timeout_seconds}s"
+                _stop(proc)
+                break
+            if spec.stall_timeout_seconds is not None and (time.monotonic() - last_activity) > spec.stall_timeout_seconds:
+                result.stalled = True
+                result.error = f"stalled: no tool calls for {spec.stall_timeout_seconds}s"
+                _stop(proc)
+                break
             try:
-                event = json.loads(clean)
-            except ValueError:
+                line = lines.get(timeout=0.5)
+            except queue.Empty:
                 continue
-            if isinstance(event, dict):
-                tool_calls = _log_stream_event(disk, job_id, spec.agent, event)
-        if tool_calls:
-            result.tool_calls += tool_calls
-            last_activity = time.monotonic()
-    if proc.poll() is None:
-        _stop(proc)
+            if line is None:
+                done = True
+                break
+            clean = redact_secrets(line.rstrip("\n"))
+            result.tail = (result.tail + [clean])[-8:]
+            tool_calls = 0
+            if spec.parse_event is not None:
+                parsed = spec.parse_event(clean)
+                if parsed is None:
+                    events = []
+                elif isinstance(parsed, (list, tuple)):
+                    events = list(parsed)
+                else:
+                    events = [parsed]
+                for event in events:
+                    tool_calls += _log_custom_event(disk, job_id, spec.agent, event)
+            else:
+                try:
+                    event = json.loads(clean)
+                except ValueError:
+                    continue
+                if isinstance(event, dict):
+                    tool_calls = _log_stream_event(disk, job_id, spec.agent, event)
+            if tool_calls:
+                result.tool_calls += tool_calls
+                last_activity = time.monotonic()
+        if done and proc.poll() is None:
+            try:  # EOF: let the process finish exiting instead of SIGTERM-ing it in that window
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+    finally:  # also on an exception or Ctrl+C (Santa's repair brain runs in the main thread)
+        if proc.poll() is None:
+            _stop(proc)
     result.exit_code = proc.returncode
     result.duration_seconds = round(time.monotonic() - start, 2)
     if result.exit_code not in (0, None) and not result.error:
@@ -364,6 +377,9 @@ def run_brain(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
         retry = _run_once(spec, disk, job_id, cancel_event)
         retry.retries = 1
         retry.duration_seconds = round(retry.duration_seconds + result.duration_seconds, 2)
+        if retry.ok and retry.tool_calls == 0:
+            retry.no_tool_calls = True
+            retry.error = "finished twice without calling any Elves tool (did the MCP bridge start?)"
         return retry
     return result
 

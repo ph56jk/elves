@@ -176,6 +176,14 @@ def _list_job_sandboxes(client: Any, job_id: str) -> list[Any]:
     return boxes
 
 
+_GONE_STATUSES = {"deleting", "deleted"}
+
+
+def _is_gone(box: Any) -> bool:
+    """True for a sandbox already on its way out (SDK ``status``; the test fakes use a ``deleted`` flag)."""
+    return bool(getattr(box, "deleted", False)) or getattr(box, "status", None) in _GONE_STATUSES
+
+
 def cleanup_job_sandboxes(
     client: Any,
     job_id: str,
@@ -190,11 +198,7 @@ def cleanup_job_sandboxes(
     remaining: set[str] = set()
     attempts = max(1, rounds)
     for round_index in range(attempts):
-        boxes = [
-            box
-            for box in _list_job_sandboxes(client, job_id)
-            if box.id not in keep and not getattr(box, "deleted", False)
-        ]
+        boxes = [box for box in _list_job_sandboxes(client, job_id) if box.id not in keep and not _is_gone(box)]
         if not boxes:
             return sorted(deleted), []
         remaining = {box.id for box in boxes}

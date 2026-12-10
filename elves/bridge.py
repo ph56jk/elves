@@ -31,6 +31,7 @@ MAX_FILE_BYTES = 5_000_000
 # (head and tail; the middle is dropped as it streams in, so `yes` cannot grow the bridge's memory).
 MAX_BASH_TIMEOUT_SECONDS = 600
 MAX_STREAM_BYTES = 128_000
+CHAT_LAG_MS = 10_000  # how far before the chat_read cursor a message that landed late is still delivered
 _MENTION = re.compile(r"@([a-zA-Z0-9_-]+)")
 _SKIP_DIRS = [".git", "node_modules", "__pycache__", ".venv"]
 
@@ -271,6 +272,7 @@ class BridgeCore:
         self.agent = agent
         self.cwd = cwd
         self._last_ts = 0
+        self._seen_chat: set[str] = set()  # chat keys chat_read has returned (to replay late arrivals only once)
 
     # ------------------------------------------------------------------ helpers
     def _now_ms(self) -> int:
@@ -531,9 +533,15 @@ class BridgeCore:
             for obj in listing.objects:
                 name = obj.key.rsplit("/", 1)[-1]
                 m = re.match(r"^(\d+)-.+\.json$", name)
-                if m and int(m.group(1)) > since_ms:
-                    entries.append((int(m.group(1)), obj.key))
+                if not m:
+                    continue
+                ts = int(m.group(1))
+                # A message is stamped before its upload finishes, so it can appear after a newer one was already
+                # read: also return unseen messages from a short window before the cursor.
+                if ts > since_ms or (ts > since_ms - CHAT_LAG_MS and obj.key not in self._seen_chat):
+                    entries.append((ts, obj.key))
             entries.sort()
+            self._seen_chat.update(key for _, key in entries)
             lines = []
             for ts, key in entries:
                 try:

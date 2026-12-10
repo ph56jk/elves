@@ -263,7 +263,7 @@ def jobs(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
     table.columns[0].no_wrap = True
     for j in found:
         table.add_row(
-            j.job_id, j.status, j.mode, j.task[:40], (j.app_url or "-")[:36], "yes" if j.report_url else "-"
+            j.job_id, j.status, j.mode, Text(j.task[:40]), Text((j.app_url or "-")[:36]), "yes" if j.report_url else "-"
         )
     console.print(table if found else "No jobs yet.")
 

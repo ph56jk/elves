@@ -118,8 +118,8 @@ def render_watch_view(snapshot: dict[str, Any], chat_lines: int = 12) -> Group:
         table.add_row(
             agent_label,
             Text(entry.status, style=_STATUS_STYLE.get(entry.status, "white")),
-            entry.summary,
-            _latest_activity(entry.agent, logs.get(entry.agent)),
+            Text(entry.summary),  # agent-written text: never parse it as Rich markup
+            Text(_latest_activity(entry.agent, logs.get(entry.agent))),
         )
     if not board:
         table.add_row("-", "-", "no board entries yet", "-")
@@ -157,8 +157,12 @@ def watch_job(
     with Live(render_watch_view(snapshot), console=console, refresh_per_second=4, transient=False) as live:
         while True:
             time.sleep(interval)
-            snapshot = fetch_watch_snapshot(disk, job_id)
-            live.update(render_watch_view(snapshot))
+            try:
+                snapshot = fetch_watch_snapshot(disk, job_id)
+            except Exception:  # one failed read (network blip, half-written object) keeps the last frame
+                pass
+            else:
+                live.update(render_watch_view(snapshot))
             meta = snapshot.get("meta")
             if until_done and meta and meta.status in TERMINAL_STATUSES:
                 break
