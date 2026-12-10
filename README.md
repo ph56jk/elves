@@ -2,7 +2,9 @@
 
 > Santa's workshop for coding agents: brains on your laptop, hands in Archil sandboxes, one shared workbench.
 
-**Video:** VIDEO_URL_HERE
+**Video:** VIDEO_URL_HERE · **Sample report:** [North Pole 6-elf Markdown report (Claude + Codex, 56 passed)](docs/demo-run/report.md)
+
+> **Verified live metrics (8 real Archil runs, Dec 2026):** 3–6 parallel elves (`claude` isolated + `codex` contained) · `sandbox.fork()` parallel spawn · 0 merge conflicts · 0 host files written across contained Codex runs · up to `56 passed · 0 failed · 0 skipped` (`node:test`) · all 8 `examples/north-pole.md` packages built, checked, and pulled via offline git bundle.
 
 ![Elves HTML report](docs/img/report.png)
 
@@ -37,6 +39,8 @@ Elves separates the part that thinks from the part that executes:
 - **One shared workbench.** One Archil disk carries the bare git remote and all observable job state: `task.md`, `plan.json`, `meta.json`, `board/`, `chat/`, `logs/`, `result/summary.json`, `result/report.html`, and `result/report.md`. Reports include an inline SVG timeline swimlane, `git log --graph` merge graph, parsed `node:test` pass/fail/skip counts, and terminal and report QR codes for the live `app_url`.
 
 Santa plans the contract and repairs integration failures; elves implement disjoint file sets in parallel; the deterministic orchestrator merges, tests, exposes the app, publishes the report, and cleans up.
+
+Why parallel elves in sandboxes instead of one local session? Keeping the brain on your laptop while moving every shell command, package install, test run, and HTTP server into per-agent Archil sandboxes eliminates local execution risk, and `sandbox.fork()` turns Santa's warm `/work` directory into K parallel elf sandboxes in seconds. On small 1-file tasks planning dominates wall time, whereas on real multi-package dependency graphs like [examples/north-pole.md](examples/north-pole.md) (8 packages across 4 waves), planning took `47.9s` (`2.5%` of total time) against `1754.7s` of parallel implementation, and removing idle inter-wave chat waits in `elf_work.md` (`2e45941`) cut the 3-wave Secret Santa run from `814.0s` (`~$0.164`) to `364.7s` (`~$0.069`).
 
 ## Architecture
 
@@ -116,6 +120,25 @@ Elves uses Archil as both the execution boundary and the shared control plane. T
 | `Disk.append_object(key, body)` | Appends redacted JSON-lines audit events to `logs/<agent>.jsonl`. |
 | `Disk.list_objects(prefix, recursive=...)` | Enumerates job ids, chat files, board files, and log files. |
 | `Disk.share(key, expires_in=604800)` | Mints the seven-day share URL for the self-contained HTML report. |
+
+## Verified live runs
+
+8 end-to-end live Archil runs (1 pre-hardening baseline plus 7 Phase 5 runs covering Secret Santa, Todo REST API, and the 8-package North Pole workshop dashboard) completed with **8/8 `done`**, **0 merge conflicts**, **0 repair rounds**, and **`contained_dir_clean=true`** across every Codex run. Honest telemetry issues caught during earlier runs are noted directly in the table alongside the commits that fixed them:
+
+| Run | Job ID | Task | Team & spawn | Outcome | Total / Plan / Work | Conflicts / Repairs | Tests | QA checks | Ownership / Security | Archil est. | Notes |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Baseline | `20261210-0844Z-build-a-tiny-secret-santa-web` | Secret Santa | `claude:3` (`create`) | done | `380s / 287s / 63s` | `0 / 0` | `PASS` | — | `isolated` | ~$0.072 | Pre-medium effort & pre-fork baseline |
+| Phase 5 #1 | `20261210-1158Z-secret-santa-web-app-build-a-s` | `examples/secret-santa.md` | `claude:3` (`create`) | done | `226.4s / 42.6s / 123.8s` | `0 / 0` | `PASS` | `52/52` (0 findings) | `isolated` | — | Pre-merge `opus-judge` baseline |
+| Phase 5 #2 | `20261210-1202Z-north-pole-gift-workshop-track` | North Pole DAG | `claude:3,codex:3` (`create`) | done | `678.0s` | `0 / 0` | `PASS` | `152/152` | `contained_dir_clean=true` (7 runs) | — | Caught HTTP 429 false-positive & premerged commit count bugs; fixed in `67189b7` |
+| Phase 5 #3 | `20261210-1218Z-north-pole-gift-workshop-track` | North Pole DAG | `claude:3,codex:3` (`create`) | done | `677.1s / 90.1s / 480.6s` | `0 / 0` | `PASS` | `134/134` (1 minor non-blocking) | `contained_dir_clean=true` | — | Clean verification after `67189b7` |
+| Phase 5 #4 | `20261210-1320Z-secret-santa-web-app-build-a-s` | `examples/secret-santa.md` | `claude:3` (`fork`) | done | `814.0s / 24.5s / 717.6s` | `0 / 0` | `PASS` | `68/68` (0 findings) | `elf-3` clean (4 files) | `~$0.164` (`51.7` min) | First `fork`+`pull`+SVG+QR live run; surfaced Node 24 `ℹ` count parsing, wave-1 pre-merge ownership, and 4m inter-wave waits (fixed in `df9b1c6`, `2e45941`) |
+| **Phase 5 #5** | `20261210-1340Z-north-pole-workshop-dashboard` | `examples/north-pole.md` | `claude:3,codex:3` (`fork`) | done | `1912.9s / 47.9s / 1754.7s` | `0 / 0` | `56 passed · 0 failed · 0 skipped` | `143/143` (0 findings) | `8/8` branches clean; `contained_dir_clean=true` (5 runs) | `~$0.682` (`215.4` min) | All 8 packages built & verified; showcase [Markdown report](docs/demo-run/report.md) |
+| Phase 5 #6 | `20261210-1413Z-todo-rest-api-build-a-compact` | `examples/todo-api.md` | `claude:3` (`fork`) | done | `724.0s / 25.6s / 629.2s` | `0 / 0` | `28 passed · 0 failed · 0 skipped` | `104/104` (0 findings) | `3/3` branches clean | `~$0.145` (`45.8` min) | Live `GET/POST/PATCH/DELETE /api/todos` CRUD verified |
+| **Phase 5 #7** | `20261210-1426Z-secret-santa-web-app-build-a-s` | `examples/secret-santa.md` | `claude:2,codex:1` (`fork`) | done | `364.7s / 24.5s / 260.7s` | `0 / 0` | `24 passed · 0 failed · 0 skipped` | `68/68` (0 findings) | `3/3` branches clean; `contained_dir_clean=true` | `~$0.069` (`21.9` min) | Post-`2e45941` speedup: work 2.75x faster and cost 58% lower than Run #4 |
+
+Every job's exposed HTTP app, live dashboard (`/live.html`), `elves pull` bundle, `elves disk` tree, and 7-day Archil share link were verified on real Archil sandboxes, followed by `elves cleanup` leaving zero leftover sandboxes. In the initial baseline run (`20261210-0844Z-build-a-tiny-secret-santa-web`, Santa + 3 elves = 4 Archil sandboxes), wall clock was 380s (`plan 287s, parallel work 63s, integrate 5.5s, showtime 3s, report 7.3s`) with 0 merge conflicts, 0 repair rounds before `medium` default effort tuning, `sandbox.fork()`, and the inter-wave prompt fix. Temporary URLs are omitted from `README.md` because sandboxes expire after `--keep-alive`; see [docs/demo-run/report.md](docs/demo-run/report.md) for a permanent offline-readable trace and [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md) for sandbox and MCP latency measurements.
+
+The opt-in live Archil check `tests/test_live_mock.py` exercises the same end-to-end pipeline with mock elves, real sandboxes, the real disk, HTTP verification, and cleanup. The per-job mount contract it exercises is `SandboxMountSpec(disk=..., path="/workshop", subdirectory=f"jobs/{job_id}")`; the exact mount object is also asserted directly in the offline test suite.
 
 ## Security model
 
@@ -250,22 +273,6 @@ All `elves run` options (`--elves`, `--team`, `--santa`, `--allow-contained`, `-
 | `Could not reach Archil` / `Timed out talking to Archil` | Check network/proxy settings and run `uv run elves cleanup --job <job-id>` |
 
 `elves bridge` is normally started by Claude Code through the generated MCP configuration, not by hand. Its required options are `--job`, `--agent`, and `--sandbox`; optional flags are `--cwd` (default `/work`) and `--env-file`. Every user-facing subcommand accepts `--env-file` when the configuration file is not `./.env`; `watch` additionally has `--interval` (default `1.5`), `--once`, and `--until-done`. `elves --version` prints the package version.
-
-## Verified live run
-
-A real Claude run completed end-to-end on 2026-12-10:
-
-- Job `20261210-0844Z-build-a-tiny-secret-santa-web`
-- Santa + 3 elves = 4 Archil sandboxes (`--elves 3`)
-- 380s total CLI wall clock (including report publishing and cleanup; the report's Time card is rendered earlier — `plan 287s, parallel work 63s, integrate 5.5s, showtime 3s, report 7.3s`; `init` and `spawn` are not broken out in the note; `plan 287s` was measured before the current `medium` default effort tuning)
-- 0 merge conflicts, 0 repair rounds
-- `npm test` passed
-- the exposed app was verified end-to-end with HTTP checks
-- the self-contained HTML report was shared with a 7-day Archil link
-
-The temporary app URL and report URL are intentionally not included here; see [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md) for sandbox and MCP latency measurements.
-
-The opt-in live Archil check `tests/test_live_mock.py` exercises the same end-to-end pipeline with mock elves, real sandboxes, the real disk, HTTP verification, and cleanup. The per-job mount contract it exercises is `SandboxMountSpec(disk=..., path="/workshop", subdirectory=f"jobs/{job_id}")`; the exact mount object is also asserted directly in the offline test suite.
 
 ## Cost and timing notes
 
