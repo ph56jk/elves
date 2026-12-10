@@ -33,7 +33,6 @@ from .archil_client import (
     redact_url_userinfo,
     safe_delete_sandbox,
 )
-from .bridge import BridgeCore
 from .brain_runner import (
     BrainRunResult,
     BrainSpec,
@@ -43,16 +42,23 @@ from .brain_runner import (
     run_brains_parallel,
     write_mcp_config,
 )
+from .bridge import BridgeCore
 from .config import Settings
 from .mock_elf import build_mock_plan
 from .models import JobMetadata, RunResult, WorkshopPlan
 from .report import publish_report
-from .santa import PlanningError, heal_with_santa, plan_with_santa, render_prompt, run_claude_json  # noqa: F401
+from .santa import (  # noqa: F401
+    PlanningError,
+    heal_with_santa,
+    plan_with_santa,
+    render_prompt,
+    run_claude_json,
+)
 from .workshop import (
-    unique_job_id,
     post_chat,
     read_result,
     repo_path_in_sandbox,
+    unique_job_id,
     update_board,
     write_job_meta,
     write_plan,
@@ -133,10 +139,18 @@ class _Run:
         return [agent for agent, ok in done if ok]
 
 
+def _name_slug(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+
+
 def sandbox_name(job_id: str, agent: str) -> str:
-    """Archil names: 1-63 chars, lowercase letters, digits and hyphens, starting and ending alphanumeric."""
-    name = re.sub(r"[^a-z0-9-]+", "-", f"elves-{job_id}-{agent}".lower())
-    return name[:63].strip("-")
+    """Archil-safe sandbox name that always keeps the agent suffix visible."""
+    job_slug = _name_slug(job_id)
+    agent_slug = _name_slug(agent)
+    suffix = f"-{agent_slug}" if agent_slug else ""
+    base = f"elves-{job_slug}" if job_slug else "elves"
+    prefix = base[: max(1, 63 - len(suffix))].strip("-") or "elves"
+    return f"{prefix}{suffix}".strip("-")
 
 
 def _make_elf(run: _Run, agent: str, main_branch: str, repo: str) -> None:
@@ -200,6 +214,9 @@ def _elf_specs(
             Path(brain_dir), elves_bin=elves_bin, job_id=run.job_id, agent=t.agent, sandbox_id=sandbox_id,
             cwd=WORK, env_file=str(env_file) if env_file else None,
         )
+        peers = "\n".join(
+            f"- {o.agent}: {o.title} (owns: {', '.join(o.owns)})" for o in plan.tasks if o.agent != t.agent
+        ) or "none"
         prompt = render_prompt(
             "elf_work.md",
             agent=t.agent,
@@ -209,7 +226,7 @@ def _elf_specs(
             job_task=task,
             contract=plan.contract,
             owned_files="\n".join(f"- {o}" for o in t.owns),
-            peers=", ".join(others) or "none",
+            peers=peers,
             minutes=max(1, brain_timeout // 60),
         )
         specs.append(
@@ -433,7 +450,7 @@ def run_job(
             run.santa,
             "git config --global --add safe.directory '*' && git config --global user.name santa "
             "&& git config --global user.email santa@elves.local && git config --global init.defaultBranch main "
-            f"&& mkdir -p {MOUNT}/jobs/{job_id}",
+            f"&& mkdir -p {MOUNT}",
             what="santa: git config",
         )
         if repo_url:
