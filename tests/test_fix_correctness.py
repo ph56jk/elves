@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from dotenv import dotenv_values
@@ -419,3 +420,31 @@ def test_integrate_fetch_waits_for_every_elf_branch(monkeypatch):
     fetches = [(c, k) for c, k in calls if k.get("what") == "santa: fetch"]
     assert fetches and "refs/remotes/origin/elf-1" in fetches[0][0] and "refs/remotes/origin/elf-2" in fetches[0][0]
     assert fetches[0][1]["timeout"] >= 60
+
+
+# ----------------------------------------------------------------------------- 12. cleanup reconcile
+class _SdkLikeBox:
+    """Like an SDK Sandbox: no ``deleted`` flag, a ``status`` that turns "deleting" and a 409 on a second delete."""
+
+    def __init__(self, box_id):
+        self.id = box_id
+        self.status = "running"
+        self.deletes = 0
+
+    def stop(self):
+        pass
+
+    def delete(self):
+        self.deletes += 1
+        if self.status in ("deleting", "deleted"):
+            raise RuntimeError("409 Conflict: sandbox is being deleted")
+        self.status = "deleting"
+
+
+def test_cleanup_skips_sandboxes_that_are_already_deleting(monkeypatch):
+    monkeypatch.setattr(archil_client.time, "sleep", lambda s: None)
+    boxes = [_SdkLikeBox(f"sbx-{i}") for i in range(3)]
+    client = SimpleNamespace(sandboxes=SimpleNamespace(list=lambda labels: list(boxes)))
+    deleted, remaining = archil_client.cleanup_job_sandboxes(client, "job-1")
+    assert deleted == ["sbx-0", "sbx-1", "sbx-2"] and remaining == []
+    assert [box.deletes for box in boxes] == [1, 1, 1]
