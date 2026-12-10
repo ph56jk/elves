@@ -463,11 +463,13 @@ def test_sandbox_name_odd_job_ids_stay_within_archil_rules(job_id):
         assert name == name.lower()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="sandbox_name truncates away the agent suffix for very long job ids, giving every agent the same name",
-)
 def test_sandbox_name_preserves_agent_distinction_for_very_long_job_ids():
     job_id = "20261210-0830Z-" + "x" * 80
     names = {sandbox_name(job_id, agent) for agent in ("santa", "elf-1", "elf-2")}
     assert len(names) == 3
+    assert all(name.endswith(("-santa", "-elf-1", "-elf-2")) and len(name) == 63 for name in names)
+
+
+def test_sandbox_name_is_unchanged_for_ordinary_job_ids():
+    assert sandbox_name("20261210-0830Z-todo-api", "elf-2") == "elves-20261210-0830z-todo-api-elf-2"
+    assert sandbox_name("20261210-0830Z-todo-api", "santa") == "elves-20261210-0830z-todo-api-santa"

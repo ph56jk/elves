@@ -133,9 +133,19 @@ class _Run:
         return [agent for agent, ok in done if ok]
 
 
+def _name_part(text: str) -> str:
+    return re.sub(r"[^a-z0-9-]+", "-", text.lower()).strip("-")
+
+
 def sandbox_name(job_id: str, agent: str) -> str:
-    """Archil names: 1-63 chars, lowercase letters, digits and hyphens, starting and ending alphanumeric."""
-    name = re.sub(r"[^a-z0-9-]+", "-", f"elves-{job_id}-{agent}".lower())
+    """Archil names: 1-63 chars, lowercase letters, digits and hyphens, starting and ending alphanumeric.
+
+    A long job id is shortened, never the agent suffix, so Santa and every elf keep distinct names.
+    """
+    suffix = _name_part(agent)
+    budget = 63 - len("elves-") - (len(suffix) + 1 if suffix else 0)
+    job = _name_part(job_id)[: max(0, budget)].strip("-")
+    name = "-".join(part for part in ("elves", job, suffix) if part)
     return name[:63].strip("-")
 
 
