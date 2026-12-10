@@ -19,7 +19,7 @@ Safe hands removes the trade-off: **there is nothing local left to approve.** Th
 
 ## Quick start
 
-You need the same setup as the rest of Elves: `uv sync`, an `ARCHIL_API_KEY` in `.env`, `uv run elves init`, and Claude Code logged in with a `claude.ai` subscription (`claude auth status` reports `"authMethod": "claude.ai"`).
+You need the same setup as the rest of Elves: `uv sync`, an `ARCHIL_API_KEY` in `.env`, `uv run elves init`, and Claude Code logged in with a `claude.ai` subscription (`claude auth status` reports `"authMethod": "claude.ai"`). Like the rest of Elves, it targets macOS and Linux; Windows is untested.
 
 ```bash
 uv run elves hands                                          # empty repo in /work, start typing
@@ -215,6 +215,7 @@ The [CLI reference](CLI.md) has the full text.
 | `Could not clone ...` | Use an HTTPS URL that the sandbox can read. Your local SSH agent and credential helpers are not available there. |
 | `Could not delete sandbox(es) ...` | `uv run elves cleanup --job <job>`. Archil also deletes it at its TTL. |
 | A tool call fails after a long session | The TTL ended and Archil deleted the sandbox. Start a new session with a larger `--ttl`. |
+| Claude Code asks whether to trust the folder | Each session starts in a new, empty temporary folder, so Claude Code may ask. Nothing in it can run; accept it. |
 
 ## Tests
 
