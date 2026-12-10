@@ -174,14 +174,11 @@ def test_truncate_output_multibyte_text_at_and_over_boundary():
     assert out.endswith("🎄❄")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="truncate_output uses text[-0:] when keep is zero, duplicating the whole tail for max_chars <= 101",
-)
 def test_truncate_output_small_max_does_not_duplicate_the_input():
     text = "x" * 101
     out = truncate_output(text, max_chars=100)
     assert len(out) < len(text)
+    assert "[truncated 101 chars]" in out and "x" not in out  # nothing kept, nothing duplicated
 
 
 # ---------------------------------------------------------------------------

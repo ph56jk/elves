@@ -37,7 +37,8 @@ def truncate_output(text: str, max_chars: int = MAX_OUTPUT_CHARS) -> str:
         return text
     keep = max(0, (max_chars - 100) // 2)
     dropped = len(text) - 2 * keep
-    return f"{text[:keep]}\n... [truncated {dropped} chars] ...\n{text[-keep:]}"
+    tail = text[-keep:] if keep else ""  # text[-0:] would be the whole text
+    return f"{text[:keep]}\n... [truncated {dropped} chars] ...\n{tail}"
 
 
 _WORK_ROOT = "/work"
