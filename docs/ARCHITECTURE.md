@@ -49,7 +49,7 @@ The important consequence is that the laptop orchestrates and thinks, while untr
 | `elves/cost.py` | The Archil cost estimate: recorded sandbox minutes x (vCPUs x $0.055/vCPU-hour + GiB x $0.020/GiB-hour). Used by the report, `elves watch`, the dashboard and the summary box. Always labelled as an estimate. |
 | `elves/task_loader.py` | Resolves the task from the inline argument or `--task-file` (exactly one; UTF-8; at most 20,000 characters; stripped and non-empty). |
 | `elves/errors.py` | Turns exceptions into short, single-line, secret-redacted CLI messages with an actionable hint (`format_friendly_error()`). |
-| `elves/best_of.py` | A tested best-of-N helper that forks a sandbox with `sandbox.fork()` and scores candidates. It is **not wired into `elves run`**: `--best-of N` with N > 1 exits with an error. |
+| `elves/best_of.py` | Internal tested best-of-N helper that forks a sandbox with `sandbox.fork()` and scores candidates (not yet exposed in the CLI). |
 | `elves/prompts/*.md` | Prompt templates: `santa_plan.md` (planning), `elf_work.md` (each elf), `santa_integrate.md` (repair rounds), and `qa_verify.md` (QA elf). |
 | `elves/archil_client.py` | Thin Archil SDK helpers: create/open/find the workshop disk, create labelled TTL-limited sandboxes with per-job `SandboxMountSpec`, retry transient `exec` connection errors, redact secrets, expose ports as full URLs, stop/delete sandboxes, and clean up by label/run token. |
 | `elves/config.py`, `elves/models.py` | Supporting configuration and pydantic schemas. `config.py` loads `.env` via `dotenv_values()` and atomically updates only `ELVES_DISK_ID=` via `tempfile.mkstemp()` + `os.replace()`; `models.py` defines plan, chat, board, log, usage, metadata and result shapes. |

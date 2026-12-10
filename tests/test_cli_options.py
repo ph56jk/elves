@@ -144,30 +144,6 @@ def test_elves_auto_is_forwarded_as_auto(run_job_capture):
     assert run_job_capture["kwargs"]["elves"] == "auto"
 
 
-def test_best_of_one_is_inactive_and_runs_normally(run_job_capture):
-    result = runner.invoke(app, ["run", "Build one implementation", "--best-of", "1"])
-    assert result.exit_code == 0, result.output
-    assert run_job_capture["task"] == "Build one implementation"
-    assert "best_of" not in run_job_capture["kwargs"]
-
-
-def test_best_of_above_one_fails_before_starting_a_run(run_job_capture):
-    result = runner.invoke(app, ["run", "Build several implementations", "--best-of", "2"])
-    assert_failed(result, "--best-of is not available yet")
-    assert "orchestrator support" in result.stderr
-    assert "best-of 2 uses 1 extra fork" in result.stderr
-    assert "task" not in run_job_capture
-
-
-def test_best_of_zero_is_rejected_by_typer(run_job_capture):
-    result = runner.invoke(app, ["run", "Build a tiny app", "--best-of", "0"])
-    normalized_output = " ".join(result.output.split())
-    assert result.exit_code == 2
-    assert "Invalid value for '--best-of'" in normalized_output
-    assert "greater than or equal to 1" in normalized_output
-    assert "task" not in run_job_capture
-
-
 def test_run_uncaught_error_uses_short_friendly_format(monkeypatch, offline_settings):
     def failing_run_job(*args, **kwargs):
         raise ConnectionError("backend [worker-1] closed\nretry later")

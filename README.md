@@ -20,7 +20,7 @@ Built for the Archil Holiday Hackathon (Dec 2026).
 - [Demo guide](docs/DEMO.md)
 - [Video script and recording guide](docs/VIDEO.md)
 - [Archil and MCP notes](docs/ARCHIL_NOTES.md)
-- [Code review, pre-hardening snapshot](docs/CODE_REVIEW.md) (with current status per finding)
+- [Hardening log, pre-hardening review & fixes](docs/HARDENING_LOG.md) (with current status per finding)
 - [Example task files](examples/) (use them with `--task-file`, including [examples/north-pole.md](examples/north-pole.md))
 
 ## Why Elves exists
@@ -110,7 +110,7 @@ Elves uses Archil as both the execution boundary and the shared control plane. T
 | `Sandbox.expose_port(port)` | Returns the public hostnames for the finished app (Elves adds `https://` and verifies that the URL responds) and for the live dashboard on port 8080. |
 | `Sandbox.set_timeout(...)` | Shortens Santa's remaining lifetime to the requested `--keep-alive` minutes after the app is live (best-effort; prints a warning on failure). |
 | `sandbox.stop()` / `sandbox.delete()` | Implements best-effort orchestrator cleanup, fork cleanup, and `elves cleanup`; Archil TTL deletion is the infrastructure backstop. |
-| `sandbox.fork()` | `elves/best_of.py` uses forks to run independent best-of-N candidates concurrently and deletes losing forks. The CLI's `--best-of` option is present but currently reports that best-of is unavailable until safe orchestrator integration lands. |
+| `sandbox.fork()` | `elves/best_of.py` implements best-of-N fork candidate execution and winner selection (tested internally; not yet exposed on `elves run`). |
 | `Disk.put_object(key, body, content_type)` | Writes task, plan, metadata, board entries, individual chat messages, result summaries, `result/report.html`, and `result/live.html` every few seconds; Santa's sandbox serves the same files through `/workshop/result`. |
 | `Disk.get_object(key)` | Reads task, plan, metadata, board, chat, logs, and summaries for the watcher, job list, and reports. |
 | `Disk.append_object(key, body)` | Appends redacted JSON-lines audit events to `logs/<agent>.jsonl`. |
@@ -219,7 +219,7 @@ The command prints the job id and live dashboard URL at the start, and ends with
 ─────────────────────────────────────────────────────────────────────────────────────────
 ```
 
-Useful `run` options are `--elves <auto|1-19>` (default `auto`), `--team <spec>` (e.g. `claude:2,codex:2`, refusing disabled brains like `devin`/`pi` or contained brains unless `--allow-contained` is passed), `--santa claude`, `--allow-contained`, `--no-qa`, `--task-file <path>`, `--repo <git-url>`, `--timeout <seconds>` (default `1200`), `--keep-alive <minutes>` (default `30`; controls how long Santa's sandbox, the demo app, and the live dashboard stay up), and `--env-file <path>`. `--best-of <n>` is visible in the CLI but currently exits with an explanatory error for `n > 1` because safe orchestrator integration is not finished.
+Useful `run` options are `--elves <auto|1-19>` (default `auto`), `--team <spec>` (e.g. `claude:2,codex:2`, refusing disabled brains like `devin`/`pi` or contained brains unless `--allow-contained` is passed), `--santa claude`, `--allow-contained`, `--no-qa`, `--task-file <path>`, `--repo <git-url>`, `--timeout <seconds>` (default `1200`), `--keep-alive <minutes>` (default `30`; controls how long Santa's sandbox, the demo app, and the live dashboard stay up), and `--env-file <path>`.
 
 ### Inspect, report, and clean up
 
@@ -233,7 +233,7 @@ uv run elves cleanup --job <job-id>       # delete sandboxes for one job
 uv run elves cleanup --yes                # delete every Elves sandbox without confirmation
 ```
 
-All `elves run` options (`--elves`, `--team`, `--santa`, `--allow-contained`, `--no-qa`, `--task-file`, `--repo`, `--mock`, `--keep-alive`, `--timeout`, `--env-file`, `--best-of`) and subcommands are listed in the [CLI reference](docs/CLI.md). Ctrl+C cancels a running job cleanly and enters guarded cleanup (`Cleaned up ...`); wait for sandboxes to finish deleting. Plain `uv run elves cleanup` asks for confirmation in interactive terminals (pass `--yes` to skip the prompt) and deletes every sandbox labelled `app=elves` in the configured region, including concurrent Elves jobs and kept-alive demo apps, so prefer `--job <job-id>` when possible.
+All `elves run` options (`--elves`, `--team`, `--santa`, `--allow-contained`, `--no-qa`, `--task-file`, `--repo`, `--mock`, `--keep-alive`, `--timeout`, `--env-file`) and subcommands are listed in the [CLI reference](docs/CLI.md). Ctrl+C cancels a running job cleanly and enters guarded cleanup (`Cleaned up ...`); wait for sandboxes to finish deleting. Plain `uv run elves cleanup` asks for confirmation in interactive terminals (pass `--yes` to skip the prompt) and deletes every sandbox labelled `app=elves` in the configured region, including concurrent Elves jobs and kept-alive demo apps, so prefer `--job <job-id>` when possible.
 
 ### If something goes wrong
 
@@ -283,7 +283,6 @@ Elves is a hackathon demonstration, not a production orchestrator.
 - An elf team is capped at `19` concurrent sandboxes (leaving `1` of Archil's default `20` account sandboxes for Santa); larger `depends_on` task DAGs reuse those sandboxes across waves.
 - Each planning call is recorded in `result/summary.json` (`plan_attempts`: seconds, output tokens, turns, rejections) and in the report's Planning entry, so a slow or repeated plan is visible.
 - Only `claude` (`isolated`) and `codex` (`contained`, requiring explicit `--allow-contained`) are enabled as brains; other local CLIs (`devin`, `pi`, `agy`, `opencode`, `hermes`) remain disabled due to containment or API-key/credit billing policies.
-- `--best-of` is not user-available yet, even though the underlying fork/scoring helper exists.
 - Santa has at most two repair rounds; difficult conflicts or failing tests still fail the job.
 - Secret redaction is regex-based and incomplete for unknown, split, or encoded secret formats.
 - Cleanup is best-effort at the application layer. Labels, TTL deletion, reconciliation, and `elves cleanup` are safety nets, but a hard crash or power loss can leave cleanup to Archil TTLs.
@@ -309,7 +308,7 @@ uv run python scripts/smoke_bridge.py                     # bridge and brain smo
 bash scripts/verify_quickstart.sh                         # quickstart self-check
 ```
 
-Additional details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/CLI.md](docs/CLI.md), [docs/BRAINS.md](docs/BRAINS.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md), [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md), and [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md).
+Additional details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/CLI.md](docs/CLI.md), [docs/BRAINS.md](docs/BRAINS.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md), [docs/HARDENING_LOG.md](docs/HARDENING_LOG.md), and [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md).
 
 ## License
 

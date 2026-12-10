@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-TASK='Build a tiny Secret Santa web app: Node + Express API with an in-memory store (create a group, add people, draw names so nobody gets themselves), a single-page festive frontend in vanilla HTML/CSS/JS served by the same server, and tests with node:test. Must run with npm install && npm start on port 3000.'
+TASK_FILE="examples/secret-santa.md"
 
 usage() {
     cat <<'USAGE'
@@ -48,7 +48,7 @@ Elves demo: Secret Santa
 Mode: ${mode_line}
 
 This terminal will run:
-  uv run elves run "${TASK}" --elves 3 --keep-alive 10${mock_suffix}
+  uv run elves run --task-file ${TASK_FILE} --elves 3 --keep-alive 10${mock_suffix}
 
 As soon as the job starts, open a second terminal in this directory and run:
   uv run elves watch <job>
@@ -63,7 +63,7 @@ Starting now...
 INFO
 
 if ((mock)); then
-    uv run elves run "$TASK" --elves 3 --keep-alive 10 --mock
+    uv run elves run --task-file "$TASK_FILE" --elves 3 --keep-alive 10 --mock
 else
-    uv run elves run "$TASK" --elves 3 --keep-alive 10
+    uv run elves run --task-file "$TASK_FILE" --elves 3 --keep-alive 10
 fi

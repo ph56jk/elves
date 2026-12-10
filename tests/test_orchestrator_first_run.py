@@ -211,3 +211,27 @@ def test_cleanup_guard_is_installed_only_during_cleanup(monkeypatch):
     wiring(monkeypatch)
     result = go(ScriptedClient({}), recording_console())
     assert calls == [result.job_id, "restored"]
+
+
+def test_mock_run_prints_warning_that_task_is_ignored(monkeypatch):
+    monkeypatch.setattr(
+        orchestrator,
+        "_call_run_brains_parallel",
+        lambda specs, disk, job_id, cancel_event, max_concurrent: {
+            s.agent: BrainRunResult(agent=s.agent, exit_code=0, tool_calls=2) for s in specs
+        },
+    )
+    console = recording_console()
+    result = run_job(
+        Settings(),
+        "Build a custom Rust compiler",
+        elves=2,
+        client=ScriptedClient({}),
+        disk=MemDisk(),
+        console=console,
+        verify_url=False,
+        keep_alive_minutes=0,
+        mock=True,
+    )
+    assert result.status == "done", result.error
+    assert "--mock ignores your task text and builds the fixed demo wish-list app" in output(console)

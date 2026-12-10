@@ -1,6 +1,6 @@
 """Job state on the shared workshop disk (object API only).
 
-Layout (see SPEC-ELVES section 3)::
+Layout::
 
     jobs/<job_id>/task.md
     jobs/<job_id>/plan.json

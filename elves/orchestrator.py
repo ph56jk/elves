@@ -1749,6 +1749,13 @@ def run_job(
         set_status("planning")
         planner_count: int | str = elves_count if elves_count is not None else "auto"
         if mock:
+            console.print(
+                Text(
+                    "Note: --mock ignores your task text and builds the fixed demo wish-list app on real Archil sandboxes.",
+                    style="yellow",
+                ),
+                soft_wrap=True,
+            )
             run.stage("Planning (mock plan)")
             plan: WorkshopPlan = build_mock_plan(task, elves_count or 2)
         else:

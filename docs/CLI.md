@@ -34,7 +34,6 @@ Hands a task to Santa and a team of elves. Pass the task either inline or with `
 |---|---|---|
 | `TASK` | none | The coding task as inline text. |
 | `--task-file PATH` | none | Read the task from a UTF-8 file of at most 20,000 characters, for example `examples/secret-santa.md`. |
-| `--best-of N` | `1` | Try N independent implementations and keep the best (currently unavailable; N > 1 exits with an error). |
 | `--elves VALUE` | `auto` | Number of elves (`1-19`) or `auto` for Santa to decide based on task complexity and Archil sandbox capacity. |
 | `--team SPEC` | none | Comma-separated brain team spec, e.g. `claude:2,codex:2`. |
 | `--santa BRAIN` | `claude` | Planner brain to use for Santa. |

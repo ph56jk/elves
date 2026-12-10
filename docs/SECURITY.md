@@ -145,7 +145,7 @@ These checks improve robustness. They are not a complete sandboxing policy by th
 
 ## Known limitations and hardening roadmap
 
-Status as of 2026-12-10: updated to reflect the hardening and review fixes merged on `main` against [the code review](CODE_REVIEW.md).
+Status as of 2026-12-10: updated to reflect the hardening and review fixes merged on `main` against [the hardening log](HARDENING_LOG.md).
 
 ### Fixed on `main`
 

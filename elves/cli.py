@@ -200,9 +200,6 @@ def cleanup(
 def run(
     task: Optional[str] = typer.Argument(None, help="The coding task."),
     task_file: Optional[Path] = typer.Option(None, "--task-file", help="Read the coding task from a UTF-8 file."),
-    best_of: int = typer.Option(
-        1, "--best-of", min=1, help="Try N independent implementations and keep the best (currently unavailable)."
-    ),
     elves: str = typer.Option("auto", "--elves", help="Number of elves (1-19) or 'auto' for Santa to decide."),
     team: Optional[str] = typer.Option(None, "--team", help="Comma-separated brain team spec, e.g. claude:2,codex:2."),
     santa: str = typer.Option("claude", "--santa", help="Planner brain to use for Santa."),
@@ -229,16 +226,6 @@ def run(
         parsed_elves = _parse_elves_option(elves)
     except ValueError as exc:
         _fail(str(exc), soft_wrap=True)
-        return
-
-    if best_of > 1:
-        from .best_of import fork_cost_note
-
-        _fail(
-            "--best-of is not available yet: safe integration requires orchestrator support. "
-            + fork_cost_note(best_of),
-            soft_wrap=True,
-        )
         return
 
     try:

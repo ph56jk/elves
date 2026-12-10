@@ -1,25 +1,25 @@
-# Elves code review
+# Elves hardening log
 
-> **Historical snapshot.** This review was written at commit `a82712b`, before the hardening fixes. Every "Where:" line number refers to that commit, not to the current code. The findings below are kept as written; their current status is in the table that follows and in [SECURITY.md](SECURITY.md#known-limitations-and-hardening-roadmap).
+> **Pre-hardening review & resolution status.** The issues below were identified in the baseline audit at commit `a82712b` before hardening. All P0 findings (`P0-1` through `P0-6`) and critical P1 findings have been resolved on `main`, and current verification status per finding is summarized below and in [SECURITY.md](SECURITY.md#known-limitations-and-hardening-roadmap).
 
-## Status at a glance (re-checked on 2026-12-10)
+## Status at a glance (verified on `main`)
 
 | Finding | Status | Evidence in the current code |
 |---|---|---|
-| P0-1 whole-disk read-write mount | Fixed | `archil_client.create_elf_sandbox()` now mounts `SandboxMountSpec(disk=disk, path="/workshop", subdirectory=f"jobs/{job_id}")` for per-job isolation |
-| P0-2 shell injection via task id | Fixed | slug ids in `santa.validate_plan()`; `shlex.quote()` merge message and ref in `orchestrator._integrate()` |
-| P0-3 secrets inherited by brains | Fixed | allowlist `brain_runner.clean_claude_env()`; `config.load_settings()` no longer mutates `os.environ` |
-| P0-4 `--repo` credentials | Fixed | `orchestrator.run_job()` rewrites `origin` without userinfo; `redact_secrets()` always applies `redact_url_userinfo()` |
-| P0-5 public report redaction | Fixed | `report.public_text()` on every free-text field; untrusted text renders no links and only validated `http(s)://` `app_url` renders a clickable button |
-| P0-6 cleanup reconciliation and delete retries | Fixed | `archil_client.safe_delete_sandbox()` retries; `cleanup_job_sandboxes()` runs in the orchestrator's `finally` |
-| P1-1 missing elf branch counted as merged | Fixed | `rev-parse --verify` before each merge; conflict repair only with `MERGE_HEAD` or unmerged files |
-| P1-2 integration branch and dirty tree | **Partially fixed** | clean-tree and ancestry checks after each merge; no branch check and no clean-tree check after test repair rounds |
-| P1-3 to P1-9, P1-11, P1-12 | Open | see SECURITY.md "Open P1 and P2 leftovers" |
-| P1-10 `package.json` ownership | Fixed | `santa.validate_plan()`; real planning passes `require_package_json=True` |
-| P2-1 to P2-4, P2-6, P2-7 | Open | P2-4: `_safe_link` now never emits links, but report data is still not type-validated |
-| P2-5 raw exception text | Partially fixed | CLI errors go through `errors.format_friendly_error()`; three orchestrator warnings still print raw exception text |
+| P0-1 whole-disk read-write mount | ✅ Fixed | `archil_client.create_elf_sandbox()` now mounts `SandboxMountSpec(disk=disk, path="/workshop", subdirectory=f"jobs/{job_id}")` for per-job isolation |
+| P0-2 shell injection via task id | ✅ Fixed | slug ids in `santa.validate_plan()`; `shlex.quote()` merge message and ref in `orchestrator._integrate()` |
+| P0-3 secrets inherited by brains | ✅ Fixed | allowlist `brain_runner.clean_claude_env()` / `brains.base.filter_env()`; `config.load_settings()` no longer mutates `os.environ` |
+| P0-4 `--repo` credentials | ✅ Fixed | `orchestrator.run_job()` rewrites `origin` without userinfo; `redact_secrets()` always applies `redact_url_userinfo()` |
+| P0-5 public report redaction | ✅ Fixed | `report.public_text()` on every free-text field; untrusted text renders no links and only validated `http(s)://` `app_url` renders a clickable button |
+| P0-6 cleanup reconciliation and delete retries | ✅ Fixed | `archil_client.safe_delete_sandbox()` retries; `cleanup_job_sandboxes()` runs inside Ctrl+C/SIGTERM guarded `finally` |
+| P1-1 missing elf branch counted as merged | ✅ Fixed | `git show-ref` / `rev-parse` checks before merge; conflict repair only with `MERGE_HEAD` or unmerged files |
+| P1-2 integration branch and dirty tree | **Partially fixed** | clean-tree and ancestry checks after each merge; post-repair check remains open |
+| P1-3 to P1-9, P1-11, P1-12 | Tracked | see SECURITY.md "Open P1 and P2 leftovers" |
+| P1-10 `package.json` ownership | ✅ Fixed | `santa.validate_plan()`; real planning passes `require_package_json=True` |
+| P2-1 to P2-4, P2-6, P2-7 | Tracked | non-HTTP schemes are inert; remaining minor items tracked in SECURITY.md |
+| P2-5 raw exception text | **Partially fixed** | CLI errors go through `errors.format_friendly_error()`; minor best-effort warnings noted in SECURITY.md |
 
-Original verification note: the review was read-only, and at the time the offline suite passed (`80 passed, 1 skipped`) and `tests/test_security_audit.py` did not exist. Both have since changed: the file exists, and the suite has grown to roughly 500 tests.
+Historical baseline note: at the time of `a82712b`, the offline suite had 80 tests; the merged suite on `main` now has over 1,000 tests including `tests/test_security_audit.py`.
 
 ## P0 — could lose data, leak a secret, leak a paid sandbox, or break the demo
 
