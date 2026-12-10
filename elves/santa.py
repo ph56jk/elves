@@ -16,6 +16,9 @@ from .models import WorkshopPlan
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
 
+_TASK_ID_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+MAX_TASK_ID_CHARS = 48
+
 # Written out in full (no $defs / $ref) so Claude Code's --json-schema validator accepts it.
 PLAN_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -110,8 +113,23 @@ def _norm_path(path: str) -> str:
     return p.rstrip("/")
 
 
-def validate_plan(plan: WorkshopPlan, elves_count: int) -> list[str]:
-    """Return a list of problems (empty when the plan is acceptable)."""
+def _looks_like_root_node_package(plan: WorkshopPlan, owned: list[tuple[str, str]]) -> bool:
+    defaults = ("npm install", "npm test", "npm start")
+    commands = (
+        plan.integration.install.strip(),
+        plan.integration.test.strip(),
+        plan.integration.start.strip(),
+    )
+    if commands != defaults and re.search(r"\b(npm|node|pnpm|yarn)\b", " ".join(commands)):
+        return True
+    return any(
+        path == "package-lock.json" or ("/" not in path and path.endswith((".js", ".cjs", ".mjs", ".ts")))
+        for _, path in owned
+    )
+
+
+def validate_plan(plan: WorkshopPlan, elves_count: int, *, require_package_json: bool | None = None) -> list[str]:
+    """Return plan problems; by default infer whether a root Node package is required."""
     problems: list[str] = []
     expected = [f"elf-{i}" for i in range(1, elves_count + 1)]
     agents = [t.agent for t in plan.tasks]
@@ -120,12 +138,27 @@ def validate_plan(plan: WorkshopPlan, elves_count: int) -> list[str]:
     ids = [t.id for t in plan.tasks]
     if len(ids) != len(set(ids)):
         problems.append("task ids must be unique")
+    for t in plan.tasks:
+        if len(t.id) > MAX_TASK_ID_CHARS or not _TASK_ID_SLUG.fullmatch(t.id):
+            problems.append(
+                f"{t.agent} task id {t.id!r} must be a short lowercase slug "
+                "(lowercase letters, digits and single hyphens)"
+            )
     if len(plan.contract.strip()) < 80:
         problems.append("contract is too short; it must spell out routes, data shapes and file interfaces")
-    if not (1 <= plan.integration.port <= 65535):
+    if isinstance(plan.integration.port, bool) or not (1 <= plan.integration.port <= 65535):
         problems.append("integration.port must be a valid port")
-    if not plan.integration.start.strip() or not plan.integration.test.strip():
-        problems.append("integration.start and integration.test must not be empty")
+    commands = {
+        "install": plan.integration.install,
+        "test": plan.integration.test,
+        "start": plan.integration.start,
+    }
+    if any(not command.strip() for command in commands.values()):
+        problems.append("integration.install, integration.test and integration.start must not be empty")
+    elif any(not all(ch.isprintable() for ch in command) for command in commands.values()):
+        problems.append(
+            "integration.install, integration.test and integration.start must be single printable shell lines"
+        )
     owned: list[tuple[str, str]] = []
     for t in plan.tasks:
         if not t.owns:
@@ -138,6 +171,12 @@ def validate_plan(plan: WorkshopPlan, elves_count: int) -> list[str]:
                 problems.append("nobody may own CONTRACT.md (Santa owns it)")
             else:
                 owned.append((t.agent, path))
+    package_owners = sorted({agent for agent, path in owned if path == "package.json"})
+    needs_package = (
+        _looks_like_root_node_package(plan, owned) if require_package_json is None else require_package_json
+    )
+    if len(package_owners) > 1 or (not package_owners and needs_package):
+        problems.append(f"exactly one elf must own package.json; got {package_owners or ['nobody']}")
     for i, (agent_a, a) in enumerate(owned):
         for agent_b, b in owned[i + 1 :]:
             if a == b or a.startswith(b + "/") or b.startswith(a + "/"):
@@ -185,7 +224,7 @@ def plan_with_santa(
         try:
             data = extract_structured_json(runner(prompt, schema, model, timeout_seconds))
             plan = WorkshopPlan.model_validate(data)
-            problems = validate_plan(plan, elves_count)
+            problems = validate_plan(plan, elves_count, require_package_json=True)
         except (PlanningError, ValidationError) as exc:
             problems = [str(exc)[:500]]
         else:
