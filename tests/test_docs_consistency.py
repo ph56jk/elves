@@ -133,7 +133,8 @@ def test_subprocesses_read_archil_settings_from_child_env_file_without_exposing_
     settings = load_settings(tmp_path / ".env")
     assert (settings.archil_api_key, settings.archil_region) == ("key-exportedonly123", "exported-region")
     resolved_env_file = orchestrator.write_child_env_file(settings, str(tmp_path))
-    assert (resolved_env_file.stat().st_mode & 0o777) == 0o600
+    if os.name != "nt":
+        assert (resolved_env_file.stat().st_mode & 0o777) == 0o600
 
     # Reproduce the bridge / mock-elf process: only the allowlisted environment plus the --env-file path.
     for name in list(os.environ):

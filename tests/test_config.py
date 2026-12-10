@@ -191,6 +191,7 @@ def test_update_appends_when_missing_and_handles_no_trailing_newline(tmp_path):
     assert p.read_bytes() == b"A=1\nELVES_DISK_ID=dsk-1\n"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file mode bits are not enforced on Windows")
 def test_update_preserves_permissions_and_crlf(tmp_path):
     p = _env(tmp_path, b"A=1\r\nELVES_DISK_ID=\r\n", mode=0o600)
     update_env_disk_id(p, "dsk-2")

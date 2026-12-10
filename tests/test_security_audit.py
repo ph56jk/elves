@@ -293,7 +293,8 @@ def test_update_env_disk_id_preserves_bytes_mode_and_does_not_log_content(tmp_pa
 
     expected = original.replace(b"ELVES_DISK_ID=old-disk", b"ELVES_DISK_ID=new-disk")
     assert env_path.read_bytes() == expected
-    assert stat.S_IMODE(env_path.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(env_path.stat().st_mode) == 0o600
     assert not (tmp_path / ".env.tmp").exists()
 
     stdout, stderr = capsys.readouterr()

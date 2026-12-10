@@ -1,7 +1,7 @@
 """Independent edge-case review for modules merged from other branches."""
 
 import os
-from pathlib import Path
+from pathlib import PurePosixPath
 
 import pytest
 
@@ -38,7 +38,10 @@ def test_task_file_one_unicode_character_over_limit_is_rejected(tmp_path):
         resolve_task(None, path)
 
 
-@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can read files despite permission bits")
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="POSIX file mode bits are not enforced on Windows or as root",
+)
 def test_unreadable_task_file_raises_permission_error_with_path(tmp_path):
     path = tmp_path / "unreadable-task.md"
     path.write_text("Build a tiny app", encoding="utf-8")
@@ -81,7 +84,7 @@ def test_status_counts_merges_blank_and_explicit_unknown_and_counts_duplicate_un
     [
         ("bash", "command", 0, "elf-1 running bash: 0"),
         ("bash", "command", False, "elf-1 running bash: False"),
-        ("read_file", "path", Path("src/server.js"), "elf-1 reading src/server.js"),
+        ("read_file", "path", PurePosixPath("src/server.js"), "elf-1 reading src/server.js"),
         ("grep", "pattern", ["one", "two"], "elf-1 searching for ['one', 'two']"),
     ],
 )

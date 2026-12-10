@@ -311,7 +311,8 @@ def test_live_probe_uses_one_sandbox_counts_events_and_cleans_up(installed_binar
             bridge_args = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]["elves"]["args"]
             assert str(env_file) in bridge_args
         else:
-            assert str(env_file) in " ".join(spec.command)
+            joined = " ".join(spec.command)
+            assert str(env_file) in joined or json.dumps(str(env_file)).strip('"') in joined
         prompt, token = prompt_and_token(spec.command)
         tokens.append(token)
         assert f"/tmp/elves-probe-{token}" in prompt

@@ -30,6 +30,8 @@ def resolve_task(task: str | None, task_file: Path | None) -> str:
 
     assert task_file is not None
     path = Path(task_file)
+    if path.is_dir():
+        raise ValueError(f"Task file is a directory, not a file: {path}")
     try:
         text = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError as exc:

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -171,6 +172,7 @@ def test_edit_file_rules(core):
     assert (core.sandbox.root / "work/f.txt").read_text() == "cc BB cc"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX sandbox paths")
 def test_list_files_and_grep(core):
     core.write_file("a/one.js", "console.log('elf ready')\n")
     core.write_file("a/two.txt", "nothing\n")

@@ -304,6 +304,7 @@ def test_resolve_sandbox_path_rejects_dotdot_escape_from_cwd():
         resolve_sandbox_path("/work", "../secret.txt")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks require elevated privilege on Windows")
 def test_read_file_rejects_symlink_that_escapes_the_working_tree(bridge, tmp_path):
     outside = tmp_path / "outside.txt"
     outside.write_text("outside secretless data", encoding="utf-8")
@@ -315,6 +316,7 @@ def test_read_file_rejects_symlink_that_escapes_the_working_tree(bridge, tmp_pat
 
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks require elevated privilege on Windows")
 def test_read_file_allows_a_symlink_that_stays_inside_the_working_tree(bridge, tmp_path):
     work = tmp_path / "work"
     work.mkdir()
@@ -364,6 +366,7 @@ def test_exec_with_retry_uses_exponential_backoff_and_stops_at_the_attempt_limit
 
 
 # ----------------------------------------------------------------------------- .env updates
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file mode bits are not enforced on Windows")
 def test_update_env_disk_id_creates_a_private_file_with_exact_contents(tmp_path):
     path = tmp_path / ".env"
     update_env_disk_id(path, "dsk-new")
@@ -371,6 +374,7 @@ def test_update_env_disk_id_creates_a_private_file_with_exact_contents(tmp_path)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file mode bits are not enforced on Windows")
 def test_update_env_disk_id_preserves_mode_and_unrelated_bytes(tmp_path):
     path = tmp_path / ".env"
     original = "# café\r\nA=1\r\nELVES_DISK_ID=old\r\nTRAILING=no-newline".encode()
@@ -385,6 +389,7 @@ def test_update_env_disk_id_preserves_mode_and_unrelated_bytes(tmp_path):
     assert stat.S_IMODE(path.stat().st_mode) == 0o640
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks require elevated privilege on Windows")
 def test_update_env_disk_id_never_writes_through_a_preexisting_tmp_symlink(tmp_path):
     env_path = tmp_path / ".env"
     victim = tmp_path / "victim.txt"
