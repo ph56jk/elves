@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+from pathlib import Path
 
 import pytest
 from rich.console import Console
@@ -171,3 +172,43 @@ def test_qa_runner_round_is_recorded_without_a_live_brain(monkeypatch):
     assert summary["team"] == {"elf-1": "claude", "elf-2": "claude"}
     assert any(json.loads(value)["agent"] == "qa-elf" for key, value in disk.store.items() if "/chat/" in key)
     assert state["heals"] == 0
+
+
+def test_contained_empty_dir_check_records_clean_and_dirty_runs(monkeypatch):
+    def run_team(specs, state):
+        for s in specs:
+            if s.brain_kind == "codex" and len(state["batches"]) == 1:
+                assert list(Path(s.cwd).iterdir()) == []
+        return {s.agent: BrainRunResult(agent=s.agent, exit_code=0, tool_calls=2) for s in specs}
+
+    wire(monkeypatch, brains=run_team)
+    monkeypatch.setattr(ADAPTERS["codex"], "check_auth", lambda *a, **kw: AuthStatus(True, auth_method="chatgpt"))
+    disk = MemDisk()
+    result = run_with(ScriptedClient({}), disk=disk, team="claude,codex", allow_contained=True)
+    assert result.status == "done", result.error
+    summary = json.loads(disk.store[f"jobs/{result.job_id}/result/summary.json"])
+    assert summary["contained_dir_clean"] is True
+    assert summary["contained_dir_checks"] == [
+        {"agent": "elf-2", "brain": "codex", "clean": True, "unexpected_entries": []}
+    ]
+
+    def dirty_codex(specs, state):
+        for s in specs:
+            if s.brain_kind == "codex":
+                (Path(s.cwd) / "leaked-host-file.txt").write_text("oops", encoding="utf-8")
+        return {s.agent: BrainRunResult(agent=s.agent, exit_code=0, tool_calls=2) for s in specs}
+
+    wire(monkeypatch, brains=dirty_codex)
+    disk_dirty = MemDisk()
+    dirty_result = run_with(ScriptedClient({}), disk=disk_dirty, team="claude,codex", allow_contained=True)
+    assert dirty_result.status == "done", dirty_result.error
+    dirty_summary = json.loads(disk_dirty.store[f"jobs/{dirty_result.job_id}/result/summary.json"])
+    assert dirty_summary["contained_dir_clean"] is False
+    assert dirty_summary["contained_dir_checks"] == [
+        {"agent": "elf-2", "brain": "codex", "clean": False, "unexpected_entries": ["leaked-host-file.txt"]}
+    ]
+    assert any(
+        "WARNING: Post-run check failed" in json.loads(v)["message"]
+        for k, v in disk_dirty.store.items()
+        if "/chat/" in k
+    )

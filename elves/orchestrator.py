@@ -334,6 +334,40 @@ def _cleanup_invocation_paths(paths: list[Path]) -> None:
             pass
 
 
+def _verify_contained_empty_dirs(
+    run: _Run,
+    targets: list[dict[str, str]],
+    checks: list[dict[str, Any]] | None,
+) -> None:
+    """Confirm empty working dirs used by contained brains stayed clean before deleting them."""
+    if not targets or checks is None:
+        return
+    for target in targets:
+        slot = target["agent"]
+        brain_kind = target["brain"]
+        cwd_path = Path(target["cwd"])
+        entries = sorted(entry.name for entry in cwd_path.iterdir()) if cwd_path.is_dir() else []
+        checks.append(
+            {
+                "agent": slot,
+                "brain": brain_kind,
+                "clean": len(entries) == 0,
+                "unexpected_entries": entries,
+            }
+        )
+        if entries:
+            warning = (
+                f"Post-run check failed for {slot} ({brain_kind}): "
+                f"empty working directory contains {len(entries)} unexpected item(s): "
+                + ", ".join(entries[:10])
+            )
+            run.console.print(f"[red]{warning}[/red]")
+            try:
+                post_chat(run.disk, run.job_id, "santa", f"WARNING: {warning}")
+            except Exception:
+                pass
+
+
 def _record_brain_result(result: RunResult, agent: str, brain: BrainRunResult, brain_kind: str) -> None:
     """Accumulate repeated task attempts on one elf slot while keeping report-required keys."""
     previous = result.elf_results.get(agent) or {}
@@ -620,6 +654,7 @@ def _execute_task_waves(
     brain_dir: str,
     brain_timeout: int,
     env_file: Path | None,
+    contained_dir_checks: list[dict[str, Any]] | None = None,
 ) -> tuple[list[tuple[str, str, str]], set[str]]:
     """Run the validated task DAG in dependency waves over a fixed pool of elf sandboxes."""
     try:
@@ -643,6 +678,7 @@ def _execute_task_waves(
         assignments: list[dict[str, Any]] = []
         wave_slots: set[str] = set()
         cleanup_paths: list[Path] = []
+        contained_targets: list[dict[str, str]] = []
         specs: list[BrainSpec] = []
         for task_spec in ready:
             free_slots = [slot for slot in slots if slot not in wave_slots]
@@ -676,6 +712,8 @@ def _execute_task_waves(
             )
             cleanup_paths.extend(cleanup)
             specs.append(spec)
+            if not mock and _brain_adapter(brain_kind).requires_allow_contained:
+                contained_targets.append({"agent": slot, "brain": brain_kind, "cwd": spec.cwd})
             assignments.append(
                 {"task": task_spec, "slot": slot, "branch": branch, "brain": brain_kind, "attempt": attempt}
             )
@@ -692,7 +730,10 @@ def _execute_task_waves(
                 getattr(run.settings, "elves_max_brains", 8),
             )
         finally:
-            _cleanup_invocation_paths(cleanup_paths)
+            try:
+                _verify_contained_empty_dirs(run, contained_targets, contained_dir_checks)
+            finally:
+                _cleanup_invocation_paths(cleanup_paths)
 
         if any(brain.cancelled for brain in brain_results.values()):
             raise KeyboardInterrupt()
@@ -1222,6 +1263,7 @@ def run_job(
     keep_santa = False
     remaining_sandbox_ids: list[str] = []
     qa_rounds_data: list[dict[str, Any]] = []
+    contained_dir_checks: list[dict[str, Any]] = []
     brain_dir = tempfile.mkdtemp(prefix="elves-brains-")
     mark = {"t": time.monotonic()}
 
@@ -1256,6 +1298,10 @@ def run_job(
             "remaining_sandboxes": remaining_sandbox_ids,
             "team": dict(meta.team),
             "contained_brains": list(meta.contained_brains),
+            "contained_dir_checks": contained_dir_checks,
+            "contained_dir_clean": (
+                all(item["clean"] for item in contained_dir_checks) if contained_dir_checks else None
+            ),
             "qa_rounds": qa_rounds_data,
         }
 
@@ -1416,6 +1462,7 @@ def run_job(
             brain_dir=brain_dir,
             brain_timeout=brain_timeout,
             env_file=env_file,
+            contained_dir_checks=contained_dir_checks,
         )
         lap("work_s")
 

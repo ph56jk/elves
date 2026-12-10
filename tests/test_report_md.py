@@ -371,3 +371,28 @@ def test_markdown_escapes_and_redacts_multi_model_and_qa_fields():
     assert "\\[REDACTED\\]" in md
     assert "claude\\<script\\>alert(1)\\</script\\>" in md
     assert "\\<b\\>bad\\</b\\>" in md
+
+
+def test_markdown_contained_notice_renders_clean_and_dirty_post_run_dir_checks():
+    clean_report = multimodel_data()
+    clean_report.summary["contained_dir_checks"] = [
+        {"agent": "elf-2", "brain": "codex", "clean": True, "unexpected_entries": []}
+    ]
+    clean_md = render_report_markdown(clean_report)
+    assert "empty working directory remained empty (0 files written on the laptop across 1 run(s))." in clean_md
+
+    secret = "sk-ant-api03-mddirsecret"
+    dirty_report = multimodel_data()
+    dirty_report.summary["contained_dir_checks"] = [
+        {
+            "agent": "elf-2",
+            "brain": "codex",
+            "clean": False,
+            "unexpected_entries": ["<bad.txt>", secret],
+        }
+    ]
+    dirty_md = render_report_markdown(dirty_report)
+    assert "WARNING: Post-run check found unexpected host files" in dirty_md
+    assert "\\<bad.txt\\>" in dirty_md
+    assert secret not in dirty_md
+    assert "\\[REDACTED\\]" in dirty_md

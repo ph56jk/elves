@@ -336,3 +336,28 @@ def test_new_report_fields_are_escaped_and_redacted():
     assert "claude&lt;script&gt;alert(1)&lt;/script&gt;" in html
     assert "&lt;img src=x&gt;" in html
     assert "<img src=x>" not in html
+
+
+def test_contained_notice_renders_clean_and_dirty_post_run_dir_checks():
+    clean_report = multimodel_report()
+    clean_report.summary["contained_dir_checks"] = [
+        {"agent": "elf-2", "brain": "codex", "clean": True, "unexpected_entries": []}
+    ]
+    clean_html = render_report_html(clean_report)
+    assert "empty working directory remained empty (0 files written on the laptop across 1 run(s))." in clean_html
+
+    secret = "sk-ant-api03-dirsecret"
+    dirty_report = multimodel_report()
+    dirty_report.summary["contained_dir_checks"] = [
+        {
+            "agent": "elf-2",
+            "brain": "codex",
+            "clean": False,
+            "unexpected_entries": ["<b>bad.txt</b>", secret],
+        }
+    ]
+    dirty_html = render_report_html(dirty_report)
+    assert "WARNING: Post-run check found unexpected host files" in dirty_html
+    assert "&lt;b&gt;bad.txt&lt;/b&gt;" in dirty_html
+    assert secret not in dirty_html
+    assert "[REDACTED]" in dirty_html

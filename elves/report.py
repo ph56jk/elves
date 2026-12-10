@@ -293,6 +293,42 @@ def _arg_preview(ev: LogEvent) -> str:
 CSS = ENHANCED_CSS
 
 
+def contained_notice_notes(data: ReportData) -> list[str]:
+    """Return explanatory and post-run empty-dir verification lines for contained brains."""
+    notes = [
+        "These brain kinds ran in contained mode rather than strict MCP-only isolation.",
+        "Contained brains (such as codex) run without shell in a read-only sandbox and empty "
+        "working directory (apply_patch remains visible to the model but blocked locally), "
+        "unlike claude (isolated, MCP-only).",
+    ]
+    checks = data.summary.get("contained_dir_checks")
+    if isinstance(checks, list) and checks:
+        dict_checks = [item for item in checks if isinstance(item, dict)]
+        if dict_checks and all(item.get("clean") is True for item in dict_checks):
+            notes.append(
+                f"Post-run check: empty working directory remained empty "
+                f"(0 files written on the laptop across {len(dict_checks)} run(s))."
+            )
+        elif dict_checks:
+            dirty_parts: list[str] = []
+            for item in dict_checks:
+                if item.get("clean") is True:
+                    continue
+                entries = [str(entry) for entry in (item.get("unexpected_entries") or []) if str(entry)]
+                agent = str(item.get("agent") or "elf")
+                brain = str(item.get("brain") or "contained")
+                preview = ", ".join(entries[:5]) + ("..." if len(entries) > 5 else "")
+                suffix = f": {preview}" if preview else ""
+                dirty_parts.append(f"{agent} [{brain}] ({len(entries)} item(s){suffix})")
+            if dirty_parts:
+                notes.append(
+                    "WARNING: Post-run check found unexpected host files in empty working directory: "
+                    + "; ".join(dirty_parts)
+                    + "."
+                )
+    return notes
+
+
 def render_report_html(data: ReportData) -> str:
     meta, plan, summary = data.meta, data.plan, data.summary
     elf_results = summary.get("elf_results") or {}
@@ -356,10 +392,8 @@ def render_report_html(data: ReportData) -> str:
     )
     if contained:
         kinds = ", ".join(contained)
-        out.append(
-            f'<div class="notice-contained"><b>Contained mode: {_esc(kinds)}.</b> '
-            "These brain kinds ran in contained mode rather than strict MCP-only isolation.</div>"
-        )
+        notice_body = " ".join(_esc(line) for line in contained_notice_notes(data))
+        out.append(f'<div class="notice-contained"><b>Contained mode: {_esc(kinds)}.</b> {notice_body}</div>')
     out.append('<div class="cards">' + "".join(cards) + "</div>")
     if timings:
         out.append(

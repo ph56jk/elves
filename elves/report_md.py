@@ -12,6 +12,7 @@ from .report import (
     brain_assignments,
     brain_summary_rows,
     contained_brain_kinds,
+    contained_notice_notes,
     normalize_qa_rounds,
     public_text,
 )
@@ -102,9 +103,10 @@ def render_report_markdown(data: ReportData) -> str:
     lines.extend([" · ".join(job_bits), ""])
     if contained:
         kinds = _escape_inline(", ".join(contained))
+        notice_body = " ".join(_escape_inline(line) for line in contained_notice_notes(data))
         lines.extend(
             [
-                f"> **Contained mode: {kinds}.** These brain kinds ran in contained mode rather than strict MCP-only isolation.",
+                f"> **Contained mode: {kinds}.** {notice_body}",
                 "",
             ]
         )
