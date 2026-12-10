@@ -529,10 +529,21 @@ def _prepare_slot_for_branch(
     already_used: bool,
     expected_main_sha: str = "",
 ) -> None:
-    """Reset a reused or task-branch sandbox checkout; initial legacy ``elf-N`` checkouts are untouched."""
+    """Reset a reused or task-branch sandbox checkout; initial legacy ``elf-N`` checkouts are untouched.
+
+    A reused sandbox may hold whatever a failed, stalled or killed brain left behind: uncommitted edits,
+    untracked files in the way of the new base, or a half-done merge or rebase. All of it is discarded first,
+    otherwise ``git checkout`` refuses and the whole run would fail on a retry it could have done. Ignored
+    files (``node_modules``) stay, as a cache. Deleting the bare ``elf-N`` branch is safe because the scheduler
+    never hands out ``elf-N/...`` while a completed task owns ``elf-N`` (``TaskQueue.allocate_branch``).
+    """
     if not already_used and branch == slot:
         return
     box = run.elves[slot]
+    discard = (
+        "(git merge --abort >/dev/null 2>&1 || true) && (git rebase --abort >/dev/null 2>&1 || true) "
+        "&& (git cherry-pick --abort >/dev/null 2>&1 || true) && git reset -q --hard && git clean -fdq && "
+    )
     clear_conflict = ""
     if branch.startswith(f"{slot}/"):
         q_slot = shlex.quote(slot)
@@ -550,8 +561,8 @@ def _prepare_slot_for_branch(
         _sh(box, sync, cwd=WORK, timeout=90, what=f"{slot}: wait for wave merge")
     _sh(
         box,
-        f"{clear_conflict}git fetch -q --prune origin "
-        f"&& git checkout -q -B {shlex.quote(branch)} origin/{shlex.quote(main_branch)} "
+        f"{discard}{clear_conflict}git fetch -q --prune origin "
+        f"&& git checkout -q -f -B {shlex.quote(branch)} origin/{shlex.quote(main_branch)} "
         "&& git clean -fd",
         cwd=WORK,
         timeout=120,
