@@ -172,7 +172,7 @@ def plan_with_santa(
     model: str,
     *,
     runner: Runner | None = None,
-    timeout_seconds: int = 300,
+    timeout_seconds: int = 600,
 ) -> WorkshopPlan:
     """Ask Santa for a plan; if it is invalid, ask once more with the problems listed."""
     runner = runner or run_claude_json

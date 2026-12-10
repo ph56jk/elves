@@ -307,7 +307,9 @@ def _integrate(
             raise OrchestratorError("integration tests failed:\n" + output[-800:])
         what = "install failed" if install.exit_code != 0 else "tests failed"
         heal(f"{what} after merging all branches", output)
-    result.commits_by_agent["santa"] = _git_commits(santa, f"origin/{shlex.quote(main_branch)}..HEAD")
+    result.commits_by_agent["santa"] = _git_commits(
+        santa, f"--committer=santa origin/{shlex.quote(main_branch)}..HEAD"
+    )  # Santa's merges and repairs only (the elves' own commits are listed under their names)
     _sh(santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push main")
 
 
