@@ -1,135 +1,129 @@
-# Elves
+# 🧝 Elves
 
 > Santa's workshop for coding agents: brains on your laptop, hands in Archil sandboxes, one shared workbench.
 
-**Demo:** see the [recording guide](docs/DEMO.md) and the [example tasks](examples/).
+**Video:** VIDEO_URL_HERE
+
+![Elves HTML report](docs/img/report.png)
+
+![Elves terminal watch dashboard](docs/img/watch.png)
 
 Built for the Archil Holiday Hackathon (Dec 2026).
 
-## Documentation
-
-- [Architecture](docs/ARCHITECTURE.md)
-- [Security model](docs/SECURITY.md)
-- [Demo guide](docs/DEMO.md)
-- [Archil and MCP notes](docs/ARCHIL_NOTES.md)
-- [Example task files](examples/)
-
 ## Why Elves exists
 
-A useful coding agent has to run commands, edit files, install dependencies, and test what it built. Letting several agents do that directly on a laptop is both risky and chaotic: agent-written code executes next to your personal files, and parallel workers overwrite one another.
+A useful coding agent cannot only propose diffs: it has to create files, run commands, install dependencies, execute tests, commit, merge, and start the application it built. Letting several agents do all of that directly on a laptop is risky and chaotic. Agent-written code would execute beside personal files, and parallel workers would overwrite one another.
 
-Elves separates the part that thinks from the part that executes. Claude Code processes stay on your laptop, but they are started without built-in tools. Their only "hands" are the MCP tools exposed by `elves bridge`: command and file tools act inside that agent's own Archil sandbox, while chat and board tools use the shared disk. The agents share one Archil disk: it carries the bare git repository, the task board, chat, logs, plan, and final report.
+Elves separates the part that thinks from the part that executes:
 
-The result is a small, observable multi-agent workshop:
+- **Brains on your laptop.** Santa and the elves are Claude Code processes in real mode. They are started with `--tools ""`, `--strict-mcp-config`, and `--allowedTools "mcp__elves__*"`, so Claude's built-in local shell and file tools are unavailable.
+- **Hands in Archil sandboxes.** The only agent-facing tools are nine MCP tools exposed by `elves bridge`. Commands, file edits, dependency installs, tests, git work, and the finished app all execute in that agent's own ephemeral Archil sandbox.
+- **One shared workbench.** One Archil disk carries the bare git remote and all observable job state: `task.md`, `plan.json`, `meta.json`, `board/`, `chat/`, `logs/`, `result/summary.json`, and `result/report.html`.
 
-- **Santa** plans the work and repairs failures; the deterministic orchestrator uses Santa's integration sandbox to merge branches, run tests, expose the app, and publish the report.
-- **The elves** work in parallel on files assigned to them alone and on separate git branches.
-- **Archil** provides fast, disposable execution sandboxes, the shared persistent workbench, public port exposure, and expiring report links.
+Santa plans the contract and repairs integration failures; elves implement disjoint file sets in parallel; the deterministic orchestrator merges, tests, exposes the app, publishes the report, and cleans up.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
   subgraph LAPTOP["Your laptop"]
-    ORCH["elves run orchestrator<br/>phases, cleanup, report"]
-    SANTA_BRAIN["Santa brain<br/>Claude Code: plan + repairs"]
-    ELF1_BRAIN["elf-1 brain<br/>Claude Code"]
-    ELF2_BRAIN["elf-2 brain<br/>Claude Code"]
-    WATCH["elves watch / jobs"]
-  end
-
-  subgraph BRIDGES["MCP stdio bridges (one per active agent)"]
-    SANTA_BRIDGE["elves bridge<br/>agent=santa"]
-    ELF1_BRIDGE["elves bridge<br/>agent=elf-1"]
-    ELF2_BRIDGE["elves bridge<br/>agent=elf-2"]
+    CLI["elves CLI + deterministic orchestrator"]
+    SANTA_BRAIN["Santa Claude brain<br/>planning + repair"]
+    ELF_BRAIN["elf Claude brains<br/>one process per elf"]
+    BRIDGES["MCP stdio bridges<br/>elves bridge, one per active agent"]
+    WATCH["elves watch / jobs / report"]
   end
 
   subgraph ARCHIL["Archil"]
-    SANTA_BOX["Santa sandbox<br/>merge + install/test + run app"]
-    ELF1_BOX["elf-1 sandbox<br/>branch elf-1"]
-    ELF2_BOX["elf-2 sandbox<br/>branch elf-2"]
-    DISK[(One shared Archil disk<br/>repo.git + board/ + chat/ + logs/ + result/)]
-    APPURL["temporary https app URL"]
+    SANTA_BOX["Santa sandbox<br/>integration, tests, app"]
+    ELF_BOX["Elf sandboxes<br/>one ephemeral sandbox per elf"]
+    DISK[("Shared Archil disk<br/>object API + mounted job directory")]
+    APP["Temporary HTTPS app URL"]
+    SHARE["7-day report share URL"]
   end
 
-  SANTA_BRAIN -->|MCP stdio for repairs| SANTA_BRIDGE
-  ELF1_BRAIN -->|MCP stdio| ELF1_BRIDGE
-  ELF2_BRAIN -->|MCP stdio| ELF2_BRIDGE
+  CLI -->|writes config and starts brains| SANTA_BRAIN
+  CLI -->|writes config and starts brains| ELF_BRAIN
+  SANTA_BRAIN <-->|MCP stdio during repair| BRIDGES
+  ELF_BRAIN <-->|MCP stdio| BRIDGES
 
-  SANTA_BRIDGE -->|exec + run + files| SANTA_BOX
-  ELF1_BRIDGE -->|exec + files| ELF1_BOX
-  ELF2_BRIDGE -->|exec + files| ELF2_BOX
+  BRIDGES -->|exec, run, file upload/download| SANTA_BOX
+  BRIDGES -->|exec and file upload/download| ELF_BOX
+  CLI -->|create, integrate, expose, reconcile, cleanup| SANTA_BOX
+  CLI -->|create and configure| ELF_BOX
 
-  ORCH -->|create, integrate, expose, cleanup| SANTA_BOX
-  ORCH -->|create + configure| ELF1_BOX
-  ORCH -->|create + configure| ELF2_BOX
-
-  SANTA_BOX -->|mounts /workshop| DISK
-  ELF1_BOX -->|mounts /workshop| DISK
-  ELF2_BOX -->|mounts /workshop| DISK
-
-  WATCH -->|list_objects + get_object| DISK
-  ORCH -->|put_object(report.html) + disk.share(...)| DISK
-  SANTA_BOX -->|expose_port(port)| APPURL
+  SANTA_BOX -->|mounts only jobs/job-id at /workshop| DISK
+  ELF_BOX -->|mounts only jobs/job-id at /workshop| DISK
+  WATCH -->|Disk list_objects/get_object| DISK
+  CLI -->|Disk put_object/append_object/share| DISK
+  SANTA_BOX -->|expose_port| APP
+  DISK -->|disk.share result/report.html| SHARE
 ```
 
-Santa is two things in this diagram: a local Claude brain used for planning and repair, and an Archil sandbox used as the integration workspace. Planning is a separate no-tools Claude JSON call; the MCP bridge is attached when Santa's repair brain needs sandbox access. The deterministic orchestrator — not the model — performs the final merge, test, port exposure, cleanup, and report publishing calls.
+The mount detail is important: the object-store prefix is `jobs/<job_id>`, but inside a sandbox that prefix is the whole visible `/workshop` mount. Thus the bare remote stored under the object key `jobs/<job_id>/repo.git` is simply `/workshop/repo.git` to git commands in the sandbox. Agents do not see other jobs' directories through their mounts.
 
-A run goes through these phases:
+Santa has two roles. Planning is a local structured-output Claude call with tools disabled. Repair is a Claude brain attached to the same MCP bridge as the elves. The deterministic orchestrator — not the model — decides when sandboxes are created, branches are merged, tests run, the port is exposed, and cleanup happens.
 
-1. **INIT** — create Santa's sandbox, create or clone a bare git repository at `jobs/<job>/repo.git` on the shared disk, and prepare a working tree (seeded with initial files when starting fresh).
-2. **PLAN** — Santa produces a validated JSON plan: a concrete `CONTRACT.md`, exactly one task per elf, disjoint file ownership, and install/test/start commands. Mock mode uses a fixed deterministic plan instead.
-3. **SPAWN** — create one Archil sandbox per elf in parallel; each mounts the same disk at `/workshop`, clones the shared repository into `/work`, and checks out its own branch.
-4. **WORK** — run the elf brains in parallel on the laptop. Through the bridge they can use exactly nine MCP tools: `bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, and `board_update`.
-5. **INTEGRATE** — merge every elf branch in Santa's sandbox, install dependencies, and run tests. In real Claude mode Santa gets at most two repair rounds for merge conflicts or failing tests.
-6. **SHOWTIME** — start the app as a background sandbox process, expose its port, verify the public URL, publish a self-contained HTML report, and clean up. Elf sandboxes are deleted in a `finally` block; Santa's sandbox remains only for the configured demo keep-alive time.
+A run has six phases:
+
+1. **INIT** — create Santa's sandbox, write `task.md` and `meta.json`, and create or clone the bare git repository at `/workshop/repo.git` inside the job-isolated mount.
+2. **PLAN** — Santa returns validated JSON: a concrete `CONTRACT.md`, one task per elf, disjoint owned paths, and install/test/start commands. `--mock` uses a deterministic plan instead.
+3. **SPAWN** — create one labelled, TTL-limited sandbox per elf; each clones `/workshop/repo.git` into `/work` and checks out branch `elf-N`.
+4. **WORK** — elf brains run in parallel. Through MCP they can use exactly `bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, and `board_update`.
+5. **INTEGRATE** — Santa's sandbox merges the elf branches, installs dependencies, and runs tests. Real Claude mode allows at most two Santa repair rounds for conflicts or test failures.
+6. **SHOWTIME** — start the app with `Sandbox.run`, expose its port, verify the HTTPS URL, upload a self-contained report, mint a 7-day `disk.share()` link, and reconcile cleanup in `finally`.
 
 ## How Elves uses Archil
 
-Elves is not a generic sandbox wrapper with a few shell calls sprinkled in; the Archil disk is the control plane and the shared file system, while Archil sandboxes are the only execution environment for agent-written code. These are the concrete SDK calls used in this repository (verified against `archil` 0.27.0; see [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md)):
+Elves uses Archil as both the execution boundary and the shared control plane. These are the real SDK calls used by the current code in `elves/archil_client.py`, `elves/workshop.py`, `elves/report.py`, `elves/best_of.py`, `elves/orchestrator.py`, and `elves/bridge.py`:
 
 | Archil SDK call | How Elves uses it |
 |---|---|
-| `archil.Archil(api_key=..., region=...)` | Creates the explicit client for all disk and sandbox operations. |
-| `client.disks.create(name="elves-workshop")` and `client.disks.get(id)` | `elves init` creates the one persistent workshop disk and stores only its id in `.env`; later commands reopen it by id. The disk creation token is not stored. |
-| `client.sandboxes.create(...)` | Creates Santa and every elf with `base_image="node:24-bookworm"`, `vcpu_count=2`, `mem_size_mib=4096`, `labels={"app": "elves", "job": job_id, "agent": agent}`, `max_ttl_seconds=...`, `on_timeout="delete"`, and `mounts=[...]`. |
-| `archil.SandboxMountSpec(disk=disk, path="/workshop")` | Gives every sandbox read/write access to the same workshop disk, which is where the bare git repository lives. |
-| `client.sandboxes.get(id)` | Reconnects a local bridge process to the one sandbox assigned to its agent. |
-| `client.sandboxes.list(labels=...)` | Implements `elves cleanup` by finding sandboxes labelled `app=elves`, optionally narrowed to one job. |
-| `Sandbox.exec` (`sandbox.exec(command, cwd=..., env=..., timeout_seconds=...)`) | Runs every shell command: git setup, clone, merge, install, tests, file searches, and the bridge's `bash` tool. Elves retries transient connection errors but never retries an ordinary non-zero exit as if it were a network error. |
-| `Sandbox.run` (`sandbox.run(command, cwd=...)`) | Starts the finished app as a background process in Santa's sandbox so its port can be exposed. |
-| `Sandbox.files` (`sandbox.files.upload_file(...)` and `sandbox.files.download_file(...)`) | Implement the bridge's `read_file`, `write_file`, and `edit_file` tools without running file contents on the laptop. |
-| `Sandbox.expose_port` (`sandbox.expose_port(port)`) | Returns the public hostname for the finished app; Elves adds `https://` and verifies that the URL answers. |
-| `Sandbox.set_timeout` (`sandbox.set_timeout(timeout)`) | Shortens Santa's remaining lifetime after the app is live to the requested `--keep-alive` period. |
-| `sandbox.stop()` and `sandbox.delete()` | Used by the orchestrator's `finally` cleanup path and by `elves cleanup`; Archil TTL deletion is the second safety net. |
-| `Disk.put_object` (`disk.put_object(key, body, content_type)`) | Writes task, plan, metadata, board entries, individual chat messages, summaries, and `result/report.html`. |
-| `Disk.get_object` (`disk.get_object(key)`) | Reads task, plan, metadata, board, chat, logs, and summaries for the watcher and report. |
-| `Disk.append_object` (`disk.append_object(key, body)`) | Appends redacted JSON-lines audit events to `jobs/<job>/logs/<agent>.jsonl`. |
-| `Disk.list_objects` (`disk.list_objects(prefix, recursive=...)`) | Lists jobs, chat messages, board entries, and log objects. |
-| `Disk.share` (`disk.share(key, expires_in=604800)`) | Creates the seven-day share URL for the self-contained HTML report. |
-
-`sandbox.fork` is **not** used in the current implementation. It is a natural stretch goal: fork a warmed, dependency-installed workspace when spawning elves, or fork the integration sandbox to test alternative repairs in parallel.
+| `archil.Archil(api_key=..., region=...)` | Builds the explicit client from `ARCHIL_API_KEY` and `ARCHIL_REGION`. |
+| `client.disks.create(name="elves-workshop")` | `elves init` creates the persistent workshop disk. The creation token is not stored. |
+| `client.disks.get(id)` | Reopens the workshop disk from `ELVES_DISK_ID` for `init`, `bridge`, `run`, `watch`, `jobs`, and `report`. |
+| `client.sandboxes.create(...)` | Creates Santa and elf sandboxes with `node:24-bookworm`, 2 vCPUs, 4096 MiB, labels, TTLs, `on_timeout="delete"`, and mounts. |
+| `archil.SandboxMountSpec(disk=..., path="/workshop", subdirectory=f"jobs/{job_id}")` | Mounts only the current job directory into each sandbox, giving per-job filesystem isolation while keeping one shared disk. |
+| `client.sandboxes.get(id)` | Reconnects an `elves bridge` process to the single sandbox assigned to its agent. |
+| `client.sandboxes.list(labels=...)` | Finds `app=elves` sandboxes for cleanup, optionally narrowed by `job`. The orchestrator also uses job labels to reconcile leftovers. |
+| `Sandbox.exec(command, cwd=..., env=..., timeout_seconds=...)` | Runs shell commands in sandboxes: git, install, tests, `bash`, `list_files`, `grep`, and small sandbox-local helper scripts. Transient connection errors are retried; ordinary non-zero exits are not treated as network flakes. |
+| `Sandbox.run(command, cwd=...)` | Starts the finished app as a background process in Santa's sandbox. |
+| `Sandbox.files.upload_file(...)` / `Sandbox.files.download_file(...)` | Implements bridge file reads, writes, and edits as data transfer. File bytes are not executed on the laptop. |
+| `Sandbox.expose_port(port)` | Returns the public hostname for the finished app; Elves adds `https://` and checks that the URL responds. |
+| `Sandbox.set_timeout(...)` | Shortens Santa's remaining lifetime to the requested `--keep-alive` minutes after the app is live. |
+| `sandbox.stop()` / `sandbox.delete()` | Implements best-effort orchestrator cleanup, fork cleanup, and `elves cleanup`; Archil TTL deletion is the infrastructure backstop. |
+| `sandbox.fork()` | `elves/best_of.py` uses forks to run independent best-of-N candidates concurrently and deletes losing forks. The CLI's `--best-of` option is present but currently reports that best-of is unavailable until safe orchestrator integration lands. |
+| `Disk.put_object(key, body, content_type)` | Writes task, plan, metadata, board entries, individual chat messages, result summaries, and `result/report.html`. |
+| `Disk.get_object(key)` | Reads task, plan, metadata, board, chat, logs, and summaries for the watcher, job list, and reports. |
+| `Disk.append_object(key, body)` | Appends redacted JSON-lines audit events to `logs/<agent>.jsonl`. |
+| `Disk.list_objects(prefix, recursive=...)` | Enumerates job ids, chat files, board files, and log files. |
+| `Disk.share(key, expires_in=604800)` | Mints the seven-day share URL for the self-contained HTML report. |
 
 ## Security model
 
-- **Claude credentials are not copied into sandboxes or the shared disk.** Real mode first checks that Claude Code is logged in with a `claude.ai` account and refuses API-key or token authentication. Claude uses the local subscription login.
-- **No user-supplied API keys or tokens are used for Claude.** Elves does not place Anthropic credentials in `.env`, pass them in brain environments, or send them to sandboxes. `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, and `ANTHROPIC_AUTH_TOKEN` are explicitly stripped from brain environments.
-- **No built-in agent tools.** Elf and Santa repair brains run with `--tools ""`, `--strict-mcp-config`, and `--allowedTools "mcp__elves__*"`; Santa's planning call also uses `--tools ""` with structured JSON output. The model cannot use Claude Code's local file or shell tools; active agents can only call the nine MCP bridge tools.
-- **Agent commands execute only in that agent's sandbox.** `bash`, file writes, edits, tests, and git commands all go through Archil to the assigned sandbox. The laptop runs the orchestrator and Claude CLI, but never executes agent-written code.
-- **Secrets are redacted from logs.** Token-shaped strings in brain output, tool arguments, and errors are replaced with `[REDACTED]` before they are written to the shared logs; integration test output is redacted before it is reused in repair prompts. This is best-effort pattern matching, not a guarantee that every possible secret format is caught.
-- **Sandboxes are labelled and TTL-limited.** Every sandbox has `app=elves`, job, and agent labels plus `max_ttl_seconds` and `on_timeout="delete"`. The orchestrator also deletes elf sandboxes in a `finally` block, including after failures and cancellation.
-- **The Archil API key is the one application secret.** It is read from `.env` or the environment and is hidden by the settings object's string representation. Keep `.env` local and do not commit it.
+Elves is honest about its boundary: it protects the laptop from agent execution; it is not a multi-user authorization system.
 
-The boundary is important but narrow: Archil isolates agent execution **from your laptop**, not agents **from one another**. All sandboxes intentionally share the writable workshop disk, and file ownership is a validated planning rule plus prompt discipline, not an access-control mechanism. Do not put personal secrets in task text or source repositories, and remember that an exposed demo port is a public URL while its sandbox is alive.
+- **Brains on the laptop, hands in Archil.** Agent-written commands and code never execute on the laptop. The local brain and bridge processes are trusted orchestration code, but the operations they request run in Archil sandboxes or use the Archil disk API.
+- **Claude credentials stay on the laptop.** Before a non-mock run creates any sandbox, preflight runs `claude auth status` and accepts only `authMethod == "claude.ai"`. Claude is never run with `--bare`, because that mode does not read the normal OAuth/keychain login.
+- **No Claude API keys are used.** `clean_claude_env()` gives brain subprocesses a minimal allowlist environment: `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TERM`, `SHELL`, `TMPDIR`, `CLAUDE_CONFIG_DIR`, plus the `LC_*`, `XDG_*`, and `ELVES_*` prefixes. Anthropic tokens, the Archil key, GitHub tokens, cloud credentials, and unrelated local secrets are not inherited.
+- **The Archil API key remains local.** It is read from `.env` or the process environment, is redacted in `Settings` string output, and is not passed as a sandbox environment variable. The bridge command may read the same local configuration when Claude Code starts it on the laptop.
+- **`.env` updates are narrow and atomic.** `elves init` changes only the `ELVES_DISK_ID=` line, preserves unrelated bytes and line endings, writes with `tempfile.mkstemp()` (which uses `O_EXCL`), applies the existing file mode or `0o600` for a new file, and atomically replaces the original with `os.replace()`.
+- **Per-job filesystem isolation is enforced by the mount.** Every sandbox uses `SandboxMountSpec(disk=..., path="/workshop", subdirectory=f"jobs/{job_id}")`, the fix for the former whole-disk-mount issue (P0-1). A sandbox sees its own job prefix as `/workshop`, not the root of the shared disk.
+- **Secrets are redacted at the boundaries.** Redaction covers log writes, brain stream output, tool audit arguments and errors, CLI errors, install/test output copied into repair prompts, URL userinfo in `--repo` remotes, and report free text through `public_text()`. The patterns cover HTTP(S) userinfo, `sk-ant-...`, `key-...`, bearer tokens, and GitHub `gh[pousr]_...` tokens. This is best-effort regex redaction, not a complete secret scanner.
+- **Lifecycle is bounded and reconciled.** Sandboxes carry `app=elves`, `job`, and `agent` labels, finite TTLs, and `on_timeout="delete"`. The orchestrator deletes elf sandboxes in `finally`, conditionally keeps Santa only for `--keep-alive`, then reconciles job-labelled sandboxes again. `elves cleanup` is the manual recovery path.
+
+Do not paste personal secrets into tasks, repositories, chat, or code. Reports can contain task, plan, board, chat, commit, and tool-call previews, and their share URLs are bearer links for seven days. An exposed app port is also a public URL while Santa's sandbox remains alive.
 
 ## Quickstart
 
 ### Prerequisites
 
+- Python 3.12 or 3.13 (the package declares `>=3.12,<3.14`)
 - `uv`
-- Python 3.12 or 3.13
-- the Claude Code CLI, logged in with a `claude.ai` account (`claude auth status` should report `authMethod` as `claude.ai`)
-- an Archil account and API key
+- an Archil account and `ARCHIL_API_KEY`
+- the Claude Code CLI (`claude`), logged in to a `claude.ai` subscription for real Claude runs
+
+Mock mode uses real Archil infrastructure but no Claude calls, so it is the cheapest first end-to-end check.
 
 ### Set up
 
@@ -140,103 +134,116 @@ cp .env.example .env
 uv run elves init
 ```
 
-`elves init` creates (or verifies) the shared `elves-workshop` disk and updates only the `ELVES_DISK_ID=` line in `.env`. Optional settings are `ARCHIL_REGION` (default `aws-us-east-1`), `ELVES_MODEL` (default `sonnet`), and `ELVES_SANTA_MODEL` (default `opus`).
+`elves init` creates the shared `elves-workshop` disk, or verifies the existing disk when `ELVES_DISK_ID` is already set, and updates only that line in `.env`.
 
-### Demo task, first in mock mode
+### Configuration
 
-Mock mode uses deterministic Python stand-ins for the Claude brains. It still uses real Archil sandboxes and the real shared disk, but it makes no Claude calls and uses no Claude quota:
+`.env.example` contains exactly these variables. Process environment variables win over file values.
+
+| Variable | Default / example | Meaning |
+|---|---|---|
+| `ARCHIL_API_KEY` | `key-...` | Required Archil API key. Never commit the real value. |
+| `ARCHIL_REGION` | `aws-us-east-1` | Archil region used for the client, disk, and sandboxes. |
+| `ELVES_DISK_ID` | empty | Workshop disk id, normally filled in by `elves init`. |
+| `ELVES_MODEL` | `sonnet` | Claude model used by elf brains. |
+| `ELVES_SANTA_MODEL` | `opus` | Claude model used for Santa planning and repair. |
+| `ELVES_SANTA_EFFORT` | `medium` | Claude effort for Santa; valid values are `low`, `medium`, `high`, `xhigh`, or `max`. |
+| `ELVES_ELF_EFFORT` | `medium` | Claude effort for elf brains; same valid values as Santa effort. |
+
+### Run the deterministic mock demo
 
 ```bash
 uv run elves run "Build a tiny Secret Santa wish-list web app where users can add and list wishes" --mock --elves 2
 ```
 
-The fixed mock plan builds a small dependency-free Node wish-list app with an API, a festive UI, and `node:test` tests. It is meant to prove the whole pipeline cheaply; it is not a general implementation of whatever text you pass.
-
-While the job is running, open a second terminal and watch the shared disk update live:
+Mock mode still creates real Archil sandboxes and disk objects, but uses scripted Python elves rather than Claude. In another terminal, follow the shared state live:
 
 ```bash
 uv run elves watch <job-id> --until-done
 ```
 
-### Real Claude run
-
-When the mock run works, use real Claude brains:
+### Run with real Claude brains
 
 ```bash
 uv run elves run "Build a tiny Secret Santa wish-list web app where users can add and list wishes" --elves 2
 ```
 
-The command prints the job id, final status, temporary app URL, and report URL. Useful options:
-
-- `--repo <git-url>` starts from an existing repository instead of a fresh one.
-- `--timeout <seconds>` caps each elf brain attempt (default: 1200; a brain that called no tools can be retried once).
-- `--keep-alive <minutes>` controls how long Santa's sandbox and the demo app stay up (default: 30).
-
-### Inspect and clean up
+Or read a UTF-8 task file (at most 20,000 characters) instead of passing inline text:
 
 ```bash
-uv run elves jobs                    # list jobs stored on the workshop disk
-uv run elves watch <job-id> --once   # one snapshot of board, chat, and latest tool calls
-uv run elves report <job-id>         # rebuild report.html and print a fresh seven-day link
-uv run elves cleanup --job <job-id>  # delete sandboxes for one job
+uv run elves run --task-file examples/secret-santa.md --elves 3
 ```
 
-Plain `uv run elves cleanup` deletes **every** sandbox labelled `app=elves` in the configured Archil region, including sandboxes for other concurrent Elves jobs. Prefer `--job <job-id>` when you only want to clean up one run.
+Useful `run` options are `--repo <git-url>`, `--timeout <seconds>` (default `1200`), `--keep-alive <minutes>` (default `30`), and `--elves <1-10>` (default `3`). `--best-of <n>` is visible in the CLI but currently exits with an explanatory error for `n > 1` because safe orchestrator integration is not finished.
+
+### Inspect, report, and clean up
+
+```bash
+uv run elves jobs                         # list jobs on the workshop disk
+uv run elves watch <job-id> --once        # print one dashboard frame
+uv run elves watch <job-id> --until-done  # refresh until the job reaches a terminal state
+uv run elves report <job-id>              # publish HTML and print a fresh seven-day link
+uv run elves report <job-id> --markdown   # print the Markdown report instead
+uv run elves cleanup --job <job-id>       # delete sandboxes for one job
+```
+
+Plain `uv run elves cleanup` deletes every sandbox labelled `app=elves` in the configured region, including concurrent Elves jobs, so prefer `--job <job-id>` when possible.
+
+`elves bridge` is normally started by Claude Code through the generated MCP configuration, not by hand. Its required options are `--job`, `--agent`, and `--sandbox`; optional flags are `--cwd` (default `/work`) and `--env-file`. Every user-facing subcommand accepts `--env-file` when the configuration file is not `./.env`; `watch` additionally has `--interval` (default `1.5`), `--once`, and `--until-done`. `elves --version` prints the package version.
 
 ## Verified live run
 
 A real Claude run completed end-to-end on 2026-12-10:
 
 - Job `20261210-0844Z-build-a-tiny-secret-santa-web`
-- Santa + 3 elves = 4 Archil sandboxes
-- 380s total (plan 287s, parallel work 63s, integrate 5.5s, showtime 3s, report 7.3s)
-- 0 merge conflicts, 0 repair rounds
+- `--elves 3`, using 4 Archil sandboxes: Santa plus 3 elves
+- 380 seconds total
+- 287 seconds planning, measured before the current default `medium` effort tuning
+- 63 seconds of parallel coding, 5.5 seconds integrating, 3 seconds to showtime, and 7.3 seconds publishing the report
+- 0 merge conflicts and 0 repair rounds
 - `npm test` passed
-- The live exposed app was verified end-to-end with `curl`
-- 49.4 KB self-contained `report.html` shared via a 7-day Archil share link
+- the exposed app was verified end-to-end with HTTP checks
+- the self-contained HTML report was shared with a 7-day Archil link
 
-The temporary app URL and share URL are intentionally not included here.
+The temporary app URL and report URL are intentionally not included here.
+
+The opt-in live Archil check `tests/test_live_mock.py` exercises the same end-to-end pipeline with mock elves, real sandboxes, the real disk, HTTP verification, and cleanup. The per-job mount contract it exercises is `SandboxMountSpec(disk=..., path="/workshop", subdirectory=f"jobs/{job_id}")`; the exact mount object is also asserted directly in the offline test suite.
 
 ## Cost and timing notes
 
-- A run with `N` elves uses `N + 1` sandboxes: one per elf plus Santa's integration sandbox. By default each is a 2 vCPU / 4096 MiB `node:24-bookworm` sandbox.
-- Elf sandboxes have a 30-minute maximum TTL. Santa is created with a TTL of `max(30 minutes, keep-alive + 20 minutes)`, and Elves shortens it with `set_timeout` once the demo is live.
-- Brains run in parallel, but real Claude mode is measured in minutes rather than seconds. Santa planning can require a retry, each elf brain can make many tool-use turns, and up to two integration repair rounds may be needed.
-- Each Claude call carries a large context: the overall task, repository tree, contract, concrete ownership list, peer instructions, or failing merge/test output. Cost and quota use therefore grow with the number of elves, the amount of output they inspect, and repair rounds. `--mock` uses no Claude quota at all.
-- Mock mode still creates real Archil sandboxes and objects; it is cheap in Claude terms, not zero-infrastructure.
-- In the project smoke measurements, sandbox startup was about 0.84-1.64 seconds and most bridge tool round trips were about 0.5-1 second after a slower first call. Those measurements are in [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md) and are not a promise for a full multi-elf job.
-- Lower `--keep-alive` to reduce sandbox lifetime. `--keep-alive 0` tears Santa down immediately after the run, which also means the exposed app URL stops working.
-- The report file remains on the workshop disk, but each share link expires after seven days. Run `uv run elves report <job-id>` to publish a fresh link.
+- A run with `N` elves uses `N + 1` primary sandboxes. Each defaults to 2 vCPUs and 4096 MiB on `node:24-bookworm`.
+- Elf sandboxes have a 30-minute maximum TTL. Santa starts with at least that long, lengthened as needed for `--keep-alive`, then is shortened after the app is live.
+- Real Claude mode takes minutes, not seconds: planning can retry once, elf brains make many MCP turns, and up to two repair rounds can run.
+- `--mock` uses no Claude quota but still uses Archil sandboxes, disk operations, and port exposure.
+- `--keep-alive 0` deletes Santa when the run ends, so the exposed app stops responding even though the report remains on the disk.
 
 ## Limitations
 
 Elves is a hackathon demonstration, not a production orchestrator.
 
-- The planner prompt is opinionated toward small Node/CommonJS/npm web applications listening on port 3000. `--repo` can seed an existing git repository, but it does not make the planning language- or framework-agnostic.
-- `--mock` always uses the fixed tiny Node app plan and files. It demonstrates orchestration, not arbitrary task solving.
-- File ownership is validated in the plan and requested in prompts, but it is not technically enforced. An elf with `bash` can still edit files outside its ownership in its checkout or write directly to shared-disk paths.
-- All elves start in parallel. Although the data model has `depends_on`, the current orchestrator does not use it for sequencing.
-- Merge conflicts and integration test failures can still occur. Santa gets at most two repair rounds; if that is not enough, the job fails and the orchestrator attempts to publish a failure report.
-- Shared-disk visibility can take a moment. The orchestrator waits and retries where it knows this matters, but the system is not a strongly consistent real-time database.
-- Secret redaction is regex-based and best-effort.
-- Cleanup is best-effort even though it is in `finally`; labels, TTLs, and `elves cleanup` are the safety net.
-- The exposed app is a temporary demo, not durable hosting. It disappears when Santa's sandbox times out or is deleted.
-- Reports contain task, plan, chat, board, commit, and tool-call information. Their share links are suitable for demos, not for private or sensitive data.
+- The planner is opinionated toward small Node/CommonJS/npm web applications listening on port 3000. `--repo` can seed an existing git repository, but does not make the planner language- or framework-agnostic.
+- `--mock` always uses the fixed tiny Node app plan; it demonstrates orchestration rather than solving arbitrary tasks.
+- File ownership is validated in the plan and emphasized in prompts, but it is not a per-file access-control mechanism inside a checkout.
+- `depends_on` exists in the data model, yet all elves currently start in parallel.
+- `--best-of` is not user-available yet, even though the underlying fork/scoring helper exists.
+- Santa has at most two repair rounds; difficult conflicts or failing tests still fail the job.
+- Secret redaction is regex-based and incomplete for unknown, split, or encoded secret formats.
+- Cleanup is best-effort at the application layer. Labels, TTL deletion, reconciliation, and `elves cleanup` are safety nets, but a hard crash or power loss can leave cleanup to Archil TTLs.
+- The exposed app is temporary demo hosting, not durable production hosting.
+- Report share links are bearer URLs for seven days and should not be created for sensitive jobs.
 
 ## Development
 
-The offline unit tests use in-memory fakes and do not call Archil or Claude:
+The normal test suite is offline and uses in-memory fakes; it does not call Archil or Claude:
 
 ```bash
 uv run pytest -q
 ```
 
-Live smoke tests are opt-in and are not part of the normal offline test run.
+The quickstart verifier checks `.env.example`, CLI help for `init`, `bridge`, `cleanup`, `run`, `watch`, `jobs`, and `report`, README command coverage, and the offline tests. Live Archil tests are opt-in with `ELVES_LIVE_TESTS=1`.
+
+Additional details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md), and [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md).
 
 ## License
 
 MIT — see [LICENSE](LICENSE).
-
----
-
-Built for the Archil Holiday Hackathon (Dec 2026).
