@@ -54,12 +54,13 @@ Mock mode follows the same rule: the mock process is local Python code, but ever
 
 Elves deliberately does not use Anthropic API keys for agent brains:
 
-- `clean_claude_env()` removes `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_AUTH_TOKEN` from the environment of planning, elf and repair brain processes;
+- `clean_claude_env()` builds a minimal allowlist environment (`PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TERM`, `SHELL`, `TMPDIR`, `CLAUDE_CONFIG_DIR`, plus `LC_*`, `XDG_*`, and `ELVES_*` prefixes) for planning, elf, and repair brain processes. Anthropic tokens (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_AUTH_TOKEN`) and unrelated local secrets (`ARCHIL_API_KEY`, `GITHUB_TOKEN`, cloud keys, etc.) are excluded;
+- `load_settings()` reads `.env` via `dotenv_values()` and merges with `os.environ` in memory without mutating the parent process environment;
 - the Claude preflight runs before a non-mock job creates any sandbox: `claude auth status` is executed with that cleaned environment. The orchestrator accepts only `authMethod == "claude.ai"` and otherwise fails fast;
 - Claude is never invoked with `--bare`, because the measured behavior of `--bare` is that it does not read the OAuth/keychain login and instead asks for `/login`;
 - brain commands use stdin `DEVNULL`, so they cannot interactively prompt the user for a login.
 
-This means Elves relies on Claude Code's normal local subscription session. Elves does not copy that session into sandboxes or export it as an environment variable. Only the three Anthropic token variables above are explicitly stripped; unrelated variables in the user's environment are still inherited by local brain processes.
+This means Elves relies on Claude Code's normal local subscription session. Elves does not copy that session into sandboxes or export it as an environment variable. Only the bridge subprocess explicitly receives the Archil key/disk settings it needs.
 
 ### 3. Sandboxes are labelled, bounded and cleaned up
 
@@ -87,17 +88,18 @@ Cleanup is best-effort at the application layer: deletion errors are logged, but
 - `elves init` updates only the first line matching `ELVES_DISK_ID=`. `update_env_disk_id()` works byte-by-byte, preserves CRLF endings and unrelated lines, preserves the file mode, uses mode `0600` for a newly created file, writes a temporary sibling and atomically replaces the original with `os.replace()`.
 - The generated `.gitignore` for a freshly seeded app also excludes `.env`. Existing repositories supplied with `--repo` are responsible for their own ignore rules.
 
-### 5. Secrets are redacted in operational logs and derived report data
+### 5. Secrets are redacted in operational logs, errors, and published reports
 
-`redact_secrets()` is a regex-based filter covering common token shapes seen in this project: Anthropic-style `sk-ant-...`, `key-...`, bearer tokens and GitHub `gh[pousr]_...` tokens. It is applied at several layers:
+`redact_secrets()` and `redact_url_userinfo()` strip HTTP(S) URL userinfo credentials plus common token shapes seen in this project: Anthropic-style `sk-ant-...`, `key-...`, bearer tokens and GitHub `gh[pousr]_...` tokens. Redaction is applied at several layers:
 
 - bridge audit entries redact tool arguments and errors before appending to `logs/<agent>.jsonl`;
 - `append_log_event()` redacts the complete serialized line for log writers that use that helper;
 - the brain runner redacts every streamed output line before storing tails or stream events;
-- orchestrator error messages, install/test output copied into the in-memory result, and failure details sent into Santa repair prompts are redacted;
-- reports are generated from these stored logs/results, so operational tool data and orchestrator error text have already passed through redaction when they appear in `report.html`.
+- orchestrator error messages, install/test output copied into the in-memory result, failure details sent into Santa repair prompts, and CLI errors formatted by `format_friendly_error()` are redacted;
+- bare `--repo` clones immediately scrub any embedded URL userinfo from `origin` in the shared `repo.git/config`;
+- both `render_report_html()` and `render_report_markdown()` pass free-text fields (task description, plan task descriptions, chat messages, board summaries, contracts, errors, and tool-log previews) through `public_text()` (`redact_secrets(redact_url_userinfo(...))`) before publishing.
 
-This is a best-effort secrecy control, not a data-loss-prevention system. It recognizes only the regexes above. Free-form user/task text, plan text, contracts, board summaries and chat messages are not independently redacted when the report is rendered; users and agents must not paste secrets into those fields.
+This is a best-effort secrecy control, not a data-loss-prevention system. It recognizes only URL userinfo and the regex shapes above; unknown secret formats, split tokens, or encoded secrets can still slip through, so users and agents must not paste secrets into tasks, repositories, or chat.
 
 ### 6. The HTML report is escaped and self-contained
 
@@ -140,25 +142,32 @@ These checks improve robustness. They are not a complete sandboxing policy by th
 
 ## Known limitations and hardening roadmap
 
-Status as of 2026-12-10: checked against the current `main` branch and its git history. No P0, P1 or P2 implementation finding in [the code review](CODE_REVIEW.md) is fixed on `main` yet. The fixed review item is test gap 1: `tests/test_security_audit.py` now exists (commit `6d117b2`) and covers current boundary behavior offline. That is test coverage, not a vulnerability fix.
+Status as of 2026-12-10: updated to reflect the hardening and review fixes merged on `main` against [the code review](CODE_REVIEW.md).
 
-The other P0 findings remain open on the currently merged code but are implementation hardening work rather than accepted limitations: shell-injection validation (P0-2), brain-environment inheritance (P0-3), credentials in `--repo` URLs (P0-4), and cleanup reconciliation (P0-6). They are not restated as roadmap items here.
+### Fixed on `main`
+
+- **P0-2 (Shell injection via task id / merge ref):** `validate_plan()` enforces strict lowercase-slug `TaskSpec.id` values and printable single-line integration commands, and `_integrate()` quotes full commit messages and refs with `shlex.quote()`.
+- **P0-3 (Brain environment secret inheritance):** `clean_claude_env()` uses a minimal allowlist and `load_settings()` uses `dotenv_values()` without mutating `os.environ`.
+- **P0-4 (`--repo` URL credentials):** `_integrate` / `run_job()` scrubs userinfo from the cloned bare remote config and `redact_secrets()` always applies `redact_url_userinfo()`.
+- **P0-5 (Public report redaction):** both HTML and Markdown report renderers pass free-text fields through `public_text()`, and the public HTML report keeps URLs inert rather than emitting external links.
+- **P0-6 (Reconciled sandbox cleanup & retried deletes):** `safe_delete_sandbox()` retries transient/conflict delete failures and `cleanup_job_sandboxes()` reconciles leftover `app=elves` sandboxes for the job during `finally`.
+- **P1-1 / P1-2 (Integration branch & worktree checks):** `_integrate()` verifies that `origin/<agent>` exists before merging, confirms merges made the branch an ancestor of `HEAD`, and verifies a clean worktree.
+- **P1-10 (`package.json` ownership rule):** `validate_plan()` enforces that when a Node root package is expected (including real Claude planning), at most/exactly one elf owns `package.json`.
+- **Bridge path hardening & CLI redaction (P2-5 partial):** `resolve_sandbox_path()` rejects relative `..` escapes outside working roots, `read_file` rejects symlinks escaping their root, `list_files` errors on missing paths, `write_file` audits UTF-8 byte lengths, and CLI commands route failures through redacted `format_friendly_error()`.
 
 ### Deliberately open in this phase
 
 1. **Whole-disk read-write mounts (P0-1).** Every sandbox still mounts the whole shared disk at `/workshop` with write access. A malicious or mistaken elf can read or modify every job on that disk, not only its own checkout. Roadmap: mount only a per-job subdirectory or per-job disk, and minimize the mutable shared filesystem.
-2. **Prompt injection from `--repo` content.** A cloned repository can contain text that a model mistakes for instructions. Even with correct shell quoting, repository content is adversarial model input and can influence file choices, chat messages, test interpretation and repair behavior. Roadmap: treat repository text explicitly as data in prompts, separate trusted orchestrator instructions from repository content, and avoid letting model output expand its own privileges.
-3. **Public report redaction is incomplete (P0-5).** HTML escaping is present, but escaping is not redaction. Chat, board summaries, plans, contracts, errors and command previews can still be copied verbatim into a report shared through a bearer URL, and the regex redactor recognizes only a few token shapes. Roadmap: redact free text at write and render boundaries, use a vetted secret scanner, consider making public sharing opt-in, and consider omitting raw chat/logs from public reports.
+2. **Prompt injection from `--repo` content.** A cloned repository can contain text that a model mistakes for instructions. Repository content remains adversarial model input that can influence file choices, chat messages, test interpretation and repair behavior. Roadmap: reinforce data-vs-instruction boundaries in prompts and keep shared disk scope per-job.
+3. **Regex-only secret redaction & bearer share links.** `public_text()` relies on regexes (`redact_url_userinfo` + `_SECRET_PATTERNS`), and `disk.share(..., expires_in=604800)` still creates bearer URLs valid for 7 days. Roadmap: integrate a vetted secret scanner, make external sharing opt-in, and consider omitting raw chat/logs from public reports.
 
 ### Open P1 and P2 leftovers
 
-- **Integration verification (P1-1, P1-2):** missing elf branches can still be misread as successful merges, and Santa's branch, committed state and clean worktree are not verified after repair.
-- **Process and shared-state concurrency (P1-3 through P1-6):** brain completion still depends on stdout EOF without process-group cleanup; chat keys/cursors are timestamp-based across processes; bridge and stream writers append to the same JSONL object; job id reservation remains check-then-act.
-- **Lifecycle and resource controls (P1-7 through P1-9, P1-12):** elf TTL does not follow `--timeout`, ambiguous non-idempotent commands can be retried, keep-alive shortening failure is only a warning, and tool inputs/output collection remain effectively unbounded.
-- **Validation and persistence (P1-10, P1-11):** the promised exactly-one-`package.json`-owner rule is not enforced, and important metadata/result/log write failures can still be swallowed.
-- **Lower-risk hardening (P2-1 through P2-7):** MCP config files are not explicitly written mode `0600`; `.env` rewrite lacks `O_EXCL`/fsync and permission warnings; CLI timeout/keep-alive values are unbounded; report summary data is not defensively typed; some CLI exception paths print raw details; executable discovery assumes a virtualenv layout; corrupt shared objects are silently omitted rather than surfaced.
+- **Process and shared-state concurrency (P1-3 through P1-6):** brain completion still depends on stdout EOF and does not guard against invalid UTF-8 bytes in child output; chat keys/cursors use process-local monotonic timestamps; bridge and stream writers append to the same JSONL object; job id reservation remains check-then-act.
+- **Lifecycle and resource controls (P1-7 through P1-9, P1-11, P1-12):** elf TTL does not follow `--timeout`, ambiguous non-idempotent commands can be retried, keep-alive shortening failure is only a warning, some metadata/status write failures are logged/swallowed, and tool inputs remain unbounded.
+- **Plan normalization & lower-risk hardening (P2-1 through P2-7):** `_norm_path()` does not yet collapse duplicate slashes or nested `./` segments; MCP config files are not explicitly written mode `0600`; `.env` atomic rewrite opens its sibling `.tmp` path without `O_EXCL`/fsync; CLI numeric options lack upper bounds; exception chains are not always unwrapped for user hints; executable discovery assumes a virtualenv layout; corrupt shared objects are silently omitted rather than surfaced.
 
-These are accepted hackathon-phase limitations, not assurances of safety. The P0 items should be fixed before Elves is used with sensitive repositories, secrets, or production data.
+These are accepted hackathon-phase limitations, not assurances of safety. In particular, `P0-1` should be resolved before Elves is used with sensitive repositories or untrusted third-party code alongside persistent multi-job disks.
 
 ## Practical safe-use guidance
 
