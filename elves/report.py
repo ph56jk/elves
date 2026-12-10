@@ -6,15 +6,27 @@ import html
 import re
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 
-from .archil_client import redact_secrets
-from .cost import RATES_NOTE, CostEstimate, approx_usd, describe_cost, estimate_cost
-from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent, WorkshopPlan
+from .cost import RATES_NOTE, CostEstimate, approx_usd, describe_cost, estimate_cost, hourly_rate_usd, sandbox_seconds
+from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent, SandboxUsage, WorkshopPlan
 from .qr import render_svg_qr
 from .report_styles import ENHANCED_CSS, header_html
-from .report_visuals import format_test_counts, render_timeline_svg
+from .report_visuals import (
+    agent_hue,
+    agent_sort_key,
+    clock_offset,
+    count_bar_html,
+    format_test_counts,
+    merge_graph_stats,
+    public_text,
+    redact_url_userinfo,  # noqa: F401  (re-exported: callers import it from elves.report)
+    render_merge_graph_html,
+    render_timeline_svg,
+    report_origin_ms,
+    sort_agents,
+    utc_iso,
+)
 from .workshop import (
     job_prefix,
     read_all_tool_logs,
@@ -29,19 +41,12 @@ from .workshop import (
 )
 
 _MENTION = re.compile(r"@([a-zA-Z0-9_-]+)")
-_URL_USERINFO = re.compile(r"(https?://)[^/@\s]+@")
 _NOTABLE = {"bash", "write_file", "edit_file", "read_file", "grep", "list_files", "chat_say", "board_update", "chat_read"}
 SHARE_SECONDS = 604800
-
-
-def redact_url_userinfo(text: str) -> str:
-    """Remove credentials embedded in HTTP(S) URLs while keeping the scheme and host visible."""
-    return _URL_USERINFO.sub(r"\1[REDACTED]@", text)
-
-
-def public_text(text: str) -> str:
-    """Text safe to publish in a report: known token shapes and URL userinfo are redacted."""
-    return redact_secrets(redact_url_userinfo(text))
+LONG_CHAT_CHARS = 700  # longer chat messages show a preview and fold the full text into a <details>
+CHAT_PREVIEW_CHARS = 360
+MAX_TOOL_ROWS = 120
+_STATUS_PILLS = {"done": "done", "failed": "failed", "cancelled": "failed", "error": "failed", "blocked": "blocked"}
 
 
 @dataclass
@@ -102,7 +107,11 @@ def _short_task(task: str, limit: int = 110) -> str:
     first = re.sub(r"\s+", " ", first)
     if len(first) <= limit:
         return first
-    return first[: limit - 3].rstrip() + "..."
+    cut = first[: limit - 3]
+    space = cut.rfind(" ")
+    if space >= limit - 30:  # end on a whole word when one ends close to the limit
+        cut = cut[:space]
+    return cut.rstrip(" ,;:-") + "..."
 
 
 def _string_items(value: Any) -> list[str]:
@@ -164,7 +173,7 @@ def brain_summary_rows(data: ReportData) -> list[dict[str, str]]:
 
     rows: list[dict[str, str]] = []
     for brain in sorted(grouped):
-        agents = sorted(grouped[brain])
+        agents = sort_agents(grouped[brain])
         tool_calls = 0
         seconds = 0.0
         saw_tool_calls = False
@@ -281,11 +290,7 @@ def normalize_qa_rounds(value: Any) -> list[dict[str, Any]]:
 
 
 def _hue(agent: str, agents: list[str]) -> int:
-    if agent == "santa":
-        return 2
-    others = sorted(a for a in agents if a != "santa")
-    palette = [205, 145, 38, 285, 175, 325, 100, 15]
-    return palette[others.index(agent) % len(palette)] if agent in others else 220
+    return agent_hue(agent, agents)
 
 
 def _safe_link(url: str | None, label: str | None = None) -> str:
@@ -300,12 +305,16 @@ def _mentions(text: str, agents: list[str]) -> str:
     )
 
 
-def _brain_tag(brain: str | None) -> str:
-    return f'<span class="brain-tag">{_esc(brain)}</span>' if brain else ""
+def _brain_tag(brain: str | None, contained: bool = False) -> str:
+    if not brain:
+        return ""
+    if contained:
+        return f'<span class="brain-tag contained" title="contained mode">{_esc(brain)}</span>'
+    return f'<span class="brain-tag">{_esc(brain)}</span>'
 
 
-def _badge(agent: str, agents: list[str], brain: str | None = None) -> str:
-    return f'<span class="badge" style="--h:{_hue(agent, agents)}">{_esc(agent)}</span>{_brain_tag(brain)}'
+def _badge(agent: str, agents: list[str], brain: str | None = None, contained: bool = False) -> str:
+    return f'<span class="badge" style="--h:{_hue(agent, agents)}">{_esc(agent)}</span>{_brain_tag(brain, contained)}'
 
 
 def _arg_preview(ev: LogEvent) -> str:
@@ -313,6 +322,19 @@ def _arg_preview(ev: LogEvent) -> str:
         if key in ev.args:
             return public_text(str(ev.args[key]).replace("\n", " "))[:110]
     return ""
+
+
+def _chat_body(message: str, agents: list[str]) -> str:
+    """A chat message with @mentions highlighted; very long ones show a preview and fold the rest away."""
+    text = public_text(str(message)).strip()  # redact before cutting, so a preview never shows half a secret
+    if len(text) <= LONG_CHAT_CHARS:
+        return f'<span class="msg-text">{_mentions(text, agents)}</span>'
+    preview = text[:CHAT_PREVIEW_CHARS].rstrip() + "…"
+    return (
+        f'<span class="msg-text">{_mentions(preview, agents)}</span>'
+        f'<details class="msg-more"><summary>Show the full message ({len(text):,} characters)</summary>'
+        f'<span class="msg-text">{_mentions(text, agents)}</span></details>'
+    )
 
 
 CSS = ENHANCED_CSS
@@ -364,6 +386,57 @@ def cost_note(estimate: CostEstimate) -> str:
     return f"Archil cost: {describe_cost(estimate)}. {RATES_NOTE}"
 
 
+def _santa_usage(data: ReportData) -> SandboxUsage | None:
+    if not data.meta:
+        return None
+    return next((usage for usage in data.meta.sandboxes if usage.agent == "santa"), None)
+
+
+def app_availability(data: ReportData) -> tuple[bool, str]:
+    """Whether the demo app can still answer, and one honest sentence about how long it stays up.
+
+    The report is shared for seven days but the app runs in Santa's sandbox: it is gone once that sandbox is
+    deleted, right at the end of the run with ``--keep-alive 0`` or after the keep-alive otherwise.
+    """
+    usage = _santa_usage(data)
+    if usage is None or usage.ended_ms is None:
+        return True, "Temporary demo: it answers while Santa's sandbox is up."
+    if usage.keep_alive_seconds <= 0:
+        return False, "Offline now: Santa's sandbox was deleted when the run ended."
+    until = utc_iso(usage.ended_ms + usage.keep_alive_seconds * 1000)[11:16]
+    minutes = max(1, round(usage.keep_alive_seconds / 60))
+    return True, f"Temporary demo: Santa keeps it up about {minutes} min after the run (until about {until} UTC)."
+
+
+def _sandbox_rows(data: ReportData, now_ms: int | None, badge: Any) -> list[str]:
+    """Rows of the Archil sandboxes table: size, measured time, estimated cost and state per sandbox."""
+    if not data.meta or not data.meta.sandboxes:
+        return []
+    now = int(time.time() * 1000) if now_ms is None else now_ms
+    rows = []
+    for usage in sorted(data.meta.sandboxes, key=lambda u: (agent_sort_key(u.agent), u.started_ms)):
+        seconds = sandbox_seconds(usage, now)
+        usd = hourly_rate_usd(usage.vcpu, usage.mem_mib) * seconds / 3600
+        if usage.ended_ms is None:
+            state = '<span class="pill working">running</span>'
+        elif usage.keep_alive_seconds > 0:
+            state = (
+                '<span class="pill planning">serving the demo</span> '
+                f'<span class="muted">up to {max(1, round(usage.keep_alive_seconds / 60))} more min</span>'
+            )
+        else:
+            state = '<span class="pill done">deleted</span>'
+        rows.append(
+            f'<tr><td class="nowrap">{badge(usage.agent)}</td>'
+            f"<td><code>{_esc(usage.sandbox_id[:12] or '-')}</code></td>"
+            f'<td class="nowrap">{usage.vcpu} vCPU &middot; {usage.mem_mib / 1024:g} GiB</td>'
+            f'<td class="num">{seconds / 60:.1f} min</td>'
+            f'<td class="num">{_esc(approx_usd(usd))}</td>'
+            f"<td>{state}</td></tr>"
+        )
+    return rows
+
+
 def render_report_html(
     data: ReportData,
     *,
@@ -380,61 +453,85 @@ def render_report_html(
     meta, plan, summary = data.meta, data.plan, data.summary
     elf_results = summary.get("elf_results") or {}
     cost = job_cost(data, now_ms)
-    agents = sorted(
+    agents = sort_agents(
         {b.agent for b in data.board} | {m.agent for m in data.chat} | set(data.tool_logs)
         | (set(elf_results) if isinstance(elf_results, dict) else set())
         | ({t.agent for t in plan.tasks} if plan else set()) | {"santa"}
     )
     tests = summary.get("tests_passed", meta.tests_passed if meta else None)
-    counts_text = format_test_counts(summary.get("test_counts"))
+    test_counts = summary.get("test_counts")
+    counts_text = format_test_counts(test_counts)
     tests_html = (
         '<span class="pass">PASS</span>' if tests else '<span class="fail">FAIL</span>' if tests is False else "-"
     )
     if counts_text:
-        tests_html += f'<div class="sub">{_esc(counts_text)}</div>'
+        tests_html += f'<div class="sub">{_esc(counts_text)}</div>' + count_bar_html(test_counts)
     elves = len([a for a in agents if a not in {"santa", "qa-elf"}])
     duration = summary.get("duration_seconds")
     if duration is None and meta:
         duration = meta.duration_seconds
     raw_app_url = summary.get("app_url") or (meta.app_url if meta else None)
     app_url = public_text(str(raw_app_url)) if raw_app_url else ""
-    status = summary.get("status") or (meta.status if meta else "unknown")
+    status = str(summary.get("status") or (meta.status if meta else "unknown"))
     timings = summary.get("step_timings") or {}
     brains = brain_assignments(data)
     contained = contained_brain_kinds(data)
+    contained_set = set(contained)
     brain_rows = brain_summary_rows(data)
     qa_rounds = normalize_qa_rounds(summary.get("qa_rounds"))
     plan_s = timings.get("plan_s")
     planning = planning_summary(summary)
+    origin = report_origin_ms(data)
 
-    def card(key: str, value: str) -> str:
-        return f'<div class="card"><div class="k">{_esc(key)}</div><div class="v">{value}</div></div>'
+    def badge(agent: str) -> str:
+        brain = brains.get(agent)
+        return _badge(agent, agents, brain, bool(brain) and brain in contained_set)
 
+    def card(key: str, value: str, extra_class: str = "") -> str:
+        extra = f" {extra_class}" if extra_class else ""
+        return f'<div class="card{extra}"><div class="k">{_esc(key)}</div><div class="v">{value}</div></div>'
+
+    cost_html = "-"
+    if cost:
+        minutes = f"{cost.sandbox_minutes:.1f} sandbox-min"
+        cost_html = f'{_esc(approx_usd(cost.usd))}<div class="sub">{_esc(minutes)}</div>'
+    # Order and widths fill whole rows of the 6- and 4-column grids: two wide cards per six slots.
+    no_app = "" if app_url else "wide"
     cards = [
-        card("Status", _esc(status)),
+        card("Status", f'<span class="pill status {_STATUS_PILLS.get(status, "working")}">{_esc(status)}</span>', no_app),
+        card("Tests", tests_html, "wide"),
+        card("Time", _esc(f"{duration:.0f}s") if duration is not None else "-"),
         card("Elves", str(elves)),
         card("Sandboxes", _esc(summary.get("sandboxes_used", elves + 1))),
-        card("Time", _esc(f"{duration:.0f}s") if duration is not None else "-"),
         card("Planning", _esc(f"{plan_s:.0f}s") if isinstance(plan_s, (int, float)) else "-"),
-        card("Tests", tests_html),
-        card("Merge conflicts", _esc(len(summary.get("merge_conflicts", [])))),
+        card("Merge conflicts", _esc(len(summary.get("merge_conflicts", []) or []))),
         card("Repair rounds", _esc(summary.get("heal_rounds", 0))),
-        card("Archil cost (est.)", _esc(approx_usd(cost.usd)) if cost else "-"),
+        card("Archil cost (est.)", cost_html, no_app),
     ]
-    if "plan_s" in timings:
-        cards.insert(4, card("Plan", _esc(f"{timings['plan_s']:.0f}s")))
     if app_url:
         if app_url.startswith(("http://", "https://")):
-            qr_svg = render_svg_qr(app_url)
-            app_value = (
-                f'<a class="app-btn" href="{_esc(app_url)}" target="_blank" rel="noopener noreferrer">'
-                "Open live app &rarr;</a>"
-                f'<span class="app-url">{_esc(app_url)}</span>'
-                + (f'<div class="app-qr">{qr_svg}</div>' if qr_svg else "")
-            )
+            live, availability = app_availability(data)
+            if live:
+                qr_svg = render_svg_qr(app_url)
+                app_value = (
+                    '<div class="app-main">'
+                    f'<a class="app-btn" href="{_esc(app_url)}" target="_blank" rel="noopener noreferrer">'
+                    "Open live app &rarr;</a>"
+                    f'<span class="app-url">{_esc(app_url)}</span>'
+                    f'<span class="app-note">{_esc(availability)}</span>'
+                    "</div>"
+                    + (f'<div class="app-qr" title="Scan to open the app on a phone">{qr_svg}</div>' if qr_svg else "")
+                )
+            else:
+                app_value = (
+                    '<div class="app-main">'
+                    f'<span class="app-url">{_esc(app_url)}</span>'
+                    f'<span class="app-note offline">{_esc(availability)}</span>'
+                    "</div>"
+                )
         else:
             app_value = _esc(app_url)
-        cards.append(card("App", app_value))
+        cards.append(card("App", app_value, "wide app-card"))
 
     out: list[str] = []
     full_task = data.task or (meta.task if meta else data.job_id)
@@ -449,14 +546,22 @@ def render_report_html(
     )
     if contained:
         kinds = ", ".join(contained)
-        notice_body = " ".join(_esc(line) for line in contained_notice_notes(data))
-        out.append(f'<div class="notice-contained"><b>Contained mode: {_esc(kinds)}.</b> {notice_body}</div>')
+        notes = contained_notice_notes(data)
+        notice_body = " ".join(_esc(line) for line in notes[:2])
+        for line in notes[2:]:
+            verdict = "bad" if line.startswith("WARNING") else "ok"
+            notice_body += f' <span class="notice-check {verdict}">{_esc(line)}</span>'
+        out.append(
+            f'<div class="notice-contained" role="note"><b>Contained mode: {_esc(kinds)}.</b> {notice_body}</div>'
+        )
     out.append('<div class="cards">' + "".join(cards) + "</div>")
     if timings:
         spawn_note = f" &middot; spawn {_esc(summary['spawn_mode'])}" if summary.get("spawn_mode") else ""
         out.append(
             '<p class="sub">Steps: '
-            + " &middot; ".join(f"{_esc(k.replace('_s', ''))} {v:.0f}s" for k, v in timings.items())
+            + " &middot; ".join(
+                f"{_esc(k.replace('_s', ''))} {v:.0f}s" for k, v in timings.items() if isinstance(v, (int, float))
+            )
             + spawn_note
             + "</p>"
         )
@@ -479,28 +584,51 @@ def render_report_html(
             )
         out.append("</table>")
 
-    timeline_svg = render_timeline_svg(data, agents)
+    timeline_svg = render_timeline_svg(data, agents, brains)
     if timeline_svg:
-        out.append(f'<h2>Timeline</h2><div class="swimlane">{timeline_svg}</div>')
+        out.append(
+            f'<h2>Timeline</h2><figure class="swimlane">{timeline_svg}<figcaption>Each bar is one tool call an agent '
+            "made through the Elves MCP bridge into its Archil sandbox (hover a bar for details). "
+            "Shaded bands are the run phases.</figcaption></figure>"
+        )
 
     sandbox_by_agent = {u.agent: u for u in meta.sandboxes} if meta and meta.sandboxes else {}
     out.append("<h2>Board</h2><table><tr><th>Agent</th><th>Sandbox</th><th>Status</th><th>Summary</th><th>Owns</th></tr>")
     owns = {t.agent: ", ".join(t.owns) for t in plan.tasks} if plan else {}
     for b in data.board:
         usage = sandbox_by_agent.get(b.agent)
+        owned = owns.get(b.agent, "")
+        owned_html = f"<code>{_esc(owned)}</code>" if owned else '<span class="muted">-</span>'
         if usage and usage.sandbox_id:
             state = "live" if usage.ended_ms is None else "done"
             sandbox_html = f"<code>{_esc(usage.sandbox_id[:12])}</code> <span class=\"muted\">({_esc(state)})</span>"
         else:
             sandbox_html = '<span class="muted">-</span>'
         out.append(
-            f"<tr><td>{_badge(b.agent, agents, brains.get(b.agent))}</td><td>{sandbox_html}</td>"
+            f"<tr><td class=\"nowrap\">{badge(b.agent)}</td><td class=\"nowrap\">{sandbox_html}</td>"
             f"<td><span class=\"pill {_esc(b.status)}\">{_esc(b.status)}</span></td>"
-            f"<td>{_esc(b.summary)}</td><td><code>{_esc(owns.get(b.agent, ''))}</code></td></tr>"
+            f"<td>{_esc(b.summary)}</td><td>{owned_html}</td></tr>"
         )
     if not data.board:
         out.append('<tr><td colspan="5" class="muted">no board entries</td></tr>')
     out.append("</table>")
+
+    sandbox_rows = _sandbox_rows(data, now_ms, badge)
+    if sandbox_rows and cost:
+        out.append(
+            '<h2>Archil sandboxes</h2><table><tr><th>Agent</th><th>Sandbox</th><th>Size</th><th class="num">Ran</th>'
+            '<th class="num">Est. cost</th><th>State</th></tr>'
+        )
+        out.extend(sandbox_rows)
+        total = f"{cost.sandboxes} sandbox{'' if cost.sandboxes == 1 else 'es'} &middot; {cost.sandbox_minutes:.1f} sandbox-min"
+        keep = (
+            f" &middot; keep-alive adds up to {_esc(approx_usd(cost.keep_alive_usd))}" if cost.keep_alive_usd > 0 else ""
+        )
+        out.append(
+            f'<tr class="total"><td colspan="3"><b>Total</b> <span class="muted">{total}{keep}</span></td>'
+            f'<td class="num"><b>{cost.sandbox_minutes:.1f} min</b></td><td class="num"><b>{_esc(approx_usd(cost.usd))}</b></td>'
+            '<td class="muted">estimate, not a bill</td></tr></table>'
+        )
 
     raw_ownership = summary.get("ownership_checks") or []
     ownership_rows = [item for item in raw_ownership if isinstance(item, dict)]
@@ -515,7 +643,7 @@ def render_report_html(
             else:
                 verdict = f'<span class="fail">out-of-scope: {_esc(", ".join(violations))}</span>'
             out.append(
-                f"<tr><td>{_badge(str(row.get('agent', 'elf')), agents, brains.get(str(row.get('agent', ''))))}</td>"
+                f"<tr><td class=\"nowrap\">{badge(str(row.get('agent', 'elf')))}</td>"
                 f"<td><code>{_esc(row.get('branch', ''))}</code></td>"
                 f"<td><code>{_esc(', '.join(touched) if touched else '-')}</code></td>"
                 f"<td><code>{_esc(', '.join(owned) if owned else '-')}</code></td>"
@@ -525,40 +653,57 @@ def render_report_html(
 
     merge_graph = str(summary.get("merge_graph") or "").strip()
     if merge_graph:
-        out.append(f"<h2>Git merge graph</h2><pre>{_esc(merge_graph)}</pre>")
-
-    out.append("<h2>Chat</h2><div class=\"chat\">")
-    for m in data.chat:
-        stamp = datetime.fromtimestamp(m.ts_ms / 1000).strftime("%H:%M:%S")
+        commits_shown, merges_shown = merge_graph_stats(merge_graph)
         out.append(
-            f'<div class="msg"><span class="t">{stamp}</span><span>{_badge(m.agent, agents, brains.get(m.agent))}</span>'
-            f"<span>{_mentions(m.message, agents)}</span></div>"
+            "<h2>Git merge graph</h2>"
+            f'<p class="sub">{commits_shown} commit{"" if commits_shown == 1 else "s"} &middot; '
+            f'{merges_shown} merge{"" if merges_shown == 1 else "s"} on Santa\'s main after integration, '
+            "newest first.</p>"
+            + render_merge_graph_html(merge_graph, agents)
+        )
+
+    out.append('<h2>Chat</h2><div class="chat">')
+    for m in data.chat:
+        stamp = clock_offset(m.ts_ms, origin)
+        iso = utc_iso(m.ts_ms)
+        out.append(
+            f'<div class="msg"><time class="t" datetime="{iso}" title="{iso} (UTC)">{stamp}</time>'
+            f'<span class="who">{badge(m.agent)}</span>'
+            f'<div class="body">{_chat_body(m.message, agents)}</div></div>'
         )
     if not data.chat:
         out.append('<p class="muted">no messages</p>')
     out.append("</div>")
+    if data.chat:
+        out.append('<p class="sub small">Times are minutes:seconds since the job started.</p>')
 
     out.append("<h2>What each agent did</h2>")
-    commits = summary.get("commits_by_agent", {})
+    commits = summary.get("commits_by_agent", {}) or {}
     for agent in agents:
         events = [e for e in data.tool_logs.get(agent, []) if e.tool in _NOTABLE]
-        agent_commits = commits.get(agent, [])
+        agent_commits = commits.get(agent, []) if isinstance(commits, dict) else []
         if not events and not agent_commits:
             continue
+        failed = sum(1 for e in events if not e.ok)
+        failed_html = f', <span class="fail">{failed} failed</span>' if failed else ""
         out.append(
-            f"<details><summary>{_badge(agent, agents, brains.get(agent))} &nbsp;{len(events)} tool calls, {len(agent_commits)} commit(s)</summary>"
+            f"<details><summary>{badge(agent)} &nbsp;{len(events)} tool calls{failed_html}, "
+            f"{len(agent_commits)} commit(s)</summary>"
         )
         if agent_commits:
             out.append("<p><b>Commits</b></p><ul>" + "".join(f"<li><code>{_esc(c)}</code></li>" for c in agent_commits) + "</ul>")
         if events:
-            out.append("<p><b>Tool calls</b></p><table><tr><th>Tool</th><th>What</th><th>ms</th><th></th></tr>")
-            for ev in events[:120]:
+            out.append(
+                '<p><b>Tool calls</b></p><table><tr><th>Tool</th><th>What</th><th class="num">ms</th><th></th></tr>'
+            )
+            for ev in events[:MAX_TOOL_ROWS]:
+                verdict = '<span class="pass">ok</span>' if ev.ok else '<span class="fail">failed</span>'
                 out.append(
-                    f"<tr><td><code>{_esc(ev.tool)}</code></td><td>{_esc(_arg_preview(ev))}</td>"
-                    f"<td>{ev.duration_ms}</td><td>{'<span class=\"pass\">ok</span>' if ev.ok else '<span class=\"fail\">failed</span>'}</td></tr>"
+                    f'<tr><td class="nowrap"><code>{_esc(ev.tool)}</code></td><td>{_esc(_arg_preview(ev))}</td>'
+                    f'<td class="num">{ev.duration_ms}</td><td class="nowrap">{verdict}</td></tr>'
                 )
-            if len(events) > 120:
-                out.append(f'<tr><td colspan="4" class="muted">{len(events) - 120} more not shown</td></tr>')
+            if len(events) > MAX_TOOL_ROWS:
+                out.append(f'<tr><td colspan="4" class="muted">{len(events) - MAX_TOOL_ROWS} more not shown</td></tr>')
             out.append("</table>")
         out.append("</details>")
 
@@ -589,7 +734,7 @@ def render_report_html(
         out.append(f"<p>{_esc(plan.summary)}</p><table><tr><th>Agent</th><th>Task</th><th>Owns</th></tr>")
         for t in plan.tasks:
             out.append(
-                f"<tr><td>{_badge(t.agent, agents, brains.get(t.agent))}</td><td><b>{_esc(t.title)}</b><br>{_esc(t.instructions)}</td>"
+                f"<tr><td class=\"nowrap\">{badge(t.agent)}</td><td><b>{_esc(t.title)}</b><br>{_esc(t.instructions)}</td>"
                 f"<td><code>{_esc(', '.join(t.owns))}</code></td></tr>"
             )
         out.append("</table>")
@@ -609,8 +754,9 @@ def render_report_html(
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="color-scheme" content="light dark">'
         f"{extra_head}<title>{_esc(title_prefix)}: {title}</title><style>{CSS}</style></head>"
-        f'<body><div class="wrap">{banner_html}{"".join(out)}</div></body></html>'
+        f'<body><div class="wrap">{banner_html}<main>{"".join(out)}</main></div></body></html>'
     )
 
 

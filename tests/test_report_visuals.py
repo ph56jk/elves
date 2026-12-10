@@ -130,7 +130,8 @@ def test_reports_and_summary_display_test_counts_swimlane_and_merge_graph(monkey
     html = render_report_html(data)
     md = render_report_markdown(data)
     assert 'class="swimlane-svg"' in html
-    assert "Git merge graph" in html and "9f2c111 (HEAD -&gt; main)" in html
+    assert "Git merge graph" in html and '<span class="gh">9f2c111</span>' in html
+    assert '<span class="gref head">HEAD -&gt; main</span>' in html
     assert "14 passed · 0 failed · 0 skipped" in html
     assert "PASS (14 passed · 0 failed · 0 skipped)" in md
     assert "## Git merge graph" in md and "Merge elf-2" in md
