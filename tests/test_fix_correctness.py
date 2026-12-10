@@ -282,3 +282,27 @@ def test_mock_push_retry_pushes_the_work_a_failed_attempt_committed(tmp_path):
     retry = sh(push)
     assert retry.returncode == 0, retry.stderr
     assert "feat(t1)" in sh("git log --format=%s elf-1", cwd=tmp_path / "remote.git").stdout
+
+
+# ----------------------------------------------------------------------------- 11. a brain is never left running
+@pytest.mark.parametrize("error", [RuntimeError("disk exploded"), KeyboardInterrupt()])
+def test_an_error_while_reading_a_brain_still_stops_its_process(monkeypatch, tmp_path, error):
+    started: list = []
+    real_popen = subprocess.Popen
+
+    def recording_popen(*args, **kwargs):
+        proc = real_popen(*args, **kwargs)
+        started.append(proc)
+        return proc
+
+    def exploding_log(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(brain_runner.subprocess, "Popen", recording_popen)
+    monkeypatch.setattr(brain_runner, "_log_stream_event", exploding_log)
+    script = "import json, time\nprint(json.dumps({'type': 'assistant'}), flush=True)\ntime.sleep(60)\n"
+    spec = BrainSpec(agent="santa", command=[sys.executable, "-c", script], cwd=str(tmp_path), timeout_seconds=60,
+                     env=dict(os.environ))
+    with pytest.raises(type(error)):
+        run_brain(spec, MemDisk(), "job")
+    assert started and started[0].poll() is not None, "the brain process was left running"

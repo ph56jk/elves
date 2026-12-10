@@ -184,42 +184,44 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
         finally:
             lines.put(None)
 
-    threading.Thread(target=pump, daemon=True).start()
-    deadline = start + spec.timeout_seconds
-    done = False
-    while not done:
-        if cancel_event is not None and cancel_event.is_set():
-            result.cancelled = True
-            result.error = "cancelled"
+    try:
+        threading.Thread(target=pump, daemon=True).start()
+        deadline = start + spec.timeout_seconds
+        done = False
+        while not done:
+            if cancel_event is not None and cancel_event.is_set():
+                result.cancelled = True
+                result.error = "cancelled"
+                _stop(proc)
+                break
+            if time.monotonic() > deadline:
+                result.timed_out = True
+                result.error = f"timed out after {spec.timeout_seconds}s"
+                _stop(proc)
+                break
+            try:
+                line = lines.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if line is None:
+                done = True
+                break
+            clean = redact_secrets(line.rstrip("\n"))
+            result.tail = (result.tail + [clean])[-8:]
+            try:
+                event = json.loads(clean)
+            except ValueError:
+                continue
+            if isinstance(event, dict):
+                result.tool_calls += _log_stream_event(disk, job_id, spec.agent, event)
+        if done and proc.poll() is None:
+            try:  # EOF: let the process finish exiting instead of SIGTERM-ing it in that window
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+    finally:  # also on an exception or Ctrl+C (Santa's repair brain runs in the main thread)
+        if proc.poll() is None:
             _stop(proc)
-            break
-        if time.monotonic() > deadline:
-            result.timed_out = True
-            result.error = f"timed out after {spec.timeout_seconds}s"
-            _stop(proc)
-            break
-        try:
-            line = lines.get(timeout=0.5)
-        except queue.Empty:
-            continue
-        if line is None:
-            done = True
-            break
-        clean = redact_secrets(line.rstrip("\n"))
-        result.tail = (result.tail + [clean])[-8:]
-        try:
-            event = json.loads(clean)
-        except ValueError:
-            continue
-        if isinstance(event, dict):
-            result.tool_calls += _log_stream_event(disk, job_id, spec.agent, event)
-    if done and proc.poll() is None:
-        try:  # EOF: let the process finish exiting instead of SIGTERM-ing it in that window
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            pass
-    if proc.poll() is None:
-        _stop(proc)
     result.exit_code = proc.returncode
     result.duration_seconds = round(time.monotonic() - start, 2)
     if result.exit_code not in (0, None) and not result.error:
