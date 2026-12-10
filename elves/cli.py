@@ -21,6 +21,7 @@ from .config import (
     require_archil_key,
     require_disk_id,
 )
+from .hands import hands_command
 from .term import safe_text, terminal_safe
 
 app = typer.Typer(name="elves", no_args_is_help=True, help="Santa's workshop for coding agents.")
@@ -481,3 +482,6 @@ def disk(
         _fail_friendly(exc, "Could not inspect workshop disk")
         return
     console.print(safe_text(tree), soft_wrap=False)  # object keys are file names agents chose
+
+
+app.command(name="hands")(hands_command)

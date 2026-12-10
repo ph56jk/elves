@@ -68,6 +68,22 @@ Runs example tasks one after another through the same pipeline as `elves run`. A
 | `--fail-fast` | off | Stop after the first job that does not end `done`. |
 | `--env-file PATH` | `.env` | The `.env` file to read for configuration. |
 
+## `elves hands [PROMPT]`
+
+Safe-hands mode ([guide](SAFE_HANDS.md)): creates one labelled, TTL-limited Archil sandbox and starts Claude Code interactively with no local tools (`--tools ""`, `--strict-mcp-config`, `--allowedTools "mcp__elves__*"`), so the Elves MCP bridge in that sandbox is its only pair of hands. When Claude Code exits, `/work` is saved as branch `hands-snapshot` in `jobs/<job>/result/repo.bundle` (import it with `elves pull`) and the sandbox is deleted. Needs a terminal and a `claude.ai` login. The exit status is Claude Code's, `130` after Ctrl+C or SIGTERM, and `1` if the sandbox could not be deleted.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `PROMPT` | none | Optional first message for the Claude Code session. |
+| `--print-config` | off | Print the bridge as a standard `mcpServers` JSON block on stdout (no secrets; the bridge reads `--env-file`) for another MCP client, then hold the sandbox until Enter or Ctrl+C. |
+| `--repo URL` | a fresh repository | Git URL cloned into `/work` inside the sandbox (local SSH keys and credential helpers are not available there). Credentials in an HTTPS URL are scrubbed from the stored remote. |
+| `--port PORT` | none | Expose this sandbox port as a public HTTPS URL and tell the model to serve on it. |
+| `--ttl MINUTES` | `120` | Archil deletes the sandbox after this many minutes even if Elves cannot (`1`-`1440`). |
+| `--model MODEL` | Claude Code's default | Claude model for the session (not with `--print-config`). |
+| `--keep` | off | Leave the sandbox running at exit until its TTL (`elves cleanup --job JOB` deletes it sooner). With `--print-config`, return at once instead of holding the sandbox. |
+| `--no-snapshot` | off | Do not save `/work` as a git bundle at exit. |
+| `--env-file PATH` | `.env` | The `.env` file. With `--print-config` it must hold the same `ARCHIL_API_KEY`, `ARCHIL_REGION` and `ELVES_DISK_ID` the command used, because the other client's bridge reads only that file. |
+
 ## `elves watch JOB`
 
 Shows a live view of one job, read only from the shared disk: a header (task, status, phase strip, wave and task-DAG progress, QA status, cost, URLs), one row per agent (brain badge, sandbox id, status, what it is doing now and its latest tool call, with calls still running marked), and the latest chat messages. At 140 columns or more the board adds task, summary and call-count columns; at 80 columns it stays compact, and with many agents it folds finished rows into one line so the frame fits the terminal (19 elves fit in 24 rows). Colours keep 3:1 contrast on light and dark terminals, and the status glyphs fall back to ASCII on legacy encodings.

@@ -18,6 +18,7 @@ Built for the Archil Holiday Hackathon (Dec 2026).
 - [CLI reference](docs/CLI.md) (every command, option, and default)
 - [Multi-brain support](docs/BRAINS.md)
 - [Security model](docs/SECURITY.md)
+- [Safe hands mode](docs/SAFE_HANDS.md) (`elves hands`: interactive Claude Code whose only tools run in one Archil sandbox)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Demo guide](docs/DEMO.md)
 - [Video script and recording guide](docs/VIDEO.md)
