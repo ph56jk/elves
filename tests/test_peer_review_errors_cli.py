@@ -253,10 +253,6 @@ def test_unknown_exception_falls_back_to_type_and_non_ascii_message_unchanged():
     assert hint is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="format_friendly_error ignores actionable exception causes attached with raise ... from ...",
-)
 def test_exception_chain_uses_actionable_root_cause_for_hint():
     cause = ConfigError("ELVES_DISK_ID is not set. Run `elves init` to create the workshop disk.")
     try:

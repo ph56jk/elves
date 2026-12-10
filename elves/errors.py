@@ -193,12 +193,7 @@ def _format_os_error(exc: OSError) -> tuple[str, str | None]:
     return _finish(_with_detail(prefix, detail), _NETWORK_HINT)
 
 
-def format_friendly_error(exc: BaseException) -> tuple[str, str | None]:
-    """Return ``(message, hint)`` for ``exc``; the hint is ``None`` when no fix is known.
-
-    Messages are single-line, secret-redacted, and at most 400 characters. ``KeyboardInterrupt``
-    deliberately has no friendly mapping so interrupt handling remains the caller's job.
-    """
+def _format_actionable_error(exc: BaseException) -> tuple[str, str | None] | None:
     if isinstance(exc, FileNotFoundError) and _is_missing_claude(exc):
         return _finish(
             "Claude Code (`claude`) was not found on PATH.",
@@ -214,4 +209,27 @@ def format_friendly_error(exc: BaseException) -> tuple[str, str | None]:
         return _format_orchestrator_error(exc)
     if isinstance(exc, (ConnectionError, TimeoutError, OSError)):
         return _format_os_error(exc)
+    return None
+
+
+def format_friendly_error(exc: BaseException) -> tuple[str, str | None]:
+    """Return ``(message, hint)`` for ``exc``; the hint is ``None`` when no fix is known.
+
+    Messages are single-line, secret-redacted, and at most 400 characters. ``KeyboardInterrupt``
+    deliberately has no friendly mapping so interrupt handling remains the caller's job. When an
+    otherwise unknown exception was raised from an actionable cause, the cause's mapping is used.
+    """
+    actionable = _format_actionable_error(exc)
+    if actionable is not None:
+        return actionable
+
+    if not isinstance(exc, KeyboardInterrupt):
+        seen: set[int] = {id(exc)}
+        cause = exc.__cause__
+        while cause is not None and id(cause) not in seen:
+            seen.add(id(cause))
+            actionable = _format_actionable_error(cause)
+            if actionable is not None:
+                return actionable
+            cause = cause.__cause__
     return _finish(f"{type(exc).__name__}: {_detail(exc)}")
