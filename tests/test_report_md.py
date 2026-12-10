@@ -1,0 +1,253 @@
+import re
+from datetime import datetime
+
+from elves.models import BoardEntry, ChatMessage, JobMetadata, LogEvent, TaskSpec, WorkshopPlan
+from elves.report import ReportData
+from elves.report_md import render_report_markdown
+
+PLAN = WorkshopPlan(
+    summary="Secret Santa app",
+    contract="# Contract\nPOST /api/groups -> 201 {id}\nRun `npm test` before committing.",
+    tasks=[
+        TaskSpec(id="api", agent="elf-1", title="API", instructions="Do the api", owns=["server.js"]),
+        TaskSpec(id="ui", agent="elf-2", title="UI", instructions="Do the ui", owns=["public/"]),
+    ],
+)
+
+SECTIONS = (
+    "## Stats", "## Step timings", "## Board", "## Chat timeline", "## What each agent did", "## Plan and contract"
+)
+
+
+def data(**over):
+    base = dict(
+        job_id="20261210-0900Z-demo",
+        task="Build Secret Santa",
+        meta=JobMetadata(
+            job_id="20261210-0900Z-demo",
+            task="Build Secret Santa",
+            created_at="2026-12-10T09:00:00+00:00",
+            status="done",
+            mode="claude",
+            app_url="https://app.example",
+        ),
+        plan=PLAN,
+        summary={
+            "status": "done",
+            "tests_passed": True,
+            "duration_seconds": 321,
+            "app_url": "https://app.example",
+            "sandboxes_used": 4,
+            "merge_conflicts": ["elf-2"],
+            "heal_rounds": 1,
+            "step_timings": {"init_s": 5.0, "work_s": 200.0},
+            "commits_by_agent": {"elf-1": ["abc1234 feat: api"], "santa": ["def5678 Merge elf-1"]},
+        },
+        board=[
+            BoardEntry(agent="elf-1", status="done", summary="api done"),
+            BoardEntry(agent="elf-2", status="blocked", summary="waiting"),
+            BoardEntry(agent="santa", status="done", summary="live"),
+        ],
+        chat=[
+            ChatMessage(ts_ms=1_700_000_000_000, agent="santa", message="@elf-1 takes api; @elf-2 takes ui"),
+            ChatMessage(ts_ms=1_700_000_001_000, agent="elf-1", message="@elf-2 the list is ready"),
+        ],
+        tool_logs={
+            "elf-1": [
+                LogEvent(ts_ms=1, agent="elf-1", tool="bash", args={"command": "npm test"}, duration_ms=900),
+                LogEvent(ts_ms=2, agent="elf-1", tool="write_file", args={"path": "server.js"}, duration_ms=300),
+                LogEvent(ts_ms=3, agent="elf-1", tool="edit_file", args={"path": "server.js"}, duration_ms=250),
+                LogEvent(ts_ms=4, agent="elf-1", tool="read_file", args={"path": "server.js"}, duration_ms=100),
+                LogEvent(ts_ms=5, agent="elf-1", tool="grep", args={"pattern": "route"}, duration_ms=80),
+                LogEvent(ts_ms=6, agent="elf-1", tool="list_files", args={"path": "."}, duration_ms=40),
+                LogEvent(ts_ms=7, agent="elf-1", tool="bash", args={"command": "boom"}, ok=False),
+            ]
+        },
+    )
+    base.update(over)
+    return ReportData(**base)
+
+
+def test_empty_job_has_sections_stats_and_placeholders():
+    md = render_report_markdown(ReportData(job_id="j1"))
+
+    assert md.startswith("# j1\n")
+    for heading in SECTIONS:
+        assert heading in md
+    assert "| Status | unknown |" in md
+    assert "| Elves | 0 |" in md
+    assert "| Time | - |" in md
+    assert "| Tests | - |" in md
+    assert "| Merge conflicts | 0 |" in md
+    assert "| Repair rounds | 0 |" in md
+    assert "| App URL |" not in md
+    assert "no step timings recorded" in md
+    assert "no board entries" in md
+    assert "no messages" in md
+    assert "no notable agent activity" in md
+    assert "no plan stored" in md
+    assert md.endswith("\n")
+
+
+def test_full_job_renders_stats_timings_board_chat_agents_plan_and_contract():
+    md = render_report_markdown(data())
+
+    assert md.startswith("# Build Secret Santa\n")
+    assert "Job 20261210-0900Z-demo · mode claude · 2026-12-10T09:00:00+00:00" in md
+    for row in (
+        "| Status | done |",
+        "| Elves | 2 |",
+        "| Sandboxes | 4 |",
+        "| Time | 321s |",
+        "| Tests | PASS |",
+        "| Merge conflicts | 1 |",
+        "| Repair rounds | 1 |",
+        "| App URL | https://app.example |",
+    ):
+        assert row in md, row
+
+    assert "init 5s" in md
+    assert "work 200s" in md
+    assert "| elf-1 | done | api done | server.js |" in md
+    assert "| elf-2 | blocked | waiting | public/ |" in md
+
+    first_stamp = datetime.fromtimestamp(1_700_000_000_000 / 1000).strftime("%H:%M:%S")
+    second_stamp = datetime.fromtimestamp(1_700_000_001_000 / 1000).strftime("%H:%M:%S")
+    assert f"| {first_stamp} | santa | @elf-1 takes api; @elf-2 takes ui |" in md
+    assert f"| {second_stamp} | elf-1 | @elf-2 the list is ready |" in md
+
+    assert "### elf-1" in md
+    assert "### santa" in md
+    assert "- abc1234 feat: api" in md
+    assert "- def5678 Merge elf-1" in md
+    for row in (
+        "| bash | npm test | 900 | ok |",
+        "| write_file | server.js | 300 | ok |",
+        "| edit_file | server.js | 250 | ok |",
+        "| read_file | server.js | 100 | ok |",
+        "| grep | route | 80 | ok |",
+        "| bash | boom | 0 | failed |",
+    ):
+        assert row in md, row
+    assert "list_files" not in md
+
+    assert "| elf-1 | API | Do the api | server.js |" in md
+    assert "| elf-2 | UI | Do the ui | public/ |" in md
+    assert "| npm install | npm test | npm start | 3000 |" in md
+    assert "### CONTRACT.md" in md
+    assert "# Contract\nPOST /api/groups -> 201 {id}\nRun `npm test` before committing." in md
+
+    section_positions = [md.index(heading) for heading in SECTIONS]
+    assert section_positions == sorted(section_positions)
+
+
+def test_table_cells_escape_pipes_backticks_and_newlines_and_keep_mentions_plain():
+    tricky_plan = WorkshopPlan(
+        summary="Plan summary",
+        contract="# Contract",
+        tasks=[
+            TaskSpec(
+                id="api",
+                agent="elf-1",
+                title="API | service",
+                instructions="use pipes | carefully\nthen deploy",
+                owns=["server.js", "api|routes.js"],
+            )
+        ],
+    )
+    report = ReportData(
+        job_id="escape",
+        task="Escape tricky text",
+        plan=tricky_plan,
+        board=[BoardEntry(agent="elf-1", status="done", summary="api | done\nsecond line")],
+        chat=[
+            ChatMessage(
+                ts_ms=1_700_000_000_000,
+                agent="santa",
+                message="@elf-1 run `npm test | deploy`\nthen | tell @elf-2",
+            )
+        ],
+    )
+
+    md = render_report_markdown(report)
+    chat_row = next(line for line in md.splitlines() if "@elf-1 run" in line)
+
+    assert "@elf-1" in chat_row and "@elf-2" in chat_row
+    assert "<span" not in md and "chip" not in md
+    assert "\\`npm test \\| deploy\\`<br>then \\| tell @elf-2" in chat_row
+    assert "api \\| done<br>second line" in md
+    assert "API \\| service" in md
+    assert "use pipes \\| carefully<br>then deploy" in md
+    assert "server.js, api\\|routes.js" in md
+    for line in md.splitlines():
+        if "api \\| done" in line or "@elf-1 run" in line:
+            assert line.startswith("| ") and line.endswith(" |")
+
+
+def test_app_url_row_is_present_only_for_http_urls():
+    for url in (None, "", "javascript:alert(1)", "ftp://files.example"):
+        summary = {"status": "done"}
+        if url is not None:
+            summary["app_url"] = url
+        md = render_report_markdown(data(meta=None, summary=summary))
+        assert "| App URL |" not in md, url
+
+    for url in ("http://localhost:3000", "https://app.example"):
+        md = render_report_markdown(data(meta=None, summary={"status": "done", "app_url": url}))
+        assert f"| App URL | {url} |" in md
+
+
+def test_tool_calls_are_limited_to_forty_and_non_notable_tools_are_omitted():
+    events = [
+        LogEvent(ts_ms=i, agent="elf-1", tool="bash", args={"command": f"cmd-{i}"}, duration_ms=i)
+        for i in range(45)
+    ]
+    events.extend(
+        [
+            LogEvent(ts_ms=100, agent="elf-1", tool="list_files", args={"path": "."}),
+            LogEvent(ts_ms=101, agent="elf-1", tool="chat_say", args={"message": "hello"}),
+        ]
+    )
+
+    md = render_report_markdown(data(tool_logs={"elf-1": events}))
+    command_rows = [line for line in md.splitlines() if line.startswith("| bash | cmd-")]
+
+    assert len(command_rows) == 40
+    assert "| bash | cmd-0 | 0 | ok |" in md
+    assert "| bash | cmd-39 | 39 | ok |" in md
+    assert "| bash | cmd-40 |" not in md
+    assert "5 more notable tool calls not shown" in md
+    assert "list_files" not in md
+    assert "chat_say" not in md
+
+
+def test_tool_argument_preview_is_single_line_and_capped():
+    command = "echo start\n" + "x" * 180
+    report = data(tool_logs={"elf-1": [LogEvent(ts_ms=1, agent="elf-1", tool="bash", args={"command": command})]})
+
+    md = render_report_markdown(report)
+    row = next(line for line in md.splitlines() if line.startswith("| bash | echo start"))
+    preview = row.split("|")[2].strip()
+
+    assert "\n" not in preview
+    assert len(preview) == 110
+    assert preview.startswith("echo start ")
+
+
+def test_contract_fence_is_longer_than_any_backtick_run_inside_the_contract():
+    contract = "Before `tick`\n```python\nprint('x')\n```\nAfter ```` run"
+    longest_run = max(len(match.group(0)) for match in re.finditer(r"`+", contract))
+    plan = WorkshopPlan(summary="Nested fences", contract=contract, tasks=[])
+
+    md = render_report_markdown(data(plan=plan))
+    fence = "`" * (longest_run + 1)
+
+    assert len(fence) > longest_run
+    assert f"{fence}\n{contract}\n{fence}" in md
+
+
+def test_error_is_included_in_a_safe_fenced_block():
+    md = render_report_markdown(data(summary={"status": "failed", "error": "boom ```\noh no"}))
+
+    assert "## Error" in md
+    assert "````\nboom ```\noh no\n````" in md

@@ -1,0 +1,187 @@
+"""``result/report.md``: a Markdown twin of the self-contained HTML job report."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Any
+
+from .models import LogEvent
+from .report import ReportData
+
+_NOTABLE_MARKDOWN_TOOLS = {"bash", "write_file", "edit_file", "read_file", "grep"}
+_MAX_TOOL_EVENTS_PER_AGENT = 40
+_INLINE_SPECIALS = re.compile(r"([\\`*\[\]<>&#])")
+_UNDERSCORE_EDGE = re.compile(r"(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])")
+_BACKTICK_RUN = re.compile(r"`+")
+
+
+def _escape_inline(value: Any) -> str:
+    """Escape inline Markdown punctuation so user text stays literal."""
+    escaped = _INLINE_SPECIALS.sub(r"\\\1", str(value))
+    return _UNDERSCORE_EDGE.sub(r"\\\g<0>", escaped)
+
+
+def _multiline(value: Any) -> str:
+    """Escape inline Markdown and represent line breaks without creating new source lines."""
+    return _escape_inline(value).replace("\r\n", "<br>").replace("\n", "<br>").replace("\r", "<br>")
+
+
+def _cell(value: Any) -> str:
+    """Escape text for a GitHub-flavored Markdown table cell."""
+    return _multiline(value).replace("|", "\\|")
+
+
+def _table(headers: list[str], rows: list[list[Any]]) -> list[str]:
+    lines = [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join("---" for _ in headers) + " |",
+    ]
+    lines.extend("| " + " | ".join(_cell(value) for value in row) + " |" for row in rows)
+    return lines
+
+
+def _arg_preview(ev: LogEvent) -> str:
+    for key in ("command", "path", "pattern", "message", "status"):
+        if key in ev.args:
+            return str(ev.args[key]).replace("\n", " ")[:110]
+    return ""
+
+
+def _fenced_block(text: str) -> str:
+    longest = max((len(match.group(0)) for match in _BACKTICK_RUN.finditer(text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    ending = "" if text.endswith("\n") else "\n"
+    return f"{fence}\n{text}{ending}{fence}"
+
+
+def render_report_markdown(data: ReportData) -> str:
+    """Render a job report as Markdown using the same data and fallbacks as the HTML report."""
+    meta, plan, summary = data.meta, data.plan, data.summary
+    commits_by_agent = summary.get("commits_by_agent", {}) or {}
+    agents = sorted(
+        {b.agent for b in data.board}
+        | {m.agent for m in data.chat}
+        | set(data.tool_logs)
+        | ({t.agent for t in plan.tasks} if plan else set())
+        | set(commits_by_agent)
+        | {"santa"}
+    )
+    tests = summary.get("tests_passed", meta.tests_passed if meta else None)
+    tests_text = "PASS" if tests else "FAIL" if tests is False else "-"
+    elves = len([a for a in agents if a != "santa"])
+    duration = summary.get("duration_seconds") or (meta.duration_seconds if meta else None)
+    app_url = summary.get("app_url") or (meta.app_url if meta else None)
+    status = summary.get("status") or (meta.status if meta else "unknown")
+    timings = summary.get("step_timings") or {}
+
+    lines: list[str] = [f"# {_multiline(data.task or (meta.task if meta else data.job_id))}", ""]
+    job_bits = [f"Job {_multiline(data.job_id)}"]
+    if meta:
+        job_bits.append(f"mode {_multiline(meta.mode)}")
+        if meta.created_at:
+            job_bits.append(_multiline(meta.created_at))
+    lines.extend([" · ".join(job_bits), ""])
+
+    stats_rows: list[list[Any]] = [
+        ["Status", status],
+        ["Elves", elves],
+        ["Sandboxes", summary.get("sandboxes_used", elves + 1)],
+        ["Time", f"{duration:.0f}s" if duration else "-"],
+        ["Tests", tests_text],
+        ["Merge conflicts", len(summary.get("merge_conflicts", []) or [])],
+        ["Repair rounds", summary.get("heal_rounds", 0)],
+    ]
+    if app_url and str(app_url).startswith("http"):
+        stats_rows.append(["App URL", app_url])
+    lines.extend(["## Stats", ""])
+    lines.extend(_table(["Metric", "Value"], stats_rows))
+    lines.append("")
+
+    lines.extend(["## Step timings", ""])
+    if timings:
+        lines.append(" · ".join(f"{key.replace('_s', '')} {value:.0f}s" for key, value in timings.items()))
+    else:
+        lines.append("no step timings recorded")
+    lines.append("")
+
+    lines.extend(["## Board", ""])
+    owns = {t.agent: ", ".join(t.owns) for t in plan.tasks} if plan else {}
+    if data.board:
+        lines.extend(
+            _table(
+                ["Agent", "Status", "Summary", "Owns"],
+                [[entry.agent, entry.status, entry.summary, owns.get(entry.agent, "")] for entry in data.board],
+            )
+        )
+    else:
+        lines.append("no board entries")
+    lines.append("")
+
+    lines.extend(["## Chat timeline", ""])
+    if data.chat:
+        lines.extend(
+            _table(
+                ["Time", "Agent", "Message"],
+                [
+                    [datetime.fromtimestamp(message.ts_ms / 1000).strftime("%H:%M:%S"), message.agent, message.message]
+                    for message in data.chat
+                ],
+            )
+        )
+    else:
+        lines.append("no messages")
+    lines.append("")
+
+    lines.extend(["## What each agent did", ""])
+    any_activity = False
+    for agent in agents:
+        events = [e for e in data.tool_logs.get(agent, []) if e.tool in _NOTABLE_MARKDOWN_TOOLS]
+        agent_commits = commits_by_agent.get(agent, [])
+        if not events and not agent_commits:
+            continue
+        any_activity = True
+        lines.extend([f"### {_multiline(agent)}", ""])
+        if agent_commits:
+            lines.extend(["**Commits**", ""])
+            lines.extend(f"- {_multiline(commit)}" for commit in agent_commits)
+            lines.append("")
+        if events:
+            lines.extend(["**Tool calls**", ""])
+            lines.extend(
+                _table(
+                    ["Tool", "What", "ms", "Result"],
+                    [
+                        [ev.tool, _arg_preview(ev), ev.duration_ms, "ok" if ev.ok else "failed"]
+                        for ev in events[:_MAX_TOOL_EVENTS_PER_AGENT]
+                    ],
+                )
+            )
+            if len(events) > _MAX_TOOL_EVENTS_PER_AGENT:
+                lines.extend(["", f"{len(events) - _MAX_TOOL_EVENTS_PER_AGENT} more notable tool calls not shown"])
+            lines.append("")
+    if not any_activity:
+        lines.extend(["no notable agent activity", ""])
+
+    lines.extend(["## Plan and contract", ""])
+    if plan:
+        lines.extend([_multiline(plan.summary), ""])
+        task_rows = [[task.agent, task.title, task.instructions, ", ".join(task.owns)] for task in plan.tasks]
+        lines.extend(_table(["Agent", "Task", "Instructions", "Owned files"], task_rows))
+        lines.append("")
+        integration = plan.integration
+        lines.extend(["**Integration**", ""])
+        lines.extend(
+            _table(
+                ["Install", "Test", "Start", "Port"],
+                [[integration.install, integration.test, integration.start, integration.port]],
+            )
+        )
+        lines.extend(["", "### CONTRACT.md", "", _fenced_block(plan.contract), ""])
+    else:
+        lines.extend(["no plan stored", ""])
+
+    if summary.get("error"):
+        lines.extend(["## Error", "", _fenced_block(str(summary["error"])), ""])
+
+    return "\n".join(lines).rstrip() + "\n"
