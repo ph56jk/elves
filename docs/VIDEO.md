@@ -1,6 +1,6 @@
 # Demo video, X posts and YouTube text
 
-This file is the final shot list and posting copy for the Archil Holiday Hackathon submission. [DEMO.md](DEMO.md) is the general recording guide; this file is what to film, say and post. Every claim here was checked against the code, and `tests/test_video_doc.py` keeps the post lengths, chapter times, script timings and quoted commands honest.
+This file is the final shot list and posting copy for the Archil Holiday Hackathon submission. [DEMO.md](DEMO.md) is the general recording guide; this file is what to film, say and post. Reproducible production assets synced with Runs `#8–#10` (`demo.tape`, `shot-list.md`, `subtitles.srt`, `thumbnail.svg`, `x-posts.md`) live in [docs/video/](video/shot-list.md). Every claim here was checked against the code, and `tests/test_video_doc.py` keeps the post lengths, chapter times, script timings and quoted commands honest.
 
 ## Before recording
 

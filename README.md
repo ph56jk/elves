@@ -2,9 +2,9 @@
 
 > Santa's workshop for coding agents: brains on your laptop, hands in Archil sandboxes, one shared workbench.
 
-**Video:** `VIDEO_URL_HERE` ([recording script](docs/VIDEO.md)) · [Benchmark results (51/51 checks)](docs/RESULTS.md) · [Secret Santa report](docs/demo-run/report.md) · [North Pole 6-elf report](docs/demo-run/north-pole-report.md) · [Project page](docs/index.html) · [MIT](LICENSE)
+**Video:** `VIDEO_URL_HERE` ([recording script](docs/VIDEO.md) · [video kit](docs/video/shot-list.md)) · [Benchmark results (51/51 checks)](docs/RESULTS.md) · [FAQ](docs/FAQ.md) · [Submission checklist](SUBMISSION.md) · [Project page](docs/index.html) · [MIT](LICENSE)
 
-> **Verified live on Archil (10/10 runs `done`, Dec 10 2026):** `sandbox.fork()` clones Santa into 3–6 parallel elf sandboxes in **8.8 s** · cross-elf soft handoffs execute distinct elves in **1 parallel wave** · **109/109 `node:test` passed** and **51/51 live HTTP acceptance checks** (`11/11` Secret Santa in `301s`, `16/16` Todo API in `238s`, `24/24` 8-package North Pole in `922s`) · **0 merge conflicts**, **0 repair rounds**, **0 host files written** across all `claude` (`isolated`) + `codex` (`contained`) runs.
+> **Verified live on Archil (10/10 runs `done`, Dec 10 2026):** `sandbox.fork()` clones Santa into 3–6 parallel elf sandboxes in **8.8 s** · cross-elf soft handoffs execute distinct elves in **1 parallel wave** · **109/109 `node:test` passed** and **51/51 live HTTP acceptance checks** (`11/11` Secret Santa in `301s`, `16/16` Todo API in `238s`, `24/24` 8-package North Pole in `922s`) · **0 merge conflicts**, **0 repair rounds**, **0 host files written** across `claude` + `codex` runs (historical Runs `#2–#10` recorded `contained_dir_clean=true` before `codex` achieved live-verified `isolated` via `model_catalog_json` in `elves doctor --brains codex`; post-Run-`#10` additions—`--repo` hardening, `--issue`, Windows/macOS portability, and Hypothesis fuzz fixes—are **verified offline**).
 
 ```bash
 uv sync && cp .env.example .env   # add ARCHIL_API_KEY
@@ -21,18 +21,22 @@ Built for the Archil Holiday Hackathon (Dec 2026).
 
 ## Documentation
 
+- [FAQ for judges and reviewers](docs/FAQ.md)
+- [Hackathon submission checklist](SUBMISSION.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [CLI reference](docs/CLI.md) (every command, option, and default)
 - [Multi-brain support](docs/BRAINS.md)
 - [Security model](docs/SECURITY.md)
+- [Working with existing repositories (`--repo`)](docs/EXISTING_REPOS.md) (verified offline)
+- [Platforms: Linux, macOS, and Windows](docs/PLATFORMS.md) (Linux verified live; Windows/macOS verified offline)
 - [Safe hands mode](docs/SAFE_HANDS.md) (`elves hands`: interactive Claude Code whose only tools run in one Archil sandbox)
 - [Live benchmark results](docs/RESULTS.md) (`elves bench`: recorded timings, tests, QA, and acceptance checks)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Demo guide](docs/DEMO.md)
-- [Video script and recording guide](docs/VIDEO.md)
+- [Video script](docs/VIDEO.md) & [production kit](docs/video/shot-list.md) (VHS tape, SRT, SVG thumbnail, X posts)
 - [Archil and MCP notes](docs/ARCHIL_NOTES.md)
 - [Hardening log, pre-hardening review & fixes](docs/HARDENING_LOG.md) (with current status per finding)
-- [Example task files](examples/) (use them with `--task-file`, including [examples/secret-santa.md](examples/secret-santa.md), [examples/todo-api.md](examples/todo-api.md), and [examples/north-pole.md](examples/north-pole.md))
+- [Example task files](examples/) (use them with `--task-file`, including [examples/secret-santa.md](examples/secret-santa.md), [examples/todo-api.md](examples/todo-api.md), [examples/north-pole.md](examples/north-pole.md), and [examples/existing-repo.md](examples/existing-repo.md))
 
 ## Why Elves exists
 
@@ -174,7 +178,7 @@ Do not paste personal secrets into tasks, repositories, chat, or code. Reports c
 
 ### Prerequisites
 
-- macOS or Linux (Windows is untested), with `bash` for `demo.sh`
+- Linux (verified live), macOS (POSIX compatible), or Windows (hardened & verified offline; see [docs/PLATFORMS.md](docs/PLATFORMS.md)), with `bash` for `demo.sh` (or direct `uv run elves` commands in PowerShell)
 - Python 3.12 or 3.13 (the package declares `>=3.12,<3.14`)
 - `uv`
 - an Archil account and `ARCHIL_API_KEY`

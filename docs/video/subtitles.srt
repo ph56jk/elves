@@ -1,0 +1,43 @@
+1
+00:00:00,000 --> 00:00:05,000
+One command. Three AI agents built and shipped this live app in Archil sandboxes.
+
+2
+00:00:05,000 --> 00:00:15,000
+This is Elves: brains think on your laptop while every command, install, test, and server runs inside Archil.
+
+3
+00:00:15,000 --> 00:00:27,000
+Elves doctor verifies zero local tools for Claude and Codex. One command starts Santa's sandbox and shared disk.
+
+4
+00:00:27,000 --> 00:00:40,000
+Santa plans the contract in 33 seconds, then forks its warm sandbox into three parallel elf boxes in 8.8 seconds.
+
+5
+00:00:40,000 --> 00:01:00,000
+All three elves build in parallel in wave one, sharing one git remote and chat on the Archil disk.
+
+6
+00:01:00,000 --> 00:01:20,000
+Santa merges with zero conflicts. 30 tests pass, followed by 65 live QA checks and 11 HTTP acceptance checks.
+
+7
+00:01:20,000 --> 00:01:42,000
+Scaled to six Claude and Codex elves: eight work packages, 22 commits, 51 tests, 24 HTTP checks, zero conflicts for $0.31.
+
+8
+00:01:42,000 --> 00:02:05,000
+Secret Santa finished in 301 seconds for about five cents of Archil compute. Scan the terminal QR to test live.
+
+9
+00:02:05,000 --> 00:02:28,000
+Every run publishes a 7-day HTML report on Archil, and elves pull exports code locally with git hooks disabled.
+
+10
+00:02:28,000 --> 00:02:42,000
+Sandboxes delete automatically after the job, leaving zero running boxes and zero agent-executed host files.
+
+11
+00:02:42,000 --> 00:02:52,000
+Elves: Santa's workshop for coding agents on Archil. Links and code are in the description below.
