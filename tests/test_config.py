@@ -84,6 +84,59 @@ def test_load_settings_treats_blank_effort_as_unset(tmp_path, monkeypatch, var):
     assert settings.elves_elf_effort == "medium"
 
 
+
+def test_capacity_settings_default_and_appear_in_repr(tmp_path, monkeypatch):
+    monkeypatch.delenv("ELVES_MAX_BRAINS", raising=False)
+    monkeypatch.delenv("ELVES_STALL_TIMEOUT", raising=False)
+
+    settings = load_settings(tmp_path / "missing.env")
+
+    assert settings.elves_max_brains == 8
+    assert settings.elves_stall_timeout_seconds == 300
+    assert "elves_max_brains=8" in repr(settings)
+    assert "elves_stall_timeout_seconds=300" in repr(settings)
+
+
+def test_load_settings_reads_capacity_overrides(tmp_path, monkeypatch):
+    monkeypatch.delenv("ELVES_MAX_BRAINS", raising=False)
+    monkeypatch.delenv("ELVES_STALL_TIMEOUT", raising=False)
+    env = tmp_path / ".env"
+    env.write_text("ELVES_MAX_BRAINS=3\nELVES_STALL_TIMEOUT=45\n", encoding="utf-8")
+
+    settings = load_settings(env)
+
+    assert settings.elves_max_brains == 3
+    assert settings.elves_stall_timeout_seconds == 45
+
+
+@pytest.mark.parametrize(
+    ("var", "value"),
+    (
+        ("ELVES_MAX_BRAINS", "0"),
+        ("ELVES_MAX_BRAINS", "many"),
+        ("ELVES_STALL_TIMEOUT", "29"),
+        ("ELVES_STALL_TIMEOUT", "soon"),
+    ),
+)
+def test_load_settings_rejects_invalid_capacity_values(tmp_path, monkeypatch, var, value):
+    monkeypatch.delenv("ELVES_MAX_BRAINS", raising=False)
+    monkeypatch.delenv("ELVES_STALL_TIMEOUT", raising=False)
+    monkeypatch.setenv(var, value)
+
+    with pytest.raises(ConfigError, match=var):
+        load_settings(tmp_path / "missing.env")
+
+
+def test_load_settings_accepts_capacity_lower_bounds(tmp_path, monkeypatch):
+    monkeypatch.setenv("ELVES_MAX_BRAINS", " 1 ")
+    monkeypatch.setenv("ELVES_STALL_TIMEOUT", " 30 ")
+
+    settings = load_settings(tmp_path / "missing.env")
+
+    assert settings.elves_max_brains == 1
+    assert settings.elves_stall_timeout_seconds == 30
+
+
 def test_require_helpers():
     with pytest.raises(ConfigError):
         require_archil_key(Settings())

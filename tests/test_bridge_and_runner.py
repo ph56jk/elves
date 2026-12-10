@@ -9,6 +9,8 @@ import os
 import stat
 import subprocess
 import sys
+import time
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,7 +18,7 @@ import pytest
 
 from elves import archil_client, brain_runner
 from elves.archil_client import exec_with_retry
-from elves.brain_runner import BrainSpec, clean_claude_env, claude_login_method, run_brain
+from elves.brain_runner import BrainSpec, clean_claude_env, claude_login_method, run_brain, run_brains_parallel
 from elves.bridge import BridgeCore, resolve_sandbox_path
 from elves.config import update_env_disk_id
 
@@ -138,6 +140,129 @@ def test_brain_output_with_invalid_utf8_does_not_turn_into_a_timeout(tmp_path):
     result = run_brain(spec, MemDisk(), "review-job")
     assert not result.timed_out
     assert result.exit_code == 0
+
+
+@dataclass
+class ParsedToolEvent:
+    kind: str
+    name: str
+    args: dict[str, object]
+
+
+def test_stall_timeout_terminates_a_brain_without_tool_calls(tmp_path):
+    script = "import time\ntime.sleep(10)\n"
+    spec = BrainSpec(
+        agent="elf-review",
+        command=[sys.executable, "-c", script],
+        cwd=str(tmp_path),
+        timeout_seconds=10,
+        env={},
+        brain_kind="mock",
+        stall_timeout_seconds=0.2,
+    )
+
+    result = run_brain(spec, MemDisk(), "review-job")
+
+    assert result.stalled
+    assert not result.ok
+    assert result.brain_kind == "mock"
+    assert result.error == "stalled: no tool calls for 0.2s"
+    assert result.duration_seconds < 5
+
+
+def test_default_rate_limit_detection_marks_zero_exit_output_as_not_ok(tmp_path):
+    script = "print('Error 429: usage limit reached')\n"
+    spec = BrainSpec(
+        agent="elf-review",
+        command=[sys.executable, "-c", script],
+        cwd=str(tmp_path),
+        timeout_seconds=5,
+        env={},
+    )
+
+    result = run_brain(spec, MemDisk(), "review-job")
+
+    assert result.exit_code == 0
+    assert result.rate_limited
+    assert result.rate_limit_reason == "Error 429: usage limit reached"
+    assert not result.ok
+
+
+def test_custom_rate_limit_detector_receives_tail_and_exit_code(tmp_path):
+    script = "import sys\nprint('provider overloaded')\nsys.exit(2)\n"
+
+    def detect(text, exit_code):
+        assert "provider overloaded" in text
+        assert exit_code == 2
+        return "custom quota signal"
+
+    spec = BrainSpec(
+        agent="elf-review",
+        command=[sys.executable, "-c", script],
+        cwd=str(tmp_path),
+        timeout_seconds=5,
+        env={},
+        detect_rate_limit=detect,
+    )
+
+    result = run_brain(spec, MemDisk(), "review-job")
+
+    assert result.rate_limited
+    assert result.rate_limit_reason == "custom quota signal"
+    assert not result.ok
+
+
+def test_custom_parse_event_accepts_dataclass_and_dict_events(tmp_path):
+    script = "print('tool one')\nprint('tool two')\nprint('finished')\n"
+
+    def parse(line):
+        if line == "tool one":
+            return [ParsedToolEvent(kind="tool_call", name="bash", args={"command": "ls"})]
+        if line == "tool two":
+            return [{"kind": "tool_use", "name": "write_file", "args": {"path": "app.js"}}]
+        if line == "finished":
+            return [{"kind": "result", "result": "done", "ok": True}]
+        return []
+
+    disk = MemDisk()
+    spec = BrainSpec(
+        agent="elf-review",
+        command=[sys.executable, "-c", script],
+        cwd=str(tmp_path),
+        timeout_seconds=5,
+        env={},
+        parse_event=parse,
+    )
+
+    result = run_brain(spec, disk, "review-job")
+
+    assert result.tool_calls == 2
+    raw = disk.store["jobs/review-job/logs/elf-review.jsonl"].decode()
+    assert '"tool": "bash"' in raw
+    assert '"tool": "write_file"' in raw
+    assert '"tool": "result"' in raw
+
+
+def test_run_brains_parallel_honors_max_concurrent(tmp_path):
+    script = "import time\ntime.sleep(0.5)\n"
+    specs = [
+        BrainSpec(
+            agent=f"elf-{index}",
+            command=[sys.executable, "-c", script],
+            cwd=str(tmp_path),
+            timeout_seconds=5,
+            env={},
+        )
+        for index in range(4)
+    ]
+
+    start = time.monotonic()
+    results = run_brains_parallel(specs, MemDisk(), "review-job", max_concurrent=2)
+    elapsed = time.monotonic() - start
+
+    assert len(results) == 4
+    assert all(result.ok for result in results.values())
+    assert elapsed >= 0.9
 
 
 # ----------------------------------------------------------------------------- bridge audit and paths
