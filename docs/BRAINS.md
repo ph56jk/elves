@@ -436,3 +436,10 @@ Regardless of CLI, child brain processes should receive a deliberately construct
 - any variable whose name ends in or contains `API_KEY`, `AUTH_TOKEN`, `ACCESS_TOKEN`, `SECRET`, or `PASSWORD`, unless explicitly required for the MCP bridge itself.
 
 The Elves bridge should receive only the Archil/job variables it needs. Model-provider credentials should remain in the CLI's existing user auth store whenever possible rather than being copied into per-job files, command lines, logs, or the shared disk.
+
+## Host re-verification addendum (`clean_claude_env` & `codex features list`)
+
+Two additional read-only host checks refined the table above prior to live `elves doctor` implementation:
+
+1. **`claude auth status` under `clean_claude_env()`**: Running `claude auth status` in the ambient parent shell reported `authMethod: "oauth_token"` only because an ambient auth variable was present in that shell. Running `claude auth status` under `elves.brain_runner.clean_claude_env()` reports `loggedIn: true`, `authMethod: "claude.ai"`, `apiProvider: "firstParty"`, and `subscriptionType: "max"` (so Elves' `authMethod == "claude.ai"` preflight guard continues to succeed reliably under the minimal allowlist).
+2. **`codex features list` & invocation-scoped overrides**: `codex features list` exposes a stable `shell_tool` feature flag (`codex exec --disable shell_tool`). Combined with `--ignore-user-config` (which skips `$CODEX_HOME/config.toml` while retaining `$CODEX_HOME` ChatGPT auth), `-s read-only`, `-C <empty_dir>`, and inline `-c mcp_servers.elves.command=...` / `-c mcp_servers.elves.args=[...]`, Codex can be tested by `elves doctor` to determine empirically whether local file/shell tools are completely blocked (`isolated`) or merely restricted (`contained`).
