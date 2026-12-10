@@ -1,8 +1,28 @@
-"""Shared in-memory fakes for the offline tests."""
+"""Shared in-memory fakes for the offline tests.
+
+The second half of this module is the offline end-to-end harness used by ``tests/test_e2e_*.py``: ``FakeArchil``
+(stateful sandboxes with a small POSIX shell, an in-memory git, fork, background processes, ``expose_port`` and a
+shared disk with share links). Nothing there touches the network or the laptop's shell.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import _thread
+import base64
+import copy
+import fnmatch
+import hashlib
+import io
+import itertools
+import json
+import posixpath
+import re
+import sys
+import threading
+import urllib.error
+import urllib.parse
+from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 
 
@@ -199,3 +219,2260 @@ class ScriptedClient(FakeClient):
                 return box
 
         self.sandboxes = _Boxes()
+
+
+# =====================================================================================================================
+# Offline end-to-end harness, part 1: a small POSIX shell
+# =====================================================================================================================
+
+
+class ShellSyntaxError(ValueError):
+    """The fake shell met syntax it does not model; the sandbox records it as a harness violation."""
+
+
+class _ShellExit(Exception):
+    def __init__(self, code: int) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass
+class _Tok:
+    kind: str  # "word", "op" or "redir"
+    parts: list = field(default_factory=list)  # word parts: (quoting, text), quoting is "u", "sq" or "dq"
+    op: str = ""
+    fd: int = 1
+
+    def plain(self) -> str | None:
+        """The literal text of an unquoted word without expansions (used for reserved words)."""
+        if self.kind == "word" and len(self.parts) == 1 and self.parts[0][0] == "u" and "$" not in self.parts[0][1]:
+            return self.parts[0][1]
+        return None
+
+
+def _match_dquote(s: str, i: int) -> int:
+    """Index of the ``"`` that closes a double-quoted string whose body starts at ``i``."""
+    while i < len(s):
+        c = s[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == '"':
+            return i
+        if s.startswith("$(", i):
+            i = _match_paren(s, i + 2) + 1
+            continue
+        i += 1
+    raise ShellSyntaxError('unterminated "')
+
+
+def _match_paren(s: str, i: int) -> int:
+    """Index of the ``)`` that closes a ``$(`` whose body starts at ``i``."""
+    depth = 1
+    while i < len(s):
+        c = s[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "'":
+            end = s.find("'", i + 1)
+            if end < 0:
+                raise ShellSyntaxError("unterminated '")
+            i = end + 1
+            continue
+        if c == '"':
+            i = _match_dquote(s, i + 1) + 1
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    raise ShellSyntaxError("unterminated $(")
+
+
+_REDIR = re.compile(r"(\d?)(>>|>&|>|<)")
+
+
+def _tokenize(src: str) -> list[_Tok]:
+    toks: list[_Tok] = []
+    parts: list[tuple[str, str]] = []
+    buf: list[str] = []
+
+    def flush() -> None:
+        if buf:
+            parts.append(("u", "".join(buf)))
+            buf.clear()
+
+    def end_word() -> None:
+        flush()
+        if parts:
+            toks.append(_Tok("word", list(parts)))
+            parts.clear()
+
+    i = 0
+    while i < len(src):
+        c = src[i]
+        if c in " \t":
+            end_word()
+            i += 1
+        elif c == "\n":
+            end_word()
+            toks.append(_Tok("op", op=";"))
+            i += 1
+        elif c == "\\":
+            if src[i + 1 : i + 2] == "\n":
+                i += 2
+                continue
+            flush()
+            parts.append(("sq", src[i + 1 : i + 2]))
+            i += 2
+        elif c == "'":
+            end = src.find("'", i + 1)
+            if end < 0:
+                raise ShellSyntaxError("unterminated '")
+            flush()
+            parts.append(("sq", src[i + 1 : end]))
+            i = end + 1
+        elif c == '"':
+            end = _match_dquote(src, i + 1)
+            flush()
+            parts.append(("dq", src[i + 1 : end]))
+            i = end + 1
+        elif src.startswith("$(", i):
+            end = _match_paren(src, i + 2)
+            buf.append(src[i : end + 1])
+            i = end + 1
+        elif c == "#" and not buf and not parts:
+            end = src.find("\n", i)
+            i = len(src) if end < 0 else end
+        elif (c in "<>" or (c.isdigit() and not buf and not parts)) and (m := _REDIR.match(src, i)):
+            end_word()
+            default_fd = 0 if m.group(2) == "<" else 1
+            toks.append(_Tok("redir", op=m.group(2), fd=int(m.group(1)) if m.group(1) else default_fd))
+            i = m.end()
+        elif src.startswith(("&&", "||"), i):
+            end_word()
+            toks.append(_Tok("op", op=src[i : i + 2]))
+            i += 2
+        elif c in ";|&()":
+            end_word()
+            toks.append(_Tok("op", op=c))
+            i += 1
+        else:
+            buf.append(c)
+            i += 1
+    end_word()
+    return toks
+
+
+class _Parser:
+    """Recursive descent over the token list: lists, and-or chains, pipes, subshells, ``for`` and ``if``."""
+
+    def __init__(self, toks: list[_Tok]) -> None:
+        self.toks = toks
+        self.i = 0
+
+    def peek(self) -> _Tok | None:
+        return self.toks[self.i] if self.i < len(self.toks) else None
+
+    def take(self) -> _Tok | None:
+        tok = self.peek()
+        self.i += 1
+        return tok
+
+    def at_op(self, *ops: str) -> bool:
+        tok = self.peek()
+        return tok is not None and tok.kind == "op" and tok.op in ops
+
+    def at_word(self, *words: str) -> bool:
+        tok = self.peek()
+        return tok is not None and tok.plain() in words
+
+    def expect_word(self, word: str) -> None:
+        if not self.at_word(word):
+            raise ShellSyntaxError(f"expected {word!r}")
+        self.i += 1
+
+    def parse(self) -> tuple:
+        node = self.parse_list()
+        if self.peek() is not None:
+            raise ShellSyntaxError(f"unexpected token {self.peek()!r}")
+        return node
+
+    def parse_list(self, stop_words: tuple[str, ...] = (), stop_ops: tuple[str, ...] = ()) -> tuple:
+        items = []
+        while True:
+            while self.at_op(";", "&"):
+                self.i += 1
+            tok = self.peek()
+            if tok is None or (tok.kind == "op" and tok.op in stop_ops) or (stop_words and tok.plain() in stop_words):
+                break
+            items.append(self.parse_and_or())
+        return ("list", items)
+
+    def parse_and_or(self) -> tuple:
+        first = self.parse_pipeline()
+        rest = []
+        while self.at_op("&&", "||"):
+            op = self.take().op
+            rest.append((op, self.parse_pipeline()))
+        return ("andor", first, rest) if rest else first
+
+    def parse_pipeline(self) -> tuple:
+        cmds = [self.parse_command()]
+        while self.at_op("|"):
+            self.i += 1
+            cmds.append(self.parse_command())
+        return ("pipe", cmds) if len(cmds) > 1 else cmds[0]
+
+    def parse_command(self) -> tuple:
+        if self.at_op("("):
+            self.i += 1
+            body = self.parse_list(stop_ops=(")",))
+            if not self.at_op(")"):
+                raise ShellSyntaxError("missing )")
+            self.i += 1
+            return ("subshell", body, self.parse_redirs())
+        if self.at_word("for"):
+            self.i += 1
+            var = self.take().plain()
+            self.expect_word("in")
+            words = []
+            while self.peek() is not None and self.peek().kind == "word":
+                words.append(self.take())
+            while self.at_op(";"):
+                self.i += 1
+            self.expect_word("do")
+            body = self.parse_list(stop_words=("done",))
+            self.expect_word("done")
+            return ("for", var, words, body)
+        if self.at_word("if"):
+            self.i += 1
+            cond = self.parse_list(stop_words=("then",))
+            self.expect_word("then")
+            then = self.parse_list(stop_words=("else", "fi"))
+            other = None
+            if self.at_word("else"):
+                self.i += 1
+                other = self.parse_list(stop_words=("fi",))
+            self.expect_word("fi")
+            return ("if", cond, then, other)
+        words, redirs = [], []
+        while True:
+            tok = self.peek()
+            if tok is None or tok.kind == "op":
+                break
+            if tok.kind == "redir":
+                redirs.append(self.parse_redir())
+            else:
+                words.append(self.take())
+        if not words and not redirs:
+            raise ShellSyntaxError(f"empty command at token {self.i}")
+        return ("simple", words, redirs)
+
+    def parse_redirs(self) -> list:
+        out = []
+        while self.peek() is not None and self.peek().kind == "redir":
+            out.append(self.parse_redir())
+        return out
+
+    def parse_redir(self) -> tuple:
+        tok = self.take()
+        target = self.take()
+        if target is None or target.kind != "word":
+            raise ShellSyntaxError("redirection without a target")
+        return (tok.fd, tok.op, target)
+
+
+class _IO:
+    def __init__(self, stdin: str = "") -> None:
+        self.stdin = stdin
+        self.out: list[str] = []
+        self.err: list[str] = []
+
+
+def _resolve_path(cwd: str, path: str) -> str:
+    return posixpath.normpath(posixpath.join(cwd or "/", path))
+
+
+class MiniShell:
+    """A small ``sh``: lists, ``&&``/``||``, pipes, subshells, ``for``, ``if``, ``$(...)``, ``$var``, quoting and
+    redirections. Builtins run here; every other program goes to ``run_program(argv, ctx, io) -> exit code``."""
+
+    def __init__(self, run_program, *, file_test, write_file) -> None:
+        self.run_program = run_program
+        self.file_test = file_test  # (flag, absolute path) -> bool
+        self.write_file = write_file  # (absolute path, text, append) for `> file`
+
+    def run(self, command: str, *, cwd: str = "/", env: dict[str, str] | None = None) -> tuple[int, str, str]:
+        ctx = SimpleNamespace(vars=dict(env or {}), cwd=cwd or "/", status=0)
+        out = _IO()
+        node = _Parser(_tokenize(command)).parse()
+        try:
+            code = self._exec(node, ctx, out)
+        except _ShellExit as exc:
+            code = exc.code
+        return code, "".join(out.out), "".join(out.err)
+
+    # ------------------------------------------------------------------------------------------------- execution
+    def _exec(self, node: tuple, ctx: SimpleNamespace, out: _IO) -> int:
+        kind = node[0]
+        if kind == "list":
+            code = 0
+            for item in node[1]:
+                code = ctx.status = self._exec(item, ctx, out)
+            return code
+        if kind == "andor":
+            code = ctx.status = self._exec(node[1], ctx, out)
+            for op, rhs in node[2]:
+                if (op == "&&") == (code == 0):
+                    code = ctx.status = self._exec(rhs, ctx, out)
+            return code
+        if kind == "pipe":
+            data, code = out.stdin, 0
+            for cmd in node[1]:
+                stage = _IO(data)
+                code = self._exec(cmd, ctx, stage)
+                out.err.extend(stage.err)
+                data = "".join(stage.out)
+            out.out.append(data)
+            return code
+        if kind == "subshell":
+            sub_ctx = SimpleNamespace(vars=dict(ctx.vars), cwd=ctx.cwd, status=ctx.status)
+            sub = _IO(out.stdin)
+            try:
+                code = self._exec(node[1], sub_ctx, sub)
+            except _ShellExit as exc:
+                code = exc.code
+            self._route(sub, node[2], ctx, out)
+            return code
+        if kind == "for":
+            code = 0
+            for value in self._expand_words(node[2], ctx):
+                ctx.vars[node[1]] = value
+                code = ctx.status = self._exec(node[3], ctx, out)
+            return code
+        if kind == "if":
+            if self._exec(node[1], ctx, out) == 0:
+                return self._exec(node[2], ctx, out)
+            return self._exec(node[3], ctx, out) if node[3] is not None else 0
+        return self._simple(node[1], node[2], ctx, out)
+
+    def _simple(self, words: list[_Tok], redirs: list, ctx: SimpleNamespace, out: _IO) -> int:
+        words = list(words)
+        assigns: list[tuple[str, str]] = []
+        while words:
+            quoting, text = words[0].parts[0]
+            m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)=", text) if quoting == "u" else None
+            if not m:
+                break
+            tok = words.pop(0)
+            value_parts = [("u", text[m.end() :]), *tok.parts[1:]]
+            assigns.append((m.group(1), self._expand_parts(value_parts, ctx, split=False)[0]))
+        argv = self._expand_words(words, ctx)
+        if not argv:
+            ctx.vars.update(assigns)
+            self._route(_IO(), redirs, ctx, out)
+            return 0
+        saved = dict(ctx.vars) if assigns else None
+        ctx.vars.update(assigns)
+        sub = _IO(out.stdin)
+        try:
+            code = self._builtin(argv, ctx, sub)
+        finally:
+            if saved is not None:
+                ctx.vars = saved
+        self._route(sub, redirs, ctx, out)
+        return code
+
+    def _route(self, sub: _IO, redirs: list, ctx: SimpleNamespace, out: _IO) -> None:
+        dest: dict[int, object] = {1: "out", 2: "err"}
+        for fd, op, target in redirs:
+            value = self._expand_parts(target.parts, ctx, split=False)[0]
+            if op == ">&":
+                dest[fd] = dest.get(int(value), "out")
+            elif op in (">", ">>"):
+                path = _resolve_path(ctx.cwd, value)
+                dest[fd] = "null" if value == "/dev/null" else ("file", path, op == ">>")
+                if dest[fd] != "null" and op == ">":
+                    self.write_file(path, "", False)
+        for fd, chunks in ((1, sub.out), (2, sub.err)):
+            text = "".join(chunks)
+            where = dest.get(fd, "out")
+            if not text or where == "null":
+                continue
+            if where == "out":
+                out.out.append(text)
+            elif where == "err":
+                out.err.append(text)
+            else:
+                self.write_file(where[1], text, True)
+
+    # ------------------------------------------------------------------------------------------------- expansion
+    def _expand_words(self, toks: list[_Tok], ctx: SimpleNamespace) -> list[str]:
+        fields: list[str] = []
+        for tok in toks:
+            fields.extend(self._expand_parts(tok.parts, ctx, split=True))
+        return fields
+
+    def _expand_parts(self, parts: list, ctx: SimpleNamespace, *, split: bool) -> list[str]:
+        fields: list[str] = []
+        cur: str | None = None
+        for quoting, text in parts:
+            if quoting == "sq":
+                cur = (cur or "") + text
+                continue
+            for literal, value in self._expand_text(text, ctx, in_dquote=quoting == "dq"):
+                if literal or not split or quoting == "dq":
+                    cur = (cur or "") + value
+                    continue
+                pieces = value.split()
+                if not pieces:
+                    if value and cur is not None:
+                        fields.append(cur)
+                        cur = None
+                    continue
+                if value[:1].isspace() and cur is not None:
+                    fields.append(cur)
+                    cur = None
+                for k, piece in enumerate(pieces):
+                    cur = (cur or "") + piece
+                    if k < len(pieces) - 1:
+                        fields.append(cur)
+                        cur = None
+                if value[-1:].isspace():
+                    fields.append(cur)
+                    cur = None
+        if cur is not None:
+            fields.append(cur)
+        return fields if split else ["".join(fields)]
+
+    def _expand_text(self, text: str, ctx: SimpleNamespace, *, in_dquote: bool):
+        i, lit = 0, []
+        while i < len(text):
+            c = text[i]
+            if c == "\\" and in_dquote and text[i + 1 : i + 2] in ('"', "\\", "$", "`"):
+                lit.append(text[i + 1])
+                i += 2
+                continue
+            if text.startswith("$(", i):
+                end = _match_paren(text, i + 2)
+                if lit:
+                    yield True, "".join(lit)
+                    lit = []
+                yield False, self._substitute(text[i + 2 : end], ctx)
+                i = end + 1
+                continue
+            if c == "$":
+                m = re.match(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*)|(\?))", text[i:])
+                if m:
+                    if lit:
+                        yield True, "".join(lit)
+                        lit = []
+                    name = m.group(1) or m.group(2)
+                    yield False, str(ctx.status) if m.group(3) else ctx.vars.get(name, "")
+                    i += m.end()
+                    continue
+            lit.append(c)
+            i += 1
+        if lit:
+            yield True, "".join(lit)
+
+    def _substitute(self, inner: str, ctx: SimpleNamespace) -> str:
+        sub_ctx = SimpleNamespace(vars=dict(ctx.vars), cwd=ctx.cwd, status=ctx.status)
+        sub = _IO()
+        try:
+            code = self._exec(_Parser(_tokenize(inner)).parse(), sub_ctx, sub)
+        except _ShellExit as exc:
+            code = exc.code
+        ctx.status = code
+        return "".join(sub.out).rstrip("\n")
+
+    # -------------------------------------------------------------------------------------------------- builtins
+    def _builtin(self, argv: list[str], ctx: SimpleNamespace, out: _IO) -> int:
+        name, args = argv[0], argv[1:]
+        if name == "exit":
+            raise _ShellExit(int(args[0]) if args else ctx.status)
+        if name in ("true", ":"):
+            return 0
+        if name == "false":
+            return 1
+        if name == "cd":
+            ctx.cwd = _resolve_path(ctx.cwd, args[0] if args else "/")
+            return 0
+        if name == "echo":
+            newline = args[:1] != ["-n"]
+            out.out.append(" ".join(args if newline else args[1:]) + ("\n" if newline else ""))
+            return 0
+        if name == "printf":
+            values = list(args[1:])
+            fmt = args[0] if args else ""
+            text = re.sub(r"%[sd]", lambda _m: values.pop(0) if values else "", fmt)
+            out.out.append(text.replace("\\n", "\n"))
+            return 0
+        if name in ("test", "["):
+            if name == "[":
+                if args[-1:] != ["]"]:
+                    raise ShellSyntaxError("[ without ]")
+                args = args[:-1]
+            return 0 if self._test(args, ctx) else 1
+        if name == "sleep":
+            return 0  # the fake world has no clocks to wait for
+        if name == "seq":
+            nums = [int(a) for a in args]
+            first, last = (1, nums[0]) if len(nums) == 1 else (nums[0], nums[-1])
+            out.out.append("".join(f"{n}\n" for n in range(first, last + 1)))
+            return 0
+        if name == "export":
+            for item in args:
+                key, _, value = item.partition("=")
+                ctx.vars[key] = value
+            return 0
+        return self.run_program(argv, ctx, out)
+
+    def _test(self, args: list[str], ctx: SimpleNamespace) -> bool:
+        negate = args[:1] == ["!"]
+        if negate:
+            args = args[1:]
+        if len(args) == 2 and args[0] in ("-z", "-n"):
+            result = (args[1] == "") == (args[0] == "-z")
+        elif len(args) == 2 and args[0] in ("-f", "-e", "-d"):
+            result = self.file_test(args[0], _resolve_path(ctx.cwd, args[1]))
+        elif len(args) == 3 and args[1] in ("=", "=="):
+            result = args[0] == args[2]
+        elif len(args) == 3 and args[1] == "!=":
+            result = args[0] != args[2]
+        elif len(args) == 3 and args[1] in ("-eq", "-ne", "-gt", "-lt", "-ge", "-le"):
+            a, b = int(args[0]), int(args[2])
+            result = {"-eq": a == b, "-ne": a != b, "-gt": a > b, "-lt": a < b, "-ge": a >= b, "-le": a <= b}[args[1]]
+        elif len(args) == 1:
+            result = args[0] != ""
+        elif not args:
+            result = False
+        else:
+            raise ShellSyntaxError(f"unsupported test expression {args}")
+        return result != negate
+
+
+# =====================================================================================================================
+# Offline end-to-end harness, part 2: an in-memory git
+# =====================================================================================================================
+
+
+@dataclass
+class Commit:
+    sha: str
+    parents: tuple[str, ...]
+    tree: dict[str, bytes]
+    message: str
+    author: str
+    email: str
+    committer: str
+    seq: int
+
+    @property
+    def subject(self) -> str:
+        return self.message.splitlines()[0] if self.message else ""
+
+
+class BareRepo:
+    def __init__(self, head: str = "main") -> None:
+        self.head = head
+        self.refs: dict[str, str] = {}
+
+
+class WorkTree:
+    """A clone's state; its files live in the sandbox filesystem under ``root``."""
+
+    def __init__(self, root: str, branch: str = "main") -> None:
+        self.root = root
+        self.branch: str | None = branch  # None when HEAD is detached
+        self.detached: str | None = None
+        self.branches: dict[str, str] = {}
+        self.remote_refs: dict[str, str] = {}
+        self.origin: str | None = None
+        self.index: dict[str, bytes] = {}
+        self.merge_head: str | None = None
+        self.merge_msg = ""
+        self.unmerged: set[str] = set()
+
+
+def _conflict_text(ours: bytes | None, theirs: bytes | None, label: str) -> bytes:
+    def side(data: bytes | None) -> bytes:
+        data = data or b""
+        return data if data.endswith(b"\n") or not data else data + b"\n"
+
+    return b"<<<<<<< HEAD\n" + side(ours) + b"=======\n" + side(theirs) + f">>>>>>> {label}\n".encode()
+
+
+def three_way_merge(base: dict, ours: dict, theirs: dict, label: str) -> tuple[dict, dict[str, str]]:
+    """File-level three-way merge: ``(merged tree, {path: conflict kind})``; conflicted files get markers."""
+    merged: dict[str, bytes] = {}
+    conflicts: dict[str, str] = {}
+    for path in sorted(set(base) | set(ours) | set(theirs)):
+        b, o, t = base.get(path), ours.get(path), theirs.get(path)
+        if o == t:
+            value = o
+        elif o == b:
+            value = t
+        elif t == b:
+            value = o
+        else:
+            conflicts[path] = "add/add" if b is None else ("modify/delete" if o is None or t is None else "content")
+            value = (o or t) if conflicts[path] == "modify/delete" else _conflict_text(o, t, label)
+        if value is not None:
+            merged[path] = value
+    return merged, conflicts
+
+
+class FakeGit:
+    """``git`` for one sandbox. Repos, worktrees and the object store live in the ``FakeArchil`` world."""
+
+    def __init__(self, world: FakeArchil, box: ArchilSandbox) -> None:
+        self.world = world
+        self.box = box
+
+    # ------------------------------------------------------------------------------------------------- plumbing
+    def run(self, argv: list[str], ctx: SimpleNamespace, out: _IO) -> int:
+        self.ctx, self.io, self.argv = ctx, out, argv
+        self.cwd, self.git_dir = ctx.cwd, None
+        args = list(argv[1:])
+        while args and args[0].startswith("-"):
+            opt = args.pop(0)
+            if opt.startswith("--git-dir="):
+                self.git_dir = _resolve_path(self.cwd, opt.split("=", 1)[1])
+            elif opt == "--git-dir":
+                self.git_dir = _resolve_path(self.cwd, args.pop(0))
+            elif opt == "-C":
+                self.cwd = _resolve_path(self.cwd, args.pop(0))
+            elif opt == "-c":
+                args.pop(0)
+            else:
+                return self.unsupported()
+        if not args:
+            return self.unsupported()
+        handler = getattr(self, "git_" + args[0].replace("-", "_"), None)
+        return handler(args[1:]) if handler else self.unsupported()
+
+    def unsupported(self) -> int:
+        self.world.violation(f"{self.box.label}: git command not modelled by the fake: {' '.join(self.argv)}")
+        self.err(f"fake git: unsupported command: {' '.join(self.argv)}\n")
+        return 1
+
+    def out(self, text: str) -> None:
+        self.io.out.append(text)
+
+    def err(self, text: str) -> None:
+        self.io.err.append(text)
+
+    def wt(self) -> WorkTree | None:
+        tree = self.box.worktree_for(self.cwd)
+        if tree is None:
+            self.err("fatal: not a git repository (or any of the parent directories): .git\n")
+        return tree
+
+    def repo(self) -> BareRepo | None:
+        return self.world.repo_at(self.box, self.git_dir) if self.git_dir else None
+
+    def origin(self, wt: WorkTree) -> BareRepo | None:
+        repo = self.world.repo_at(self.box, wt.origin) if wt.origin else None
+        if repo is None:
+            self.err("fatal: 'origin' does not appear to be a git repository\n")
+        return repo
+
+    def head(self, wt: WorkTree) -> str | None:
+        return wt.branches.get(wt.branch) if wt.branch else wt.detached
+
+    def tree(self, sha: str | None) -> dict[str, bytes]:
+        return dict(self.world.commits[sha].tree) if sha else {}
+
+    def work_files(self, wt: WorkTree) -> dict[str, bytes]:
+        prefix = wt.root.rstrip("/") + "/"
+        return {
+            path[len(prefix) :]: data
+            for path, data in self.box.files_under(wt.root).items()
+            if not path[len(prefix) :].startswith(".git/")
+        }
+
+    def ignored(self, wt: WorkTree, rel: str, work: dict[str, bytes]) -> bool:
+        patterns = [
+            line.strip()
+            for line in work.get(".gitignore", b"").decode("utf-8", "replace").splitlines()
+            if line.strip() and not line.startswith("#")
+        ]
+        for pattern in patterns:
+            if pattern.endswith("/"):
+                if rel.startswith(pattern) or f"/{pattern}" in f"/{rel}":
+                    return True
+            elif fnmatch.fnmatch(posixpath.basename(rel), pattern) or fnmatch.fnmatch(rel, pattern):
+                return True
+        return False
+
+    def set_branch(self, wt: WorkTree, name: str, sha: str) -> bool:
+        """Create or move a branch; like git, ``a/b`` cannot coexist with a branch ``a`` (ref directory clash)."""
+        clash = next((b for b in wt.branches if b != name and (b.startswith(name + "/") or name.startswith(b + "/"))), None)
+        if clash is not None:
+            self.err(f"fatal: cannot lock ref 'refs/heads/{name}': 'refs/heads/{clash}' exists\n")
+            return False
+        wt.branches[name] = sha
+        return True
+
+    def move_head(self, wt: WorkTree, sha: str) -> None:
+        if wt.branch:
+            wt.branches[wt.branch] = sha
+        else:
+            wt.detached = sha
+
+    def switch(self, wt: WorkTree, sha: str | None) -> None:
+        """Check out ``sha``: like git, keep local changes to files that are the same in both commits."""
+        old, new = self.tree(self.head(wt)), self.tree(sha)
+        index = dict(new)
+        for path in set(old) | set(new):
+            if old.get(path) == new.get(path):
+                if path in wt.index:
+                    index[path] = wt.index[path]
+                else:
+                    index.pop(path, None)
+                continue
+            target = f"{wt.root}/{path}"
+            if path in new:
+                self.box.write(target, new[path])
+            else:
+                self.box.remove(target)
+        wt.index = index
+
+    def reset_hard(self, wt: WorkTree, sha: str | None) -> None:
+        new, head = self.tree(sha), self.tree(self.head(wt))
+        work = self.work_files(wt)
+        for path in set(work) | set(new):
+            if path in new:
+                if work.get(path) != new[path]:
+                    self.box.write(f"{wt.root}/{path}", new[path])
+            elif path in wt.index or path in head:
+                self.box.remove(f"{wt.root}/{path}")
+        wt.index = dict(new)
+        wt.unmerged.clear()
+        wt.merge_head = None
+
+    def resolve(self, ref: str) -> str | None:
+        if self.git_dir:
+            repo = self.repo()
+            if repo is None:
+                return None
+            local, remote, head = repo.refs, {}, repo.refs.get(repo.head)
+        else:
+            wt = self.box.worktree_for(self.cwd)
+            if wt is None:
+                return None
+            local, remote, head = wt.branches, wt.remote_refs, self.head(wt)
+        m = re.fullmatch(r"(.+?)((?:[~^]\d*)*)", ref)
+        if not m:
+            return None
+        base, suffix = m.group(1), m.group(2)
+        if base == "HEAD":
+            sha = head
+        elif base.startswith("refs/heads/"):
+            sha = local.get(base[len("refs/heads/") :])
+        elif base.startswith("refs/remotes/origin/"):
+            sha = remote.get(base[len("refs/remotes/origin/") :])
+        elif base in local:
+            sha = local[base]
+        elif base.startswith("origin/") and base[len("origin/") :] in remote:
+            sha = remote[base[len("origin/") :]]
+        elif re.fullmatch(r"[0-9a-f]{4,40}", base):
+            found = [s for s in self.world.commits if s.startswith(base)]
+            sha = found[0] if len(found) == 1 else None
+        else:
+            sha = None
+        for step in re.findall(r"[~^]\d*", suffix):
+            hops = int(step[1:] or 1) if step[0] == "~" else 1
+            for _ in range(hops):
+                parents = self.world.commits[sha].parents if sha else ()
+                sha = parents[0] if parents else None
+        return sha
+
+    # ------------------------------------------------------------------------------------------------- commands
+    def git_config(self, a: list[str]) -> int:
+        a = [x for x in a if x not in ("--global", "--add", "--local")]
+        if len(a) >= 2:
+            self.box.git_config[a[0]] = a[1]
+            return 0
+        value = self.box.git_config.get(a[0]) if a else None
+        if value is None:
+            return 1
+        self.out(value + "\n")
+        return 0
+
+    def git_init(self, a: list[str]) -> int:
+        bare, branch, pos = "--bare" in a, "main", []
+        items = iter(a)
+        for x in items:
+            if x in ("-q", "--quiet", "--bare"):
+                continue
+            if x in ("-b", "--initial-branch"):
+                branch = next(items)
+            elif x.startswith("--initial-branch="):
+                branch = x.split("=", 1)[1]
+            else:
+                pos.append(x)
+        path = _resolve_path(self.cwd, pos[0]) if pos else self.cwd
+        if bare:
+            self.world.create_repo(self.box, path, branch)
+        else:
+            self.box.worktrees[path] = WorkTree(path, branch)
+            self.box.mkdir(path)
+        return 0
+
+    def git_clone(self, a: list[str]) -> int:
+        if "--bare" in a or "--mirror" in a:
+            return self.unsupported()
+        pos = [x for x in a if not x.startswith("-")]
+        source, dest = _resolve_path(self.cwd, pos[0]), _resolve_path(self.cwd, pos[1])
+        repo = self.world.repo_at(self.box, source)
+        if repo is None:
+            self.err(f"fatal: repository '{pos[0]}' does not exist\n")
+            return 128
+        if dest in self.box.worktrees or self.box.files_under(dest):
+            self.err(f"fatal: destination path '{pos[1]}' already exists and is not an empty directory.\n")
+            return 128
+        wt = WorkTree(dest, repo.head)
+        wt.origin = source
+        wt.remote_refs = dict(repo.refs)
+        self.box.worktrees[dest] = wt
+        self.box.mkdir(dest)
+        if repo.head in repo.refs:
+            wt.branches[repo.head] = repo.refs[repo.head]
+            for path, data in self.tree(repo.refs[repo.head]).items():
+                self.box.write(f"{dest}/{path}", data)
+            wt.index = self.tree(repo.refs[repo.head])
+        return 0
+
+    def git_remote(self, a: list[str]) -> int:
+        if self.git_dir and a[:1] == ["set-url"]:
+            return 0
+        wt = self.wt()
+        if wt is None:
+            return 128
+        if a[:2] in (["add", "origin"], ["set-url", "origin"]):
+            wt.origin = _resolve_path(self.cwd, a[2])
+            return 0
+        if a[:2] == ["get-url", "origin"] and wt.origin:
+            self.out(wt.origin + "\n")
+            return 0
+        return self.unsupported()
+
+    def git_add(self, a: list[str]) -> int:
+        wt = self.wt()
+        if wt is None:
+            return 128
+        work = self.work_files(wt)
+        paths = [x for x in a if not x.startswith("-")]
+        if "-A" in a or "--all" in a or "." in paths:
+            wt.index = {p: d for p, d in work.items() if p in wt.index or not self.ignored(wt, p, work)}
+            wt.unmerged.clear()
+            return 0
+        for raw in paths:
+            rel = posixpath.relpath(_resolve_path(self.cwd, raw), wt.root)
+            if rel in work:
+                wt.index[rel] = work[rel]
+            elif rel in wt.index:
+                del wt.index[rel]
+            else:
+                self.err(f"fatal: pathspec '{raw}' did not match any files\n")
+                return 128
+            wt.unmerged.discard(rel)
+        return 0
+
+    def git_commit(self, a: list[str]) -> int:
+        wt = self.wt()
+        if wt is None:
+            return 128
+        msg, quiet, all_files, allow_empty = None, False, False, False
+        i = 0
+        while i < len(a):
+            x = a[i]
+            if x in ("-m", "--message"):
+                msg, i = a[i + 1], i + 2
+                continue
+            if x.startswith("--message="):
+                msg = x.split("=", 1)[1]
+            elif x in ("--no-edit", "--no-verify"):
+                pass
+            elif x == "--allow-empty":
+                allow_empty = True
+            elif x in ("-q", "--quiet"):
+                quiet = True
+            elif re.fullmatch(r"-[qam]+", x):
+                quiet = quiet or "q" in x
+                all_files = all_files or "a" in x
+                if x.endswith("m"):
+                    msg, i = a[i + 1], i + 2
+                    continue
+            else:
+                return self.unsupported()
+            i += 1
+        if all_files:
+            work = self.work_files(wt)
+            for path in list(wt.index):
+                if path in work:
+                    wt.index[path] = work[path]
+                else:
+                    del wt.index[path]
+        if wt.unmerged:
+            self.err("error: Committing is not possible because you have unmerged files.\n")
+            return 128
+        head = self.head(wt)
+        if wt.merge_head is None and wt.index == self.tree(head) and not allow_empty:
+            self.out(f"On branch {wt.branch}\nnothing to commit, working tree clean\n")
+            return 1
+        if msg is None:
+            if wt.merge_head is None:
+                self.err("Aborting commit due to empty commit message.\n")
+                return 1
+            msg = wt.merge_msg
+        name, email = self.box.git_config.get("user.name"), self.box.git_config.get("user.email")
+        if not name or not email:
+            self.err("Author identity unknown\n\n*** Please tell me who you are.\n")
+            return 128
+        parents = tuple(p for p in (head, wt.merge_head) if p)
+        commit = self.world.new_commit(parents, dict(wt.index), msg, name, email)
+        self.move_head(wt, commit.sha)
+        wt.merge_head, wt.merge_msg = None, ""
+        if not quiet:
+            self.out(f"[{wt.branch or 'detached HEAD'} {commit.sha[:7]}] {commit.subject}\n")
+        return 0
+
+    def git_diff(self, a: list[str]) -> int:
+        wt = self.wt()
+        if wt is None:
+            return 128
+        flags = {x for x in a if x.startswith("-")}
+        pos = [x for x in a if not x.startswith("-")]
+        if "--diff-filter=U" in flags:
+            self.out("".join(f"{p}\n" for p in sorted(wt.unmerged)))
+            return 0
+        if "--cached" in flags or "--staged" in flags:
+            head = self.tree(self.head(wt))
+            changed = sorted(p for p in set(head) | set(wt.index) if head.get(p) != wt.index.get(p))
+        elif len(pos) == 1 and ".." in pos[0]:
+            left, right = pos[0].split("..", 1)
+            a_sha, b_sha = self.resolve(left or "HEAD"), self.resolve(right or "HEAD")
+            if a_sha is None or b_sha is None:
+                self.err(f"fatal: bad revision '{pos[0]}'\n")
+                return 128
+            ta, tb = self.tree(a_sha), self.tree(b_sha)
+            changed = sorted(p for p in set(ta) | set(tb) if ta.get(p) != tb.get(p))
+        elif not pos:
+            work = self.work_files(wt)
+            changed = sorted(p for p in wt.index if work.get(p) != wt.index.get(p))
+        else:
+            return self.unsupported()
+        if "--quiet" in flags or "--exit-code" in flags:
+            return 1 if changed else 0
+        if "--name-only" in flags:
+            self.out("".join(f"{p}\n" for p in changed))
+            return 0
+        return self.unsupported()
+
+    def git_status(self, a: list[str]) -> int:
+        wt = self.wt()
+        if wt is None:
+            return 128
+        head, work = self.tree(self.head(wt)), self.work_files(wt)
+        lines = [f"UU {p}" for p in sorted(wt.unmerged)]
+        for path in sorted(set(head) | set(wt.index) | set(work)):
+            if path in wt.unmerged:
+                continue
+            h, i, w = head.get(path), wt.index.get(path), work.get(path)
+            if h is None and i is None:
+                if w is not None and not self.ignored(wt, path, work):
+                    lines.append(f"?? {path}")
+                continue
+            x = " " if i == h else ("A" if h is None else "D" if i is None else "M")
+            y = " " if w == i else ("D" if w is None else "M")
+            if x != " " or y != " ":
+                lines.append(f"{x}{y} {path}")
+        if not ({"--porcelain", "--short", "-s"} & set(a)):
+            self.out(f"On branch {wt.branch or 'HEAD'}\n")
+        self.out("".join(line + "\n" for line in lines))
+        return 0
+
+    def git_rev_parse(self, a: list[str]) -> int:
+        verify, quiet, short = "--verify" in a, "--quiet" in a or "-q" in a, "--short" in a
+        abbrev = "--abbrev-ref" in a
+        outs = []
+        for ref in (x for x in a if not x.startswith("-")):
+            if abbrev and ref == "HEAD":
+                wt = self.wt()
+                if wt is None:
+                    return 128
+                outs.append(wt.branch or "HEAD")
+                continue
+            sha = self.resolve(ref)
+            if sha is None:
+                if not quiet:
+                    self.err(f"fatal: ambiguous argument '{ref}': unknown revision or path not in the working tree.\n")
+                return 1 if verify else 128
+            outs.append(sha[:7] if short else sha)
+        self.out("".join(o + "\n" for o in outs))
+        return 0
+
+    def git_show_ref(self, a: list[str]) -> int:
+        refs = [x for x in a if not x.startswith("-")]
+        found = [(ref, self.resolve(ref)) for ref in refs]
+        if not found or any(sha is None for _, sha in found):
+            return 1
+        if "--quiet" not in a and "-q" not in a:
+            self.out("".join(f"{sha} {ref}\n" for ref, sha in found))
+        return 0
+
+    def git_fetch(self, a: list[str]) -> int:
+        wt = self.wt()
+        repo = self.origin(wt) if wt else None
+        if repo is None:
+            return 128
+        pos = [x for x in a if not x.startswith("-")]
+        if len(pos) >= 2:
+            for spec in pos[1:]:
+                name = spec.split(":")[0]
+                if name not in repo.refs:
+                    self.err(f"fatal: couldn't find remote ref {name}\n")
+                    return 128
+                wt.remote_refs[name] = repo.refs[name]
+        elif "--prune" in a or "-p" in a:
+            wt.remote_refs = dict(repo.refs)
+        else:
+            wt.remote_refs.update(repo.refs)
+        return 0
+
+    def git_checkout(self, a: list[str]) -> int:
+        wt = self.wt()
+        if wt is None:
+            return 128
+        a = [x for x in a if x not in ("-q", "--quiet")]
+        if wt.unmerged or wt.merge_head:
+            self.err("error: you need to resolve your current index first\n")
+            return 1
+        if a[:1] in (["-b"], ["-B"]):
+            name, start = a[1], (a[2] if len(a) > 2 else "HEAD")
+            if a[0] == "-b" and name in wt.branches:
+                self.err(f"fatal: a branch named '{name}' already exists\n")
+                return 128
+            sha = self.resolve(start)
+            if sha is None and start == "HEAD" and self.head(wt) is None:
+                wt.branch = name  # an unborn branch: nothing to check out yet
+                return 0
+            if sha is None:
+                self.err(f"fatal: '{start}' is not a commit and a branch '{name}' cannot be created from it\n")
+                return 128
+            if not self.set_branch(wt, name, wt.branches.get(name, sha)):
+                return 128
+            self.switch(wt, sha)
+            wt.branches[name], wt.branch, wt.detached = sha, name, None
+            return 0
+        if a[:1] == ["--detach"]:
+            sha = self.resolve(a[1] if len(a) > 1 else "HEAD")
+            if sha is None:
+                self.err("fatal: invalid reference\n")
+                return 128
+            self.switch(wt, sha)
+            wt.branch, wt.detached = None, sha
+            return 0
+        if len(a) == 1:
+            name = a[0]
+            if name in wt.branches or name in wt.remote_refs:
+                sha = wt.branches.get(name) or wt.remote_refs[name]
+                if name not in wt.branches and not self.set_branch(wt, name, sha):
+                    return 128
+                self.switch(wt, sha)
+                wt.branch, wt.detached = name, None
+                return 0
+            sha = self.resolve(name)
+            if sha:
+                self.switch(wt, sha)
+                wt.branch, wt.detached = None, sha
+                return 0
+            self.err(f"error: pathspec '{name}' did not match any file(s) known to git\n")
+            return 1
+        return self.unsupported()
+
+    def git_branch(self, a: list[str]) -> int:
+        wt = self.wt()
+        if wt is None:
+            return 128
+        if a[:1] in (["-D"], ["-d"], ["--delete"]):
+            name = a[1]
+            if name == wt.branch:
+                self.err(f"error: cannot delete branch '{name}' used by worktree at '{wt.root}'\n")
+                return 1
+            if name not in wt.branches:
+                self.err(f"error: branch '{name}' not found.\n")
+                return 1
+            sha = wt.branches.pop(name)
+            self.out(f"Deleted branch {name} (was {sha[:7]}).\n")
+            return 0
+        if a == ["--show-current"]:
+            self.out((wt.branch or "") + "\n")
+            return 0
+        if not a:
+            self.out("".join(f"{'*' if b == wt.branch else ' '} {b}\n" for b in sorted(wt.branches)))
+            return 0
+        return self.unsupported()
+
+    def git_push(self, a: list[str]) -> int:
+        wt = self.wt()
+        repo = self.origin(wt) if wt else None
+        if repo is None:
+            return 128
+        force = "-f" in a or "--force" in a
+        pos = [x for x in a if not x.startswith("-")]
+        if pos[:1] != ["origin"]:
+            return self.unsupported()
+        specs = pos[1:]
+        if "--delete" in a or "-d" in a:
+            for name in specs:
+                if name not in repo.refs:
+                    self.err(f"error: unable to delete '{name}': remote ref does not exist\n")
+                    return 1
+                del repo.refs[name]
+                wt.remote_refs.pop(name, None)
+            return 0
+        if not specs:
+            if not wt.branch:
+                self.err("fatal: You are not currently on a branch.\n")
+                return 128
+            specs = [wt.branch]
+        for spec in specs:
+            src, _, dst = spec.partition(":")
+            force_this = force or src.startswith("+")
+            src = src.lstrip("+")
+            if src == "HEAD":
+                sha, dst = self.head(wt), dst or wt.branch
+            else:
+                sha, dst = wt.branches.get(src) or self.resolve(src), dst or src
+            dst = (dst or "").removeprefix("refs/heads/")
+            if not sha or not dst:
+                self.err(f"error: src refspec {src} does not match any\n")
+                return 1
+            clash = next((b for b in repo.refs if b != dst and (b.startswith(dst + "/") or dst.startswith(b + "/"))), None)
+            if clash is not None:
+                self.err(f" ! [remote rejected] {src} -> {dst} (cannot lock ref 'refs/heads/{dst}': "
+                         f"'refs/heads/{clash}' exists)\n")
+                return 1
+            old = repo.refs.get(dst)
+            if old and old != sha and not force_this and not self.world.is_ancestor(old, sha):
+                self.err(f" ! [rejected]        {src} -> {dst} (non-fast-forward)\nerror: failed to push some refs\n")
+                return 1
+            repo.refs[dst] = sha
+            wt.remote_refs[dst] = sha
+        return 0
+
+    def git_merge(self, a: list[str]) -> int:
+        wt = self.wt()
+        if wt is None:
+            return 128
+        if "--abort" in a:
+            if wt.merge_head is None:
+                self.err("fatal: There is no merge to abort (MERGE_HEAD missing).\n")
+                return 128
+            self.reset_hard(wt, self.head(wt))
+            return 0
+        msg, no_ff, ff_only, pos = None, False, False, []
+        i = 0
+        while i < len(a):
+            x = a[i]
+            if x == "-m":
+                msg, i = a[i + 1], i + 2
+                continue
+            if x == "--no-ff":
+                no_ff = True
+            elif x == "--ff-only":
+                ff_only = True
+            elif x not in ("-q", "--quiet", "--no-edit", "--no-verify"):
+                if x.startswith("-"):
+                    return self.unsupported()
+                pos.append(x)
+            i += 1
+        if len(pos) != 1:
+            return self.unsupported()
+        if wt.merge_head:
+            self.err("fatal: You have not concluded your merge (MERGE_HEAD exists).\n")
+            return 128
+        theirs, ours = self.resolve(pos[0]), self.head(wt)
+        if theirs is None:
+            self.err(f"merge: {pos[0]} - not something we can merge\n")
+            return 1
+        if ours is None:
+            return self.unsupported()
+        if self.world.is_ancestor(theirs, ours):
+            self.out("Already up to date.\n")
+            return 0
+        work, head_tree = self.work_files(wt), self.tree(ours)
+        dirty = sorted(
+            p for p in set(head_tree) | set(wt.index)
+            if wt.index.get(p) != head_tree.get(p) or (p in wt.index and work.get(p) != wt.index[p])
+        )
+        if dirty:
+            self.err("error: Your local changes to the following files would be overwritten by merge:\n\t"
+                     + "\n\t".join(dirty) + "\nAborting\n")
+            return 1
+        if self.world.is_ancestor(ours, theirs) and not no_ff:
+            self.switch(wt, theirs)
+            self.move_head(wt, theirs)
+            self.out(f"Updating {ours[:7]}..{theirs[:7]}\nFast-forward\n")
+            return 0
+        if ff_only:
+            self.err("fatal: Not possible to fast-forward, aborting.\n")
+            return 128
+        base = self.world.merge_base(ours, theirs)
+        merged, conflicts = three_way_merge(self.tree(base), head_tree, self.tree(theirs), pos[0])
+        for path in set(head_tree) | set(merged):
+            if path in merged:
+                if work.get(path) != merged[path]:
+                    self.box.write(f"{wt.root}/{path}", merged[path])
+            else:
+                self.box.remove(f"{wt.root}/{path}")
+        message = msg or f"Merge branch '{pos[0]}'"
+        if conflicts:
+            wt.index = {p: v for p, v in merged.items() if p not in conflicts}
+            wt.unmerged, wt.merge_head, wt.merge_msg = set(conflicts), theirs, message
+            self.out("".join(f"Auto-merging {p}\nCONFLICT ({kind}): Merge conflict in {p}\n" for p, kind in conflicts.items())
+                     + "Automatic merge failed; fix conflicts and then commit the result.\n")
+            return 1
+        wt.index = dict(merged)
+        name, email = self.box.git_config.get("user.name"), self.box.git_config.get("user.email")
+        if not name or not email:
+            self.err("Author identity unknown\n")
+            return 128
+        commit = self.world.new_commit((ours, theirs), merged, message, name, email)
+        self.move_head(wt, commit.sha)
+        self.out("Merge made by the 'ort' strategy.\n")
+        return 0
+
+    def git_merge_base(self, a: list[str]) -> int:
+        refs = [x for x in a if not x.startswith("-")]
+        shas = [self.resolve(r) for r in refs]
+        if len(shas) != 2 or None in shas:
+            self.err("fatal: Not a valid object name\n")
+            return 128
+        if "--is-ancestor" in a:
+            return 0 if self.world.is_ancestor(shas[0], shas[1]) else 1
+        base = self.world.merge_base(shas[0], shas[1])
+        if base is None:
+            return 1
+        self.out(base + "\n")
+        return 0
+
+    def git_log(self, a: list[str]) -> int:
+        fmt, no_merges, author, committer, limit, graph, revs = None, False, None, None, None, False, []
+        i = 0
+        while i < len(a):
+            x = a[i]
+            if x.startswith(("--format=", "--pretty=")):
+                fmt = x.split("=", 1)[1].removeprefix("format:").removeprefix("tformat:")
+                fmt = {"oneline": "%h %s"}.get(fmt, fmt)
+            elif x == "--no-merges":
+                no_merges = True
+            elif x.startswith("--author="):
+                author = x.split("=", 1)[1]
+            elif x.startswith("--committer="):
+                committer = x.split("=", 1)[1]
+            elif x == "-n":
+                limit, i = int(a[i + 1]), i + 1
+            elif re.fullmatch(r"-\d+", x):
+                limit = int(x[1:])
+            elif x.startswith("--max-count="):
+                limit = int(x.split("=", 1)[1])
+            elif x == "--graph":
+                graph = True
+            elif x == "--oneline":
+                fmt = fmt or "%h %s"
+            elif x == "--decorate":
+                pass
+            elif x == "--":
+                break
+            elif x.startswith("-"):
+                return self.unsupported()
+            else:
+                revs.append(x)
+            i += 1
+        include, exclude = [], set()
+        for rev in revs or ["HEAD"]:
+            if ".." in rev:
+                left, right = rev.split("..", 1)
+                lsha, rsha = self.resolve(left or "HEAD"), self.resolve(right or "HEAD")
+                if lsha is None or rsha is None:
+                    self.err(f"fatal: bad revision '{rev}'\n")
+                    return 128
+                exclude |= self.world.ancestors(lsha)
+                include.append(rsha)
+            else:
+                sha = self.resolve(rev)
+                if sha is None:
+                    self.err(f"fatal: bad revision '{rev}'\n")
+                    return 128
+                include.append(sha)
+        reachable: set[str] = set()
+        for sha in include:
+            reachable |= self.world.ancestors(sha)
+        commits = sorted((self.world.commits[s] for s in reachable - exclude), key=lambda c: c.seq, reverse=True)
+        if no_merges:
+            commits = [c for c in commits if len(c.parents) < 2]
+        if author:
+            commits = [c for c in commits if re.search(re.escape(author), f"{c.author} <{c.email}>")]
+        if committer:
+            commits = [c for c in commits if re.search(re.escape(committer), c.committer)]
+        commits = commits[:limit] if limit else commits
+        if graph:
+            lines = []
+            for c in commits:
+                lines.append(f"*{'   ' if len(c.parents) > 1 else ' '}{c.sha[:7]}{self.decoration(c.sha)} {c.subject}")
+                if len(c.parents) > 1:
+                    lines.append("|\\")
+            self.out("".join(line + "\n" for line in lines))
+            return 0
+        fmt = fmt or "commit %H%nAuthor: %an <%ae>%n%n    %s%n"
+        for c in commits:
+            text = (fmt.replace("%H", c.sha).replace("%h", c.sha[:7]).replace("%s", c.subject)
+                    .replace("%an", c.author).replace("%ae", c.email).replace("%cn", c.committer)
+                    .replace("%P", " ".join(c.parents)).replace("%n", "\n"))
+            self.out(text + "\n")
+        return 0
+
+    def decoration(self, sha: str) -> str:
+        wt = self.box.worktree_for(self.cwd)
+        if wt is None:
+            return ""
+        names = []
+        if self.head(wt) == sha:
+            names.append(f"HEAD -> {wt.branch}" if wt.branch else "HEAD")
+        names += [b for b, s in sorted(wt.branches.items()) if s == sha and b != wt.branch]
+        names += [f"origin/{b}" for b, s in sorted(wt.remote_refs.items()) if s == sha]
+        return f" ({', '.join(names)})" if names else ""
+
+    def git_show(self, a: list[str]) -> int:
+        pos = [x for x in a if not x.startswith("-")]
+        if len(pos) == 1 and ":" in pos[0]:
+            ref, path = pos[0].split(":", 1)
+            sha = self.resolve(ref)
+            tree = self.tree(sha)
+            if sha is None or path not in tree:
+                self.err(f"fatal: path '{path}' does not exist in '{ref}'\n")
+                return 128
+            self.out(tree[path].decode("utf-8", "replace"))
+            return 0
+        return self.unsupported()
+
+    def git_symbolic_ref(self, a: list[str]) -> int:
+        repo = self.repo()
+        if repo is not None and "HEAD" in a:
+            self.out(f"{repo.head if '--short' in a else 'refs/heads/' + repo.head}\n")
+            return 0
+        return self.unsupported()
+
+    def git_ls_files(self, a: list[str]) -> int:
+        wt = self.wt()
+        if wt is None:
+            return 128
+        self.out("".join(f"{p}\n" for p in sorted(wt.index)))
+        return 0
+
+    def git_clean(self, a: list[str]) -> int:
+        wt = self.wt()
+        if wt is None:
+            return 128
+        work = self.work_files(wt)
+        keep_ignored = not any("x" in x for x in a if x.startswith("-"))
+        for path in work:
+            if path not in wt.index and not (keep_ignored and self.ignored(wt, path, work)):
+                self.box.remove(f"{wt.root}/{path}")
+        return 0
+
+    def git_reset(self, a: list[str]) -> int:
+        wt = self.wt()
+        if wt is None:
+            return 128
+        if "--hard" not in a:
+            return self.unsupported()
+        refs = [x for x in a if not x.startswith("-")]
+        sha = self.resolve(refs[0] if refs else "HEAD")
+        if sha is None:
+            return 128
+        self.reset_hard(wt, sha)
+        self.move_head(wt, sha)
+        return 0
+
+    def git_bundle(self, a: list[str]) -> int:
+        wt = self.wt()
+        if wt is None:
+            return 128
+        if a[:1] != ["create"] or "--all" not in a:
+            return self.unsupported()
+        path = _resolve_path(self.cwd, [x for x in a[1:] if not x.startswith("-")][0])
+        refs = {**{f"refs/heads/{b}": s for b, s in wt.branches.items()},
+                **{f"refs/remotes/origin/{b}": s for b, s in wt.remote_refs.items()}}
+        body = "# v2 git bundle\n" + "".join(f"{s} {r}\n" for r, s in sorted(refs.items())) + "\n"
+        self.box.write(path, body.encode())
+        return 0
+
+
+# =====================================================================================================================
+# Offline end-to-end harness, part 3: sandboxes, processes and the Archil account
+# =====================================================================================================================
+
+
+def _noop() -> None:
+    """A Python-level call: a signal that ``_thread.interrupt_main`` made pending is handled before it returns."""
+
+
+def ctrl_c_after_return() -> None:
+    """Press Ctrl+C so that it lands at the caller's caller's next Python call, i.e. just after it returns.
+
+    ``interrupt_main()`` alone would be delivered before the fake returns (CPython checks for signals right after
+    the call), which no real Ctrl+C can time. From a worker thread it is a plain Ctrl+C for the main thread.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        _thread.interrupt_main()
+        return
+
+    def hook(frame, event, arg):
+        if event == "call":
+            sys.setprofile(None)
+            _thread.interrupt_main()
+
+    sys.setprofile(hook)
+
+
+class FakeProcess:
+    """A background process started with ``Sandbox.run`` (the app or the dashboard's static server)."""
+
+    def __init__(self, box: ArchilSandbox, command: str, cwd: str, kind: str, *, port: int | None = None,
+                 root: str | None = None, files: dict[str, bytes] | None = None) -> None:
+        self.box = box
+        self.command = command
+        self.cwd = cwd
+        self.kind = kind  # "app", "static" or "other"
+        self.port = port
+        self.root = root
+        self.files = files or {}  # the code the app was started from (a snapshot, like a running node process)
+        self.alive = True
+        self.disconnected = False
+        self.state: dict = {}  # the app's in-memory data
+
+    def disconnect(self) -> None:
+        self.disconnected = True
+
+    def kill(self) -> None:
+        self.alive = False
+
+
+class _HTTPResponse:
+    def __init__(self, status: int, body: bytes, content_type: str) -> None:
+        self.status = status
+        self._body = io.BytesIO(body)
+        self.headers = {"Content-Type": content_type}
+
+    def read(self, n: int = -1) -> bytes:
+        return self._body.read(n)
+
+    def getcode(self) -> int:
+        return self.status
+
+    def __enter__(self) -> _HTTPResponse:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+class _ArchilFiles:
+    def __init__(self, box: ArchilSandbox) -> None:
+        self.box = box
+
+    def upload_file(self, local_path, remote_path, *, mode=None):
+        self.box.require_running("files.upload_file")
+        self.box.write(_resolve_path("/", str(remote_path)), Path(local_path).read_bytes())
+
+    def download_file(self, remote_path, local_path):
+        self.box.require_running("files.download_file")
+        data = self.box.read(str(remote_path))
+        if data is None:
+            raise FileNotFoundError(remote_path)
+        Path(local_path).write_bytes(data)
+
+
+class ArchilSandbox:
+    """One fake Archil sandbox: lifecycle, a filesystem with the job mount, a shell, git, and background processes."""
+
+    def __init__(self, world: FakeArchil, *, name: str, labels: dict, mounts: list[tuple[str, str]],
+                 kwargs: dict, parent: ArchilSandbox | None = None) -> None:
+        self.world = world
+        self.id = f"sbx-{next(world._ids):03d}"
+        self.name = name
+        self.labels = dict(labels)
+        self.kwargs = {**kwargs, "labels": self.labels}  # the cleanup helpers read kwargs["labels"] on fakes
+        self.mounts = list(mounts)
+        self.parent = parent
+        self.status = "running"
+        self.deleted = False
+        self.stop_calls = 0
+        self.fs: dict[str, bytes] = {}
+        self.dirs: set[str] = {"/"}
+        self.worktrees: dict[str, WorkTree] = {}
+        self.git_config: dict[str, str] = {}
+        self.processes: list[FakeProcess] = []
+        self.exposed: dict[int, str] = {}
+        self.timeouts: list[int] = []
+        self.commands: list[str] = []
+        self.runs: list[tuple[str, str]] = []
+        self.files = _ArchilFiles(self)
+        self.shell = MiniShell(self._program, file_test=self._file_test, write_file=self._write_text)
+
+    @property
+    def agent(self) -> str:
+        return str(self.labels.get("agent", "?"))
+
+    @property
+    def label(self) -> str:
+        return f"{self.agent}[{self.id}]"
+
+    def __repr__(self) -> str:
+        return f"<ArchilSandbox {self.label} {self.status}>"
+
+    # ------------------------------------------------------------------------------------------------ lifecycle
+    def require_running(self, what: str) -> None:
+        if self.status != "running":
+            self.world.violation(f"{what} on {self.status} sandbox {self.label}")
+            raise RuntimeError(f"archil: 409 conflict: sandbox {self.id} is {self.status}")
+
+    def exec(self, command, *, cwd=None, env=None, timeout_seconds=None, on_output=None, collect_output=None):
+        self.world.fire("exec", box=self, command=command)
+        self.require_running("exec")
+        with self.world.lock:
+            self.commands.append(command)
+            try:
+                code, out, err = self.shell.run(command, cwd=cwd or "/", env=env)
+            except ShellSyntaxError as exc:
+                self.world.violation(f"{self.label}: shell syntax not modelled by the fake ({exc}): {command[:200]}")
+                code, out, err = 2, "", f"sh: syntax error: {exc}\n"
+        return FakeResult(exit_code=code, status="completed", stdout=out, stderr=err)
+
+    def run(self, command, *, cwd=None, env=None, **_):
+        self.world.fire("run", box=self, command=command)
+        self.require_running("run")
+        with self.world.lock:
+            proc = self._start_process(command, cwd or "/")
+            self.runs.append((command, cwd or "/"))
+            self.processes.append(proc)
+        return proc
+
+    def expose_port(self, port):
+        self.world.fire("expose", box=self, port=port)
+        self.require_running("expose_port")
+        host = f"{int(port)}-{self.id}.sandbox.fake-archil.dev"
+        self.exposed[int(port)] = host
+        self.world.hosts[host] = (self, int(port))
+        return host
+
+    def set_timeout(self, seconds, *args, **kwargs):
+        if self.deleted:
+            raise RuntimeError(f"archil: 404 sandbox {self.id} not found")
+        self.timeouts.append(seconds)
+
+    def stop(self, *, wait=True, **_):
+        if self.deleted:
+            raise RuntimeError(f"archil: 404 sandbox {self.id} not found")
+        self.stop_calls += 1
+        self.status = "stopped"
+        for proc in self.processes:
+            proc.kill()
+        return self
+
+    def start(self, *, wait=True, **_):
+        if self.deleted:
+            raise RuntimeError(f"archil: 404 sandbox {self.id} not found")
+        self.status = "running"
+        return self
+
+    def delete(self):
+        self.world.fire("delete", box=self)
+        if self.deleted:
+            raise RuntimeError(f"archil: 404 sandbox {self.id} not found")
+        self.status, self.deleted = "deleted", True
+        for proc in self.processes:
+            proc.kill()
+        for host in list(self.exposed.values()):
+            self.world.hosts.pop(host, None)
+
+    # --------------------------------------------------------------------------------------------- filesystem
+    def _route(self, path: str) -> tuple[str, str]:
+        path = posixpath.normpath(path)
+        for mount_path, sub in self.mounts:
+            if path == mount_path or path.startswith(mount_path.rstrip("/") + "/"):
+                rest = path[len(mount_path) :].strip("/")
+                return "disk", "/".join(p for p in (sub, rest) if p)
+        return "fs", path
+
+    def read(self, path: str) -> bytes | None:
+        kind, key = self._route(path)
+        if kind == "disk":
+            try:
+                return bytes(self.world.disk.get_object(key))
+            except KeyError:
+                return None
+        return self.fs.get(key)
+
+    def write(self, path: str, data: bytes) -> None:
+        kind, key = self._route(path)
+        if kind == "disk":
+            self.world.disk.put_object(key, data)
+        else:
+            self.fs[key] = bytes(data)
+            parent = posixpath.dirname(key)
+            while parent not in self.dirs:
+                self.dirs.add(parent)
+                parent = posixpath.dirname(parent)
+
+    def remove(self, path: str) -> None:
+        kind, key = self._route(path)
+        if kind == "disk":
+            self.world.disk.store.pop(key, None)
+        else:
+            self.fs.pop(key, None)
+
+    def mkdir(self, path: str) -> None:
+        kind, key = self._route(path)
+        if kind == "disk":
+            self.world.disk_dirs.add(key)
+        else:
+            while key not in self.dirs:
+                self.dirs.add(key)
+                key = posixpath.dirname(key)
+
+    def files_under(self, path: str) -> dict[str, bytes]:
+        path = posixpath.normpath(path)
+        kind, key = self._route(path)
+        if kind == "disk":
+            prefix = key.rstrip("/") + "/"
+            snapshot = self.world.disk.store.copy()
+            return {path.rstrip("/") + "/" + k[len(prefix) :]: bytes(v) for k, v in snapshot.items() if k.startswith(prefix)}
+        prefix = path.rstrip("/") + "/"
+        return {k: v for k, v in self.fs.items() if k.startswith(prefix)}
+
+    def is_dir(self, path: str) -> bool:
+        kind, key = self._route(path)
+        if kind == "disk":
+            return key in self.world.disk_dirs or any(k.startswith(key + "/") for k in self.world.disk.store.copy())
+        return key in self.dirs or bool(self.files_under(path))
+
+    def worktree_for(self, path: str) -> WorkTree | None:
+        path = posixpath.normpath(path or "/")
+        found = [wt for root, wt in self.worktrees.items() if path == root or path.startswith(root.rstrip("/") + "/")]
+        return max(found, key=lambda wt: len(wt.root)) if found else None
+
+    def _file_test(self, flag: str, path: str) -> bool:
+        if path.endswith("/.git/MERGE_HEAD"):
+            wt = self.worktrees.get(path[: -len("/.git/MERGE_HEAD")])
+            return wt is not None and wt.merge_head is not None
+        if path.endswith("/.git"):
+            return path[: -len("/.git")] in self.worktrees
+        is_file, is_dir = self.read(path) is not None, self.is_dir(path)
+        return {"-f": is_file, "-d": is_dir, "-e": is_file or is_dir}[flag]
+
+    def _write_text(self, path: str, text: str, append: bool) -> None:
+        old = (self.read(path) or b"") if append else b""
+        self.write(path, old + text.encode("utf-8"))
+
+    def _package_json(self, cwd: str) -> dict | str | None:
+        raw = self.read(f"{cwd.rstrip('/')}/package.json")
+        if raw is None:
+            return None
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            return "invalid"
+        return data if isinstance(data, dict) else "invalid"
+
+    def _rel_files(self, root: str) -> dict[str, bytes]:
+        prefix = root.rstrip("/") + "/"
+        return {
+            path[len(prefix) :]: data
+            for path, data in self.files_under(root).items()
+            if not path[len(prefix) :].startswith(("node_modules/", ".git/"))
+        }
+
+    # ---------------------------------------------------------------------------------------------- processes
+    def _start_process(self, command: str, cwd: str) -> FakeProcess:
+        words = command.split()
+        if words[:3] == ["python3", "-m", "http.server"]:
+            root = words[words.index("--directory") + 1] if "--directory" in words else cwd
+            return FakeProcess(self, command, cwd, "static", port=int(words[3]), root=root)
+        if words[:2] in (["npm", "start"], ["npm", "run"]) or words[:1] == ["node"]:
+            pkg = self._package_json(cwd)
+            script = pkg.get("scripts", {}).get("start", "") if isinstance(pkg, dict) else ""
+            entry = words[1] if words[0] == "node" else (script.split()[1] if script.startswith("node ") else None)
+            files = self._rel_files(cwd)
+            proc = FakeProcess(self, command, cwd, "app", files=files)
+            broken = any(b"<<<<<<< " in data for rel, data in files.items() if rel.endswith((".js", ".json")))
+            if not entry or entry not in files or broken:
+                proc.alive = False  # node exits at once: missing entry point or a syntax error
+                return proc
+            text = files[entry].decode("utf-8", "replace")
+            m = re.search(r"\|\|\s*(\d{2,5})\b", text) or re.search(r"listen\(\s*(\d{2,5})\b", text)
+            proc.port = int(m.group(1)) if m else 3000
+            return proc
+        return FakeProcess(self, command, cwd, "other")
+
+    # ----------------------------------------------------------------------------------------------- programs
+    def _program(self, argv: list[str], ctx: SimpleNamespace, out: _IO) -> int:
+        handler = {
+            "git": lambda a, c, o: FakeGit(self.world, self).run(a, c, o),
+            "npm": self._npm,
+            "node": self._node,
+            "python3": self._python,
+            "curl": self._curl,
+            "fuser": self._fuser,
+            "pkill": self._pkill,
+            "mkdir": self._mkdir,
+            "cat": self._cat,
+            "head": self._head,
+            "ls": self._ls,
+            "rm": self._rm,
+            "touch": self._touch,
+        }.get(argv[0])
+        if handler is None:
+            return self._unsupported(argv, out)
+        return handler(argv, ctx, out)
+
+    def _unsupported(self, argv: list[str], out: _IO) -> int:
+        self.world.violation(f"{self.label}: program not modelled by the fake: {' '.join(argv)[:200]}")
+        out.err.append(f"sh: {argv[0]}: not modelled by the fake sandbox\n")
+        return 127
+
+    def _npm(self, argv, ctx, out) -> int:
+        sub = argv[1] if len(argv) > 1 else ""
+        pkg = self._package_json(ctx.cwd)
+        if pkg is None:
+            out.err.append(f"npm ERR! code ENOENT\nnpm ERR! enoent Could not read package.json in {ctx.cwd}\n")
+            return 254
+        if pkg == "invalid":
+            out.err.append("npm ERR! code EJSONPARSE\nnpm ERR! JSON.parse Failed to parse package.json\n")
+            return 1
+        if sub in ("install", "i", "ci"):
+            self.write(f"{ctx.cwd}/node_modules/.package-lock.json", b"{}\n")
+            out.out.append("\nup to date, audited 1 package in 120ms\n\nfound 0 vulnerabilities\n")
+            return 0
+        if sub in ("test", "t") or argv[1:3] == ["run", "test"]:
+            script = (pkg.get("scripts") or {}).get("test", "")
+            if not script.startswith("node --test"):
+                out.err.append('npm ERR! Missing script: "test"\n')
+                return 1
+            out.out.append(f"\n> {pkg.get('name', 'app')}@{pkg.get('version', '1.0.0')} test\n> {script}\n\n")
+            return self._node_test(script.split()[2:], ctx, out)
+        return self._unsupported(argv, out)
+
+    def _node(self, argv, ctx, out) -> int:
+        if argv[1:2] == ["--test"]:
+            return self._node_test(argv[2:], ctx, out)
+        return self._unsupported(argv, out)
+
+    def _node_test(self, patterns: list[str], ctx, out) -> int:
+        """``node --test``: each test file passes unless the world's rules find a problem (see ``test_problems``)."""
+        files = self._rel_files(ctx.cwd)
+        if patterns:
+            chosen = sorted(rel for rel in files if any(fnmatch.fnmatchcase(rel, pat) for pat in patterns))
+        else:
+            chosen = sorted(rel for rel in files if rel.endswith(".test.js"))
+        if not chosen:
+            out.err.append(f"Could not find '{' '.join(patterns) or '*.test.js'}'\n")
+            return 1
+        lines, n, passed, failed = ["TAP version 13"], 0, 0, 0
+        for rel in chosen:
+            problems = self.world.test_problems(files, rel)
+            for _ in range(max(1, len(re.findall(r"\btest\(", files[rel].decode("utf-8", "replace"))))):
+                n += 1
+                if problems:
+                    failed += 1
+                    lines += [f"not ok {n} - {rel}", "  ---", f"  error: '{problems[0]}'", "  ..."]
+                else:
+                    passed += 1
+                    lines.append(f"ok {n} - {rel}")
+        lines += [f"1..{n}", f"# tests {n}", "# suites 0", f"# pass {passed}", f"# fail {failed}",
+                  "# cancelled 0", "# skipped 0", "# todo 0", "# duration_ms 42.5"]
+        out.out.append("\n".join(lines) + "\n")
+        return 1 if failed else 0
+
+    def _python(self, argv, ctx, out) -> int:
+        from elves import bridge
+
+        if argv[1:2] != ["-c"] or len(argv) < 3:
+            return self._unsupported(argv, out)
+        script, env = argv[2], ctx.vars
+        if script == bridge._LINK_SCAN_SCRIPT:
+            out.out.append("[]\n")  # the fake filesystem has no symlinks
+            return 0
+        if script == bridge._READ_SCRIPT:
+            path, limit = env["ELVES_PATH"], int(env["ELVES_LIMIT"])
+            data = self.read(path)
+            if data is None:
+                out.err.append("Is a directory\n" if self.is_dir(path) else "No such file or directory\n")
+                return 3 if self.is_dir(path) else 2
+            if len(data) > limit:
+                out.err.append(f"file is too large ({len(data)} bytes; the limit is {limit})\n")
+                return 3
+            out.out.append(base64.b64encode(data).decode("ascii"))
+            return 0
+        if script in (bridge._LIST_SCRIPT, bridge._GREP_SCRIPT):
+            root, skip = env["ELVES_PATH"], set(env["ELVES_SKIP"].split(","))
+            if self.read(root) is not None:
+                found = {posixpath.basename(root): self.read(root)}
+            elif self.is_dir(root):
+                prefix = root.rstrip("/") + "/"
+                found = {k[len(prefix) :]: v for k, v in sorted(self.files_under(root).items())
+                         if not set(k[len(prefix) :].split("/")[:-1]) & skip}
+            else:
+                out.err.append(f"missing path: {root}\n")
+                return 2
+            if script == bridge._LIST_SCRIPT:
+                out.out.append("\n".join(sorted(found)) + "\n")
+                return 0
+            rx = re.compile(env["ELVES_PATTERN"])
+            for shown, data in found.items():
+                for n, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+                    if rx.search(line):
+                        out.out.append(f"{shown}:{n}:{line[:300]}\n")
+            return 0
+        m = re.search(r"urlopen\('http://127\.0\.0\.1:(\d+)(/[^']*)'", script)
+        if m:  # the orchestrator's "is the app listening yet" probe
+            try:
+                status, _, _ = self.world.http(self, int(m.group(1)), "GET", m.group(2))
+            except ConnectionError:
+                out.err.append("ConnectionRefusedError: [Errno 111] Connection refused\n")
+                return 1
+            out.out.append(f"{status}\n")
+            return 0
+        return self._unsupported(argv, out)
+
+    def _curl(self, argv, ctx, out) -> int:
+        method, data, out_file, wfmt, url, fail = None, None, None, None, None, False
+        args = iter(argv[1:])
+        for x in args:
+            if x in ("-s", "-S", "-sS", "--silent", "-L", "--location"):
+                continue
+            if x in ("-f", "--fail", "-sf", "-fsS", "-sSf"):
+                fail = True
+            elif x in ("-X", "--request"):
+                method = next(args)
+            elif x in ("-d", "--data", "--data-raw"):
+                data = next(args)
+            elif x in ("-H", "--header", "--max-time", "-m"):
+                next(args)
+            elif x in ("-o", "--output"):
+                out_file = next(args)
+            elif x in ("-w", "--write-out"):
+                wfmt = next(args)
+            elif x.startswith("-"):
+                return self._unsupported(argv, out)
+            else:
+                url = x
+        method = method or ("POST" if data is not None else "GET")
+        try:
+            status, _, body = self.world.http_url(url or "", method, (data or "").encode(), from_box=self)
+        except LookupError:
+            out.err.append("curl: (6) Could not resolve host\n")
+            return 6
+        except ConnectionError:
+            out.err.append("curl: (7) Failed to connect: Connection refused\n")
+            return 7
+        if out_file != "/dev/null":
+            out.out.append(body.decode("utf-8", "replace"))
+        if wfmt:
+            out.out.append(wfmt.replace("%{http_code}", str(status)).replace("\\n", "\n"))
+        return 22 if fail and status >= 400 else 0
+
+    def _fuser(self, argv, ctx, out) -> int:
+        ports = [int(a.split("/")[0]) for a in argv[1:] if re.fullmatch(r"\d+/tcp", a)]
+        killed = [p for p in self.processes if p.alive and p.port in ports]
+        for proc in killed:
+            proc.kill()
+        return 0 if killed else 1
+
+    def _pkill(self, argv, ctx, out) -> int:
+        pattern = [a for a in argv[1:] if not a.startswith("-")][0]
+        killed = [p for p in self.processes if p.alive and re.search(pattern, p.command)]
+        for proc in killed:
+            proc.kill()
+        return 0 if killed else 1
+
+    def _mkdir(self, argv, ctx, out) -> int:
+        for path in (a for a in argv[1:] if not a.startswith("-")):
+            self.mkdir(_resolve_path(ctx.cwd, path))
+        return 0
+
+    def _cat(self, argv, ctx, out) -> int:
+        code = 0
+        for path in (a for a in argv[1:] if not a.startswith("-")):
+            data = self.read(_resolve_path(ctx.cwd, path))
+            if data is None:
+                out.err.append(f"cat: {path}: No such file or directory\n")
+                code = 1
+            else:
+                out.out.append(data.decode("utf-8", "replace"))
+        return code
+
+    def _head(self, argv, ctx, out) -> int:
+        count, files = 10, []
+        args = iter(argv[1:])
+        for x in args:
+            if re.fullmatch(r"-\d+", x):
+                count = int(x[1:])
+            elif x == "-n":
+                count = int(next(args))
+            else:
+                files.append(x)
+        text = "".join((self.read(_resolve_path(ctx.cwd, f)) or b"").decode() for f in files) if files else out.stdin
+        out.out.append("".join(line + "\n" for line in text.splitlines()[:count]))
+        return 0
+
+    def _ls(self, argv, ctx, out) -> int:
+        target = _resolve_path(ctx.cwd, next((a for a in argv[1:] if not a.startswith("-")), "."))
+        prefix = target.rstrip("/") + "/"
+        names = sorted({k[len(prefix) :].split("/")[0] for k in self.files_under(target)})
+        out.out.append("".join(f"{n}\n" for n in names))
+        return 0
+
+    def _rm(self, argv, ctx, out) -> int:
+        for path in (a for a in argv[1:] if not a.startswith("-")):
+            full = _resolve_path(ctx.cwd, path)
+            for key in list(self.files_under(full)):
+                self.remove(key)
+            self.remove(full)
+        return 0
+
+    def _touch(self, argv, ctx, out) -> int:
+        for path in (a for a in argv[1:] if not a.startswith("-")):
+            full = _resolve_path(ctx.cwd, path)
+            if self.read(full) is None:
+                self.write(full, b"")
+        return 0
+
+
+class ForkableSandbox(ArchilSandbox):
+    """A sandbox that also supports ``fork`` (archil >= 0.27); the plain class forces the create-spawn path."""
+
+    def fork(self, *, name=None, labels=None, wait=True):
+        self.world.fire("fork", box=self, stage="request", labels=labels or {})
+        if self.deleted:
+            raise RuntimeError(f"archil: 404 sandbox {self.id} not found")
+        child = self.world._register(
+            name=name or f"{self.name}-fork",
+            labels=dict(self.labels if labels is None else labels),
+            mounts=self.mounts,
+            kwargs={k: v for k, v in self.kwargs.items() if k in ("max_ttl_seconds", "on_timeout", "base_image")},
+            parent=self,
+        )
+        child.fs, child.dirs = dict(self.fs), set(self.dirs)
+        child.worktrees = copy.deepcopy(self.worktrees)
+        child.git_config = dict(self.git_config)
+        self.world.check_labels(child, "fork")
+        self.world.fire("fork", box=self, stage="created", child=child, labels=child.labels)
+        return child
+
+
+class ArchilDisk(MemDisk):
+    """The shared workshop disk: thread-safe object API, share links, and hooks for failure injection."""
+
+    def __init__(self, world: FakeArchil | None = None) -> None:
+        super().__init__()
+        self.id = "disk-e2e"
+        self.world = world
+        self.shared: list[tuple[str, int | None]] = []
+        self._lock = threading.RLock()
+
+    def put_object(self, key, body, content_type=None):
+        if self.world is not None:
+            self.world.fire("put", key=key)
+            if "/chat/" in key and key in self.store:
+                self.world.violation(f"chat message {key} was overwritten (two writers in one millisecond)")
+        with self._lock:
+            super().put_object(key, body, content_type)
+
+    def append_object(self, key, body, content_type=None):
+        with self._lock:
+            super().append_object(key, body, content_type)
+
+    def get_object(self, key):
+        with self._lock:
+            return super().get_object(key)
+
+    def list_objects(self, prefix=None, *, recursive=False, **kwargs):
+        with self._lock:
+            return super().list_objects(prefix, recursive=recursive, **kwargs)
+
+    def share(self, key, expires_in=None):
+        if self.world is not None:
+            self.world.fire("share", key=key)
+        if key not in self.store:
+            raise KeyError(f"archil: 404 object {key} not found")
+        self.shared.append((key, expires_in))
+        return SimpleNamespace(url=f"https://share.fake-archil.dev/{key}?expires_in={expires_in}", expires_in=expires_in)
+
+    def text(self, key: str) -> str:
+        return self.store[key].decode("utf-8")
+
+
+class _SandboxesAPI:
+    def __init__(self, world: FakeArchil) -> None:
+        self.world = world
+
+    def create(self, **kwargs):
+        return self.world._create(**kwargs)
+
+    def get(self, sandbox_id, **_):
+        box = self.world.find(sandbox_id)
+        if box is None or box.deleted:
+            raise RuntimeError(f"archil: 404 sandbox {sandbox_id} not found")
+        return box
+
+    def list(self, labels=None, **_):
+        wanted = labels or {}
+        return [b for b in self.world.boxes if not b.deleted and all(b.labels.get(k) == v for k, v in wanted.items())]
+
+
+def plain_app(proc: FakeProcess, method: str, path: str, body: bytes) -> tuple[int, str, bytes]:
+    """Default app behaviour: every GET answers 200."""
+    return (200, "text/plain", b"ok") if method == "GET" else (404, "text/plain", b"not found")
+
+
+class FakeArchil:
+    """A fake Archil account and the world its sandboxes live in.
+
+    Pass it as ``client`` and ``FakeArchil.disk`` as ``disk`` to ``run_job``. It records ``violations`` (exec on a
+    stopped or deleted sandbox, unlabelled sandboxes, commands it cannot model...) and supports failure injection
+    through ``on(event, action, when=...)`` with events ``create``, ``fork``, ``exec``, ``run``, ``expose``,
+    ``delete``, ``put`` and ``share``; ``action`` is ``"ctrl_c"`` (raise KeyboardInterrupt right there),
+    ``"sigint"`` (``_thread.interrupt_main()``, a real Ctrl+C for the main thread), an exception, or a callable.
+    """
+
+    def __init__(self, *, fork: bool = True, app=None) -> None:
+        self.lock = threading.RLock()
+        self.disk = ArchilDisk(self)
+        self.supports_fork = fork
+        self.app = app or plain_app
+        self.boxes: list[ArchilSandbox] = []
+        self.created = self.boxes
+        self.repos: dict[str, BareRepo] = {}
+        self.commits: dict[str, Commit] = {}
+        self.hosts: dict[str, tuple[ArchilSandbox, int]] = {}
+        self.disk_dirs: set[str] = set()
+        self.violations: list[str] = []
+        self.harness_errors: list[str] = []
+        self.hooks: list[SimpleNamespace] = []
+        self.fired: list[tuple[str, dict]] = []
+        self.sandboxes = _SandboxesAPI(self)
+        self._ids = itertools.count(1)
+        self._seq = itertools.count(1)
+
+    # ------------------------------------------------------------------------------------------- sandbox API
+    def _create(self, **kwargs) -> ArchilSandbox:
+        labels = dict(kwargs.get("labels") or {})
+        self.fire("create", stage="request", labels=labels)
+        mounts = []
+        for spec in kwargs.get("mounts") or []:
+            if getattr(spec, "disk", None) is not self.disk:
+                self.violation(f"sandbox {kwargs.get('name')} mounts a disk that is not the workshop disk")
+            mounts.append((getattr(spec, "path", None) or "/mnt/archil", getattr(spec, "subdirectory", None) or ""))
+        box = self._register(name=kwargs.get("name", ""), labels=labels, mounts=mounts, kwargs=kwargs)
+        self.check_labels(box, "create")
+        job = labels.get("job")
+        if job and mounts != [("/workshop", f"jobs/{job}")]:
+            self.violation(f"{box.label} mounts {mounts}, not only jobs/{job} at /workshop")
+        if kwargs.get("on_timeout") != "delete" or not kwargs.get("max_ttl_seconds"):
+            self.violation(f"{box.label} has no delete-on-timeout TTL: {kwargs.get('max_ttl_seconds')}, "
+                           f"{kwargs.get('on_timeout')}")
+        self.fire("create", stage="created", box=box, labels=box.labels)
+        return box
+
+    def _register(self, *, name, labels, mounts, kwargs, parent=None) -> ArchilSandbox:
+        cls = ForkableSandbox if self.supports_fork else ArchilSandbox
+        box = cls(self, name=name, labels=labels, mounts=mounts, kwargs=kwargs, parent=parent)
+        with self.lock:
+            self.boxes.append(box)
+        return box
+
+    def check_labels(self, box: ArchilSandbox, how: str) -> None:
+        missing = [k for k in ("app", "job", "agent", "run") if not box.labels.get(k)]
+        if missing or box.labels.get("app") != "elves":
+            self.violation(f"{how}: {box.label} is missing labels {missing} (labels: {box.labels})")
+
+    def find(self, sandbox_id: str) -> ArchilSandbox | None:
+        return next((b for b in self.boxes if b.id == sandbox_id), None)
+
+    def by_agent(self, agent: str) -> list[ArchilSandbox]:
+        return [b for b in self.boxes if b.agent == agent]
+
+    def leaked(self) -> list[ArchilSandbox]:
+        """Sandboxes of the run that still exist (and would keep costing money until their TTL)."""
+        return [b for b in self.boxes if not b.deleted and not getattr(b, "bystander", False)]
+
+    def bystander(self, job: str = "someone-elses-job", agent: str = "elf-1") -> ArchilSandbox:
+        """A sandbox of another Elves run on the same account: no cleanup may touch it."""
+        box = self._register(name=f"elves-{job}-{agent}", labels={"app": "elves", "job": job, "agent": agent,
+                                                                  "run": "0ther0ne"}, mounts=[], kwargs={})
+        box.bystander = True
+        return box
+
+    # ------------------------------------------------------------------------------------- failure injection
+    def on(self, event: str, action, *, when=None, times: int = 1) -> FakeArchil:
+        self.hooks.append(SimpleNamespace(event=event, action=action, when=when, times=times))
+        return self
+
+    def fire(self, event: str, **info) -> None:
+        for hook in list(self.hooks):
+            if hook.event != event or hook.times == 0:
+                continue
+            ev = SimpleNamespace(**info)
+            if hook.when is not None and not hook.when(ev):
+                continue
+            with self.lock:
+                if hook.times == 0:
+                    continue
+                hook.times -= 1
+            self.fired.append((event, {k: getattr(v, "label", v) for k, v in info.items()}))
+            if hook.action == "ctrl_c":
+                raise KeyboardInterrupt()
+            if hook.action == "sigint":
+                _thread.interrupt_main()
+                _noop()
+            elif isinstance(hook.action, BaseException):
+                raise hook.action
+            elif callable(hook.action):
+                hook.action(ev)
+
+    def violation(self, message: str) -> None:
+        with self.lock:
+            self.violations.append(message)
+
+    def harness_error(self, message: str) -> None:
+        """A scripted brain or the harness itself hit something unexpected (fails ``assert_clean_exit``)."""
+        with self.lock:
+            self.harness_errors.append(message)
+
+    # -------------------------------------------------------------------------------------------------- git
+    def repo_key(self, box: ArchilSandbox, path: str) -> str:
+        kind, key = box._route(path)
+        return f"disk:{key}" if kind == "disk" else f"{box.id}:{key}"
+
+    def create_repo(self, box: ArchilSandbox, path: str, head: str) -> BareRepo:
+        key = self.repo_key(box, path)
+        repo = self.repos.setdefault(key, BareRepo(head))
+        if key.startswith("disk:"):  # a marker object, so the disk listing shows the bare repo like Archil would
+            self.disk.put_object(key[len("disk:") :] + "/HEAD", f"ref: refs/heads/{head}\n".encode())
+        return repo
+
+    def repo_at(self, box: ArchilSandbox, path: str) -> BareRepo | None:
+        return self.repos.get(self.repo_key(box, path))
+
+    def job_repo(self, job_id: str) -> BareRepo | None:
+        return self.repos.get(f"disk:jobs/{job_id}/repo.git")
+
+    def new_commit(self, parents, tree, message, author, email) -> Commit:
+        seq = next(self._seq)
+        digest = hashlib.sha1(
+            repr((seq, parents, message, author, sorted((k, hashlib.sha1(v).hexdigest()) for k, v in tree.items())))
+            .encode()
+        ).hexdigest()
+        commit = Commit(digest, tuple(parents), dict(tree), message, author, email, author, seq)
+        self.commits[digest] = commit
+        return commit
+
+    def ancestors(self, sha: str) -> set[str]:
+        seen, stack = set(), [sha]
+        while stack:
+            current = stack.pop()
+            if current and current not in seen:
+                seen.add(current)
+                stack.extend(self.commits[current].parents)
+        return seen
+
+    def is_ancestor(self, a: str, b: str) -> bool:
+        return a in self.ancestors(b)
+
+    def merge_base(self, a: str, b: str) -> str | None:
+        common = self.ancestors(a) & self.ancestors(b)
+        return max(common, key=lambda s: self.commits[s].seq) if common else None
+
+    def tree(self, job_id: str, branch: str = "main") -> dict[str, str]:
+        """The files of ``branch`` in the job's bare repository (what `elves pull` would hand the user)."""
+        repo = self.job_repo(job_id)
+        sha = repo.refs.get(branch) if repo else None
+        return {k: v.decode("utf-8") for k, v in self.commits[sha].tree.items()} if sha else {}
+
+    # -------------------------------------------------------------------------------------------- node tests
+    def test_problems(self, files: dict[str, bytes], rel: str) -> list[str]:
+        """Why ``node --test`` fails for test file ``rel``: conflict markers anywhere, a ``require('./x')`` that
+        does not resolve (transitively), or a ``// expect: <path> contains|lacks "<text>"`` line that is false."""
+        problems = [
+            f"SyntaxError: Unexpected token '<<' in {path}"
+            for path, data in sorted(files.items())
+            if path.endswith((".js", ".json")) and b"<<<<<<< " in data
+        ]
+        problems += self._missing_requires(files, rel, set())
+        text = files[rel].decode("utf-8", "replace")
+        for m in re.finditer(r'//\s*expect:\s*(\S+)\s+(contains|lacks)\s+"([^"]*)"', text):
+            path, verb, needle = m.groups()
+            present = needle in files.get(path, b"").decode("utf-8", "replace")
+            if present != (verb == "contains"):
+                problems.append(f"AssertionError: expected {path} to {verb[:-1] if verb == 'contains' else 'lack'} {needle!r}")
+        return problems
+
+    def _missing_requires(self, files: dict[str, bytes], rel: str, seen: set[str]) -> list[str]:
+        if rel in seen:
+            return []
+        seen.add(rel)
+        missing = []
+        for m in re.finditer(r"require\('(\.{1,2}/[^']+)'\)", files.get(rel, b"").decode("utf-8", "replace")):
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(rel), m.group(1)))
+            hit = next((c for c in (target, target + ".js", target + "/index.js") if c in files), None)
+            if hit is None:
+                missing.append(f"Error: Cannot find module '{m.group(1)}' (required from {rel})")
+            else:
+                missing += self._missing_requires(files, hit, seen)
+        return missing
+
+    # -------------------------------------------------------------------------------------------------- http
+    def http(self, box: ArchilSandbox, port: int, method: str, path: str, body: bytes = b"") -> tuple[int, str, bytes]:
+        proc = next((p for p in reversed(box.processes) if p.alive and p.port == port), None)
+        if proc is None or box.status != "running":
+            raise ConnectionRefusedError(f"nothing listens on {box.label}:{port}")
+        if proc.kind == "static":
+            rel = path.split("?")[0].lstrip("/") or "index.html"
+            data = box.read(f"{proc.root}/{rel}")
+            return (200, "text/html", data) if data is not None else (404, "text/plain", b"File not found")
+        return self.app(proc, method, path, body)
+
+    def http_url(self, url: str, method: str = "GET", body: bytes = b"", *, from_box: ArchilSandbox | None = None):
+        parts = urllib.parse.urlsplit(url)
+        path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+        if parts.hostname in ("127.0.0.1", "localhost") and from_box is not None:
+            return self.http(from_box, parts.port or 80, method, path, body)
+        if parts.hostname in self.hosts:
+            box, port = self.hosts[parts.hostname]
+            return self.http(box, port, method, path, body)
+        raise LookupError(parts.hostname)
+
+    def urlopen(self, url, timeout=None, data=None, **_):
+        """Stands in for ``urllib.request.urlopen`` on the laptop (the public URL checks)."""
+        url = getattr(url, "full_url", url)
+        try:
+            status, ctype, body = self.http_url(url, "POST" if data else "GET", data or b"")
+        except LookupError as exc:
+            raise urllib.error.URLError(f"getaddrinfo failed for {exc}") from None
+        except ConnectionError:
+            raise urllib.error.HTTPError(url, 502, "Bad Gateway", {}, io.BytesIO(b"no upstream")) from None
+        if status >= 400:
+            raise urllib.error.HTTPError(url, status, "error", {}, io.BytesIO(body))
+        return _HTTPResponse(status, body, ctype)
