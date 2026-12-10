@@ -49,7 +49,7 @@ At the start of the run, the CLI prints the job id and `>> Live dashboard: https
 
 ## `elves hands [PROMPT]`
 
-Safe-hands mode: creates one labelled, TTL-limited Archil sandbox and starts Claude Code interactively with no local tools (`--tools ""`, `--strict-mcp-config`, `--allowedTools "mcp__elves__*"`), so the Elves MCP bridge in that sandbox is its only pair of hands. When Claude Code exits, `/work` is saved as branch `hands-snapshot` in `jobs/<job>/result/repo.bundle` (import it with `elves pull`) and the sandbox is deleted. Needs a terminal and a `claude.ai` login. The exit status is Claude Code's, `130` after Ctrl+C or SIGTERM, and `1` if the sandbox could not be deleted.
+Safe-hands mode ([guide](SAFE_HANDS.md)): creates one labelled, TTL-limited Archil sandbox and starts Claude Code interactively with no local tools (`--tools ""`, `--strict-mcp-config`, `--allowedTools "mcp__elves__*"`), so the Elves MCP bridge in that sandbox is its only pair of hands. When Claude Code exits, `/work` is saved as branch `hands-snapshot` in `jobs/<job>/result/repo.bundle` (import it with `elves pull`) and the sandbox is deleted. Needs a terminal and a `claude.ai` login. The exit status is Claude Code's, `130` after Ctrl+C or SIGTERM, and `1` if the sandbox could not be deleted.
 
 | Option | Default | Meaning |
 |---|---|---|
