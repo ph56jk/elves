@@ -5,10 +5,12 @@ from __future__ import annotations
 import re
 
 import archil
+import httpx  # archil's HTTP client: its transport errors are not OSError subclasses
 
 from .archil_client import redact_secrets
 from .config import ConfigError
 from .orchestrator import OrchestratorError
+from .preflight import CLAUDE_INSTALL_COMMAND, DISK_NOT_FOUND_HINT, PreflightError
 from .santa import PlanningError
 
 MAX_ERROR_CHARS = 400
@@ -106,6 +108,12 @@ def _format_archil_error(exc: archil.ArchilError) -> tuple[str, str | None]:
             "Check your Archil plan limits or choose a network configuration included in your plan.",
         )
     if _name_rejected(status, code, detail):
+        if "disk" in detail.lower():
+            return _finish(
+                _with_detail("Archil rejected the disk name", detail),
+                "A disk called elves-workshop probably exists already: put its id on the ELVES_DISK_ID= line "
+                "in .env and run `uv run elves init` again.",
+            )
         return _finish(_with_detail("Archil rejected the sandbox name", detail), _SANDBOX_NAMING_RULES)
     if status in (401, 403):
         return _finish(
@@ -113,10 +121,7 @@ def _format_archil_error(exc: archil.ArchilError) -> tuple[str, str | None]:
             "Check ARCHIL_API_KEY in your .env file or environment, then try again.",
         )
     if status == 404:
-        return _finish(
-            _with_detail("Archil could not find the requested disk or sandbox", detail),
-            "Check ELVES_DISK_ID and any sandbox id; run `elves init` if the workshop disk is missing.",
-        )
+        return _finish(_with_detail("Archil could not find the requested disk or sandbox", detail), DISK_NOT_FOUND_HINT)
     if status == 429:
         return _finish(
             _with_detail("Archil rate limit reached (HTTP 429)", detail),
@@ -157,8 +162,16 @@ def _format_planning_error(exc: PlanningError) -> tuple[str, str | None]:
 def _format_orchestrator_error(exc: OrchestratorError) -> tuple[str, str | None]:
     detail = _detail(exc)
     lower = detail.lower()
-    if "claude" in lower and "not logged in" in lower:
-        hint = "Run `claude`, log in with a claude.ai account, then try again."
+    if "claude" in lower and "not installed" in lower:
+        hint = (
+            f"Install Claude Code (`{CLAUDE_INSTALL_COMMAND}`), run `claude` and log in with your claude.ai account, "
+            "then retry; or try the pipeline without Claude using --mock."
+        )
+    elif "claude" in lower and "not logged in" in lower:
+        hint = (
+            "Run `claude`, type /login and choose your claude.ai account (check with `claude auth status`), "
+            "then retry; or use --mock."
+        )
     elif "integration tests failed" in lower or "tests failed" in lower:
         hint = "Open the job report or run the integration test command locally to inspect the failure."
     elif "merge" in lower and ("conflict" in lower or "failed" in lower):
@@ -184,6 +197,11 @@ def _is_missing_claude(exc: FileNotFoundError) -> bool:
 
 def _format_os_error(exc: OSError) -> tuple[str, str | None]:
     detail = _detail(exc)
+    if isinstance(exc, (PermissionError, IsADirectoryError)):
+        return _finish(
+            _with_detail("Could not access a local file", detail),
+            "Check that the file named above exists and that you can write to it (for example `ls -l .env`).",
+        )
     if isinstance(exc, TimeoutError):
         prefix = "Network operation timed out"
     elif isinstance(exc, ConnectionError):
@@ -202,8 +220,11 @@ def format_friendly_error(exc: BaseException) -> tuple[str, str | None]:
     if isinstance(exc, FileNotFoundError) and _is_missing_claude(exc):
         return _finish(
             "Claude Code (`claude`) was not found on PATH.",
-            "Install Claude Code and log in with a claude.ai account, then try again.",
+            f"Install Claude Code (`{CLAUDE_INSTALL_COMMAND}`) and log in with a claude.ai account, then try again; "
+            "or use --mock, which needs no Claude.",
         )
+    if isinstance(exc, PreflightError):
+        return _finish(_detail(exc) or "Configuration error.", exc.hint)
     if isinstance(exc, ConfigError):
         return _format_config_error(exc)
     if isinstance(exc, archil.ArchilError):
@@ -212,6 +233,9 @@ def format_friendly_error(exc: BaseException) -> tuple[str, str | None]:
         return _format_planning_error(exc)
     if isinstance(exc, OrchestratorError):
         return _format_orchestrator_error(exc)
+    if isinstance(exc, httpx.TransportError):  # DNS failure, refused connection, TLS error, timeout
+        prefix = "Timed out talking to Archil" if isinstance(exc, httpx.TimeoutException) else "Could not reach Archil"
+        return _finish(_with_detail(prefix, _detail(exc)), _NETWORK_HINT)
     if isinstance(exc, (ConnectionError, TimeoutError, OSError)):
         return _format_os_error(exc)
     return _finish(f"{type(exc).__name__}: {_detail(exc)}")
