@@ -43,7 +43,7 @@ The bridge exposed to a brain has no local-shell tool. Its tools are implemented
 
 - `bash` calls `sandbox.exec(...)` with the configured working directory inside that agent's Archil sandbox;
 - `list_files` and `grep` send a small Python helper to `python3` inside the sandbox; they do not walk the laptop filesystem;
-- `read_file`, `write_file` and `edit_file` move bytes with `sandbox.files.download_file` and `upload_file` through local temporary files as data. `edit_file` performs a string replacement locally, but the bytes are not executed;
+- `read_file`, `write_file` and `edit_file` move bytes with `sandbox.files.download_file` and `upload_file` through local temporary files as data. `edit_file` performs a string replacement locally, but the bytes are not executed. `read_file` additionally runs a small `python3` symlink scan inside the sandbox and refuses paths outside `/work`, `/workshop` and the bridge's cwd. `write_file` and `edit_file` accept any absolute path inside the agent's own sandbox and do not check symlinks. This is a sandbox-internal policy, not part of the laptop boundary;
 - chat, board and log operations use the Archil disk object API.
 
 Real-mode Claude brains are started with `--tools ""`, `--strict-mcp-config` and `--allowedTools "mcp__elves__*"`. That disables Claude Code's built-in local tools and restricts the process to the MCP server configured by Elves. The brain process itself and the bridge process do run on the laptop, but they are trusted orchestration code; the commands and file payloads they relay execute only in sandboxes.
@@ -60,7 +60,9 @@ Elves deliberately does not use Anthropic API keys for agent brains:
 - Claude is never invoked with `--bare`, because the measured behavior of `--bare` is that it does not read the OAuth/keychain login and instead asks for `/login`;
 - brain commands use stdin `DEVNULL`, so they cannot interactively prompt the user for a login.
 
-This means Elves relies on Claude Code's normal local subscription session. Elves does not copy that session into sandboxes or export it as an environment variable. Only the bridge subprocess explicitly receives the Archil key/disk settings it needs.
+This means Elves relies on Claude Code's normal local subscription session. Elves does not copy that session into sandboxes or export it as an environment variable.
+
+The Archil key never appears in a brain's environment. The bridge (and, in mock mode, the mock elf) receives only the absolute **path** of the `.env` file through `--env-file` and reads `ARCHIL_API_KEY`/`ARCHIL_REGION` from that file. A key that exists only as an exported shell variable therefore never reaches the bridges, and those runs fail at bridge startup.
 
 ### 3. Sandboxes are labelled, bounded and cleaned up
 
@@ -73,7 +75,7 @@ Every sandbox created by the orchestrator goes through `create_elf_sandbox()` an
 
 `create_elf_sandbox()` does not pass an `env` parameter, so Elves does not inject `ARCHIL_API_KEY` or Claude-related variables into sandboxes. Within the parts Elves controls, secrets can enter a sandbox only if the user, repository, task or generated code puts them there; this says nothing about what the base image or Archil runtime itself exposes.
 
-The orchestrator tracks every sandbox it creates. Its `finally` block stops and deletes elf sandboxes in parallel and deletes Santa's sandbox unless this was a successful run with positive `--keep-alive`. In the keep-alive case, the orchestrator attempts to shorten Santa's timeout to the requested number of minutes and relies on Archil to delete it when that timeout expires.
+The orchestrator tracks every sandbox it creates. Its `finally` block stops and deletes elf sandboxes in parallel and deletes Santa's sandbox unless this was a successful run with positive `--keep-alive`. It then reconciles by label: every remaining sandbox labelled `app=elves, job=<job_id>` (except a kept-alive Santa) is deleted, with retries, and any survivors are printed and recorded as `remaining_sandboxes` in `summary.json`. In the keep-alive case, the orchestrator attempts to shorten Santa's timeout to the requested number of minutes and relies on Archil to delete it when that timeout expires.
 
 SIGINT raises `KeyboardInterrupt` normally; in the main thread SIGTERM is also converted into `KeyboardInterrupt`. Both therefore enter the same cleanup path rather than bypassing it. The cancel event is set first so brain subprocesses are terminated. As a second safety net, `elves cleanup` lists sandboxes by the `app=elves` label (optionally narrowed to one job) and deletes them.
 
@@ -82,7 +84,7 @@ Cleanup is best-effort at the application layer: deletion errors are logged, but
 ### 4. `.env` handling is narrow and permission-preserving
 
 - `.env` is excluded by the repository `.gitignore`.
-- `load_settings()` reads `ARCHIL_API_KEY`, `ARCHIL_REGION`, `ELVES_DISK_ID`, `ELVES_MODEL` and `ELVES_SANTA_MODEL` with `python-dotenv`; existing process environment variables win over file values.
+- `load_settings()` reads `ARCHIL_API_KEY`, `ARCHIL_REGION`, `ELVES_DISK_ID`, `ELVES_MODEL` and `ELVES_SANTA_MODEL` with `python-dotenv`. Existing process environment variables win over file values in the process that calls it. Bridges and mock elves start with the minimal brain environment, which has no `ARCHIL_*` variables, so for them the `.env` file is the only source of the Archil key and region.
 - `Settings.__repr__`/`__str__` render the Archil key as `<set>` or `<unset>`, not as its value.
 - The token returned when Archil creates a disk is never stored by `create_workshop_disk()`.
 - `elves init` updates only the first line matching `ELVES_DISK_ID=`. `update_env_disk_id()` works byte-by-byte, preserves CRLF endings and unrelated lines, preserves the file mode, uses mode `0600` for a newly created file, writes a temporary sibling and atomically replaces the original with `os.replace()`.
@@ -95,7 +97,7 @@ Cleanup is best-effort at the application layer: deletion errors are logged, but
 - bridge audit entries redact tool arguments and errors before appending to `logs/<agent>.jsonl`;
 - `append_log_event()` redacts the complete serialized line for log writers that use that helper;
 - the brain runner redacts every streamed output line before storing tails or stream events;
-- orchestrator error messages, install/test output copied into the in-memory result, failure details sent into Santa repair prompts, and CLI errors formatted by `format_friendly_error()` are redacted;
+- orchestrator error messages, install/test output copied into the in-memory result, failure details sent into Santa repair prompts, and CLI errors formatted by `format_friendly_error()` are redacted (three best-effort console warnings still print raw exception text: a failed report publish, a failed `set_timeout`, and a failed sandbox reconciliation);
 - bare `--repo` clones immediately scrub any embedded URL userinfo from `origin` in the shared `repo.git/config`;
 - both `render_report_html()` and `render_report_markdown()` pass free-text fields (task description, plan task descriptions, chat messages, board summaries, contracts, errors, and tool-log previews) through `public_text()` (`redact_secrets(redact_url_userinfo(...))`) before publishing.
 
@@ -106,7 +108,7 @@ This is a best-effort secrecy control, not a data-loss-prevention system. It rec
 The report renderer treats job data as untrusted text:
 
 - dynamic values are passed through `html.escape(..., quote=True)`;
-- links are emitted only for `http://` or `https://` URLs, so a `javascript:` URL in metadata is rendered as text rather than as a hyperlink;
+- the report contains no hyperlinks at all: `_safe_link()` renders every URL (including the app URL and any `javascript:` URL in metadata) as escaped plain text;
 - mention highlighting is inserted only after the message has been escaped, and mention names are restricted by regex to letters, digits, underscore and hyphen;
 - the page uses inline CSS and no JavaScript or external assets, reducing both tracking and supply-chain surface.
 
@@ -116,7 +118,7 @@ Escaping is an XSS/integrity control. It does not remove confidential informatio
 
 Additional defensive measures in the current implementation:
 
-- plan validation rejects absolute paths, `.`/`..` ownership, overlapping owned paths, duplicate task ids, wrong agent assignments, invalid ports and empty start/test commands;
+- plan validation rejects absolute paths, `.`/`..` ownership, overlapping owned paths, duplicate or non-slug task ids (lowercase letters, digits and single hyphens, at most 48 characters), wrong agent assignments, invalid ports, empty install/test/start commands, multi-line or non-printable commands, and (in real planning) any plan where not exactly one elf owns `package.json`;
 - ownership of `CONTRACT.md` is reserved for Santa;
 - bridge path normalization rejects NUL bytes;
 - large command/file outputs are truncated to at most about 30,000 characters, keeping head and tail;
@@ -131,7 +133,7 @@ These checks improve robustness. They are not a complete sandboxing policy by th
 2. **Report share links are bearer URLs valid for 7 days.** `publish_report()` calls `disk.share(..., expires_in=604800)`. Anyone possessing the URL can read the report until expiry. Elves does not implement per-viewer authentication or revocation; `elves report` can mint additional fresh links.
 3. **The exposed app is also a bearer-access network service.** `expose_port()` makes the selected port reachable at a public Archil hostname. Elves adds no application-level authentication, authorization or traffic filtering. The demo app remains available while Santa's sandbox remains alive.
 4. **Mock mode and real mode measure different things.** Mock mode is deterministic and uses no Claude quota, but it writes a fixed tiny Node application; it proves the infrastructure path, not model ability. Real mode uses Claude for planning, every elf brain and every repair round, and its output quality/security varies with the model and prompt.
-5. **Real mode consumes Claude subscription quota.** One run can invoke Claude up to twice for planning (the initial attempt plus one validation retry), once per elf in parallel, and once for each of up to two Santa repair rounds; elf and repair brains can additionally be retried once when they call no tools. The CLI allows up to ten elves and defaults to a 1200-second timeout per brain, so large tasks can consume substantial quota and time.
+5. **Real mode consumes Claude subscription quota.** One run can invoke Claude up to twice for planning (the initial attempt plus one validation retry), once per elf in parallel, and once for each of up to two Santa repair rounds; elf and repair brains can additionally be retried once when they call no tools. The CLI allows up to ten elves. Elf brains default to 1200 seconds per attempt, and a zero-tool retry gets a fresh 1200 seconds. Each planning call and each repair brain has a fixed 600-second timeout. Large tasks can therefore consume substantial quota and time.
 6. **There is no multi-user authentication or authorization model.** Elves is a single-user CLI. Whoever can use the local `.env` Archil key can open the same disk and control sandboxes under that Archil account. Job chat agents are labels, not authenticated users.
 7. **Every sandbox mounts the whole shared disk.** The mount is `/workshop` for the disk as a whole, not a per-job subdirectory. Cooperative agents are expected to use their own `/work` clone, but a malicious agent shell command could browse or modify other job prefixes on the shared disk. Archil object-level job state and mounted filesystem behavior do not provide per-agent ACLs here.
 8. **File ownership is not technically enforced.** Santa validates that the plan assigns disjoint ownership and prompts tell each elf to edit only its own files, but the bridge does not enforce that policy. Any elf can write outside its owned paths inside its own sandbox, and can push branches because the shared bare repository is writable from its sandbox. Santa's merge/test phase is the integration safety net, not a mandatory access-control system.
@@ -148,12 +150,13 @@ Status as of 2026-12-10: updated to reflect the hardening and review fixes merge
 
 - **P0-2 (Shell injection via task id / merge ref):** `validate_plan()` enforces strict lowercase-slug `TaskSpec.id` values and printable single-line integration commands, and `_integrate()` quotes full commit messages and refs with `shlex.quote()`.
 - **P0-3 (Brain environment secret inheritance):** `clean_claude_env()` uses a minimal allowlist and `load_settings()` uses `dotenv_values()` without mutating `os.environ`.
-- **P0-4 (`--repo` URL credentials):** `_integrate` / `run_job()` scrubs userinfo from the cloned bare remote config and `redact_secrets()` always applies `redact_url_userinfo()`.
+- **P0-4 (`--repo` URL credentials):** `run_job()` scrubs userinfo from the cloned bare remote config and `redact_secrets()` always applies `redact_url_userinfo()`.
 - **P0-5 (Public report redaction):** both HTML and Markdown report renderers pass free-text fields through `public_text()`, and the public HTML report keeps URLs inert rather than emitting external links.
 - **P0-6 (Reconciled sandbox cleanup & retried deletes):** `safe_delete_sandbox()` retries transient/conflict delete failures and `cleanup_job_sandboxes()` reconciles leftover `app=elves` sandboxes for the job during `finally`.
-- **P1-1 / P1-2 (Integration branch & worktree checks):** `_integrate()` verifies that `origin/<agent>` exists before merging, confirms merges made the branch an ancestor of `HEAD`, and verifies a clean worktree.
+- **P1-1 (Missing elf branch):** `_integrate()` verifies that `origin/<agent>` exists before merging, only starts a conflict repair when a merge is actually in progress or files are unmerged, and after every merge requires a clean worktree and that the branch is an ancestor of `HEAD`.
+- **P1-2 (Santa's integration branch and dirty tree) - partially fixed:** the clean-tree and ancestry checks above run after each **merge** only. Nothing verifies that `HEAD` is still the main branch, and nothing re-checks the worktree after an install/test repair round. A repair that fixes tests without committing can still pass the tests while `git push origin main` pushes code without the fix. See the open items below.
 - **P1-10 (`package.json` ownership rule):** `validate_plan()` enforces that when a Node root package is expected (including real Claude planning), at most/exactly one elf owns `package.json`.
-- **Bridge path hardening & CLI redaction (P2-5 partial):** `resolve_sandbox_path()` rejects relative `..` escapes outside working roots, `read_file` rejects symlinks escaping their root, `list_files` errors on missing paths, `write_file` audits UTF-8 byte lengths, and CLI commands route failures through redacted `format_friendly_error()`.
+- **Bridge path hardening & CLI redaction (P2-5 partial):** `resolve_sandbox_path()` rejects relative `..` escapes outside working roots (absolute paths are accepted as explicit sandbox paths), `read_file` rejects paths outside the working roots and symlinks escaping their root (`write_file`/`edit_file` do not), `list_files` errors on missing paths, `write_file` audits UTF-8 byte lengths, and CLI commands route failures through redacted `format_friendly_error()`.
 
 ### Deliberately open in this phase
 
@@ -164,8 +167,9 @@ Status as of 2026-12-10: updated to reflect the hardening and review fixes merge
 ### Open P1 and P2 leftovers
 
 - **Process and shared-state concurrency (P1-3 through P1-6):** brain completion still depends on stdout EOF and does not guard against invalid UTF-8 bytes in child output; chat keys/cursors use process-local monotonic timestamps; bridge and stream writers append to the same JSONL object; job id reservation remains check-then-act.
+- **Integration verification (P1-2 remainder):** verify that Santa is on the main branch and that the worktree is clean after every repair round, before `git push origin main`.
 - **Lifecycle and resource controls (P1-7 through P1-9, P1-11, P1-12):** elf TTL does not follow `--timeout`, ambiguous non-idempotent commands can be retried, keep-alive shortening failure is only a warning, some metadata/status write failures are logged/swallowed, and tool inputs remain unbounded.
-- **Plan normalization & lower-risk hardening (P2-1 through P2-7):** `_norm_path()` does not yet collapse duplicate slashes or nested `./` segments; MCP config files are not explicitly written mode `0600`; `.env` atomic rewrite opens its sibling `.tmp` path without `O_EXCL`/fsync; CLI numeric options lack upper bounds; exception chains are not always unwrapped for user hints; executable discovery assumes a virtualenv layout; corrupt shared objects are silently omitted rather than surfaced.
+- **Plan normalization & lower-risk hardening (P2-1 through P2-7):** `_norm_path()` does not yet collapse duplicate slashes or nested `./` segments; MCP config files are not explicitly written mode `0600`; `.env` atomic rewrite opens its sibling `.tmp` path without `O_EXCL`/fsync; `--timeout` and `--keep-alive` accept any integer, with no lower or upper bound (`--elves` is bounded to 1-10); exception chains are not always unwrapped for user hints; executable discovery assumes a virtualenv layout; corrupt shared objects are silently omitted rather than surfaced.
 
 These are accepted hackathon-phase limitations, not assurances of safety. In particular, `P0-1` should be resolved before Elves is used with sensitive repositories or untrusted third-party code alongside persistent multi-job disks.
 
