@@ -364,15 +364,23 @@ def test_extract_structured_json_ignores_log_noise_before_and_after_envelope():
     assert extract_structured_json(raw) == plan
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the fallback slices from the first to the last brace, so braces in surrounding log noise corrupt the JSON envelope",
-)
 def test_extract_structured_json_ignores_log_noise_even_when_logs_contain_braces():
     plan = small_plan()
     envelope = json.dumps({"type": "result", "is_error": False, "result": json.dumps(plan)})
     raw = 'warning {"startup":true}\n' + envelope + '\nmetrics {"seconds":1}'
     assert extract_structured_json(raw) == plan
+
+
+def test_extract_structured_json_still_reports_a_claude_error_hidden_between_braced_log_lines():
+    envelope = json.dumps({"type": "result", "is_error": True, "result": "Credit balance is too low"})
+    raw = 'warning {"startup":true}\n' + envelope + '\nmetrics {"seconds":1}'
+    with pytest.raises(PlanningError, match="Claude reported an error: Credit balance is too low"):
+        extract_structured_json(raw)
+
+
+def test_extract_structured_json_without_any_json_object_is_still_a_planning_error():
+    with pytest.raises(PlanningError, match="not valid JSON"):
+        extract_structured_json("claude crashed {before writing anything")
 
 
 def test_extract_structured_json_with_nested_fenced_block_inside_plan_text():

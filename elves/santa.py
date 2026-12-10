@@ -81,7 +81,30 @@ def _loads_loose(text: str) -> Any:
             return json.loads(text[first : last + 1])
         except ValueError:
             pass
+    found = _embedded_objects(text)
+    if found:
+        return next((obj for obj in found if any(key in obj for key in _ANSWER_KEYS)), found[0])
     raise PlanningError(f"Santa's answer is not valid JSON: {text[:200]!r}")
+
+
+_ANSWER_KEYS = ("structured_output", "result", "is_error", "tasks")
+
+
+def _embedded_objects(text: str) -> list[dict[str, Any]]:
+    """Every top-level JSON object embedded in ``text`` (log noise around them may contain braces too)."""
+    decoder = json.JSONDecoder()
+    found: list[dict[str, Any]] = []
+    index = text.find("{")
+    while index != -1:
+        try:
+            obj, end = decoder.raw_decode(text, index)
+        except ValueError:
+            index = text.find("{", index + 1)
+            continue
+        if isinstance(obj, dict):
+            found.append(obj)
+        index = text.find("{", end)
+    return found
 
 
 def extract_structured_json(raw_stdout: str) -> dict[str, Any]:
