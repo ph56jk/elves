@@ -82,6 +82,7 @@ from .preflight import (
 from .pull import bundle_key, bundle_path_in_sandbox
 from .qa import (
     MAX_QA_ROUNDS,
+    QA_FIX_UNVERIFIED,
     QA_REPORT_JSON_SCHEMA,
     QAReport,
     attribute_findings,
@@ -98,7 +99,7 @@ from .santa import (  # noqa: F401
     render_prompt,
     run_claude_json,
 )
-from .scheduler import TaskQueue, next_branch_name
+from .scheduler import TaskQueue, brain_batches
 from .term import safe_text
 from .workshop import (
     post_chat,
@@ -123,6 +124,7 @@ PLAN_BUDGET_S = 2 * 600  # plan_with_santa: two attempts of 600 s
 INSTALL_TEST_BUDGET_S = 2 * 300  # one install + one test run
 REPAIR_BRAIN_S = 600  # one Santa repair brain
 SLACK_S = 900  # init, spawn, merges, showtime probes and the public URL check
+WAVE_SLACK_S = 300  # resetting a reused sandbox, fetching and merging one wave's branches
 
 
 def elf_ttl_seconds(brain_timeout: int) -> int:
@@ -503,27 +505,58 @@ def _verify_contained_empty_dirs(
                 pass
 
 
-def _record_brain_result(result: RunResult, agent: str, brain: BrainRunResult, brain_kind: str) -> None:
-    """Accumulate repeated task attempts on one elf slot while keeping report-required keys."""
+def _record_brain_result(
+    result: RunResult,
+    agent: str,
+    brain: BrainRunResult,
+    brain_kind: str,
+    *,
+    task_id: str | None = None,
+    attempt: int | None = None,
+    branch: str | None = None,
+    failure: str | None = None,
+) -> None:
+    """Accumulate repeated task attempts on one elf slot while keeping report-required keys.
+
+    The top-level keys describe the slot's latest attempt; ``tasks`` keeps every attempt (task, attempt,
+    branch, brain, outcome), so a slot whose attempt failed and was retried elsewhere is not misread.
+    ``failure`` is the attempt's failure reason when the orchestrator rejected it although the brain itself
+    exited cleanly (it did not push its branch, for example).
+    """
     previous = result.elf_results.get(agent) or {}
+    attempt_ok = brain.ok and failure is None
+    error = brain.error if not brain.ok else failure
+    tasks = [dict(item) for item in previous.get("tasks") or [] if isinstance(item, dict)]
+    if task_id is not None:
+        tasks.append(
+            {
+                "task": task_id,
+                "attempt": attempt or 1,
+                "branch": branch,
+                "brain": brain_kind,
+                "ok": attempt_ok,
+                "error": error,
+            }
+        )
 
     def number(key: str) -> float:
         value = previous.get(key, 0)
         return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
 
     result.elf_results[agent] = {
-        "ok": brain.ok,
+        "ok": attempt_ok,
         "exit_code": brain.exit_code,
         "seconds": round(number("seconds") + brain.duration_seconds, 2),
         "tool_calls": int(number("tool_calls")) + brain.tool_calls,
         "retries": int(number("retries")) + brain.retries,
-        "error": brain.error,
+        "error": error,
         "brain": brain_kind,
         "brain_kind": brain_kind,
         "stalled": bool(previous.get("stalled")) or brain.stalled,
         "rate_limited": bool(previous.get("rate_limited")) or brain.rate_limited,
         "rate_limit_reason": brain.rate_limit_reason or previous.get("rate_limit_reason"),
         "attempts": int(number("attempts")) + 1,
+        "tasks": tasks,
     }
 
 
@@ -544,10 +577,21 @@ def _prepare_slot_for_branch(
     already_used: bool,
     expected_main_sha: str = "",
 ) -> None:
-    """Reset a reused or task-branch sandbox checkout; initial legacy ``elf-N`` checkouts are untouched."""
+    """Reset a reused or task-branch sandbox checkout; initial legacy ``elf-N`` checkouts are untouched.
+
+    A reused sandbox may hold whatever a failed, stalled or killed brain left behind: uncommitted edits,
+    untracked files in the way of the new base, or a half-done merge or rebase. All of it is discarded first,
+    otherwise ``git checkout`` refuses and the whole run would fail on a retry it could have done. Ignored
+    files (``node_modules``) stay, as a cache. Deleting the bare ``elf-N`` branch is safe because the scheduler
+    never hands out ``elf-N/...`` while a completed task owns ``elf-N`` (``TaskQueue.allocate_branch``).
+    """
     if not already_used and branch == slot:
         return
     box = run.elves[slot]
+    discard = (
+        "(git merge --abort >/dev/null 2>&1 || true) && (git rebase --abort >/dev/null 2>&1 || true) "
+        "&& (git cherry-pick --abort >/dev/null 2>&1 || true) && git reset -q --hard && git clean -fdq && "
+    )
     clear_conflict = ""
     if branch.startswith(f"{slot}/"):
         q_slot = shlex.quote(slot)
@@ -565,13 +609,48 @@ def _prepare_slot_for_branch(
         _sh(box, sync, cwd=WORK, timeout=90, what=f"{slot}: wait for wave merge")
     _sh(
         box,
-        f"{clear_conflict}git fetch -q --prune origin "
-        f"&& git checkout -q -B {shlex.quote(branch)} origin/{shlex.quote(main_branch)} "
+        f"{discard}{clear_conflict}git fetch -q --prune origin "
+        f"&& git checkout -q -f -B {shlex.quote(branch)} origin/{shlex.quote(main_branch)} "
         "&& git clean -fd",
         cwd=WORK,
         timeout=120,
         what=f"{slot}: reset for {branch}",
     )
+
+
+def _extend_wave_ttls(run: _Run, slots: list[str], batches: int, brain_timeout: int) -> None:
+    """Before a wave, make sure its sandboxes (and Santa, who merges after it) outlive it. Best-effort.
+
+    Elf TTLs are sized at creation for one round of brains (``elf_ttl_seconds``), but a DAG runs several
+    waves on the same sandboxes, and a wave wider than ``ELVES_MAX_BRAINS`` runs its brains in ``batches``.
+    A TTL is only ever raised, to the time already spent plus this wave's worst case (plus, for Santa, the
+    integration and repair budget after the work), so the value is enough whether Archil counts
+    ``set_timeout`` from now or from creation. The cost estimate's TTL cap follows the new value.
+    """
+    now = _now_ms()
+    wave_s = max(1, batches) * 2 * max(0, brain_timeout)
+    after_work_s = INSTALL_TEST_BUDGET_S + MAX_HEAL_ROUNDS * (REPAIR_BRAIN_S + INSTALL_TEST_BUDGET_S) + SLACK_S
+    targets = [(slot, run.elves.get(slot), wave_s + WAVE_SLACK_S) for slot in slots]
+    targets.append(("santa", run.santa, wave_s + after_work_s))
+    for agent, box, needed_s in targets:
+        usage = run.usage.get(agent)
+        setter = getattr(box, "set_timeout", None)
+        if usage is None or not callable(setter):
+            continue
+        elapsed_s = max(0, (now - usage.started_ms) // 1000)
+        total_s = int(elapsed_s + needed_s)
+        if usage.max_ttl_seconds is not None and total_s <= usage.max_ttl_seconds:
+            continue
+        try:
+            setter(total_s)
+        except Exception as exc:
+            run.console.print(
+                Text(f"could not extend {agent}'s sandbox TTL: {type(exc).__name__}: {exc}", style="yellow"),
+                soft_wrap=True,
+            )
+            continue
+        with run._lock:
+            run.usage[agent] = usage.model_copy(update={"max_ttl_seconds": total_s})
 
 
 def _make_elf(run: _Run, agent: str, main_branch: str, repo: str, ttl: int = ELF_TTL_SECONDS) -> None:
@@ -695,7 +774,7 @@ def _fork_one_elf(run: _Run, slot: str, elf_ttl: int) -> None:
     )
 
 
-def _export_bundle(run: _Run, result: RunResult, *, when: str = "") -> None:
+def _export_bundle(run: _Run, result: RunResult, console: Console | None = None, *, when: str = "") -> None:
     """Snapshot Santa's repository (every ref) as a git bundle for ``elves pull``; never fails the job.
 
     The bundle goes to ``export/``, not ``result/``: the live dashboard serves ``result/`` on a public port, and the
@@ -703,6 +782,7 @@ def _export_bundle(run: _Run, result: RunResult, *, when: str = "") -> None:
     """
     bundle_path = bundle_path_in_sandbox(MOUNT)
     export_dir = bundle_path.rsplit("/", 1)[0]
+    out_console = console or run.console
     problem = ""
     try:
         res = exec_with_retry(
@@ -718,7 +798,7 @@ def _export_bundle(run: _Run, result: RunResult, *, when: str = "") -> None:
     except Exception as exc:
         problem = f"{type(exc).__name__}: {redact_secrets(str(exc))[:200]}"
     stale = " (`elves pull` would return the code from before it)" if result.bundle_key else ""
-    run.console.print(
+    out_console.print(
         safe_text(f"Could not export the git bundle{when} ({problem}){stale}; continuing.", style="yellow"),
         soft_wrap=True,
     )
@@ -968,6 +1048,7 @@ def _build_task_spec(
     brain_dir: str,
     brain_timeout: int,
     env_file: Path | None,
+    previous_failure: str | None = None,
 ) -> tuple[BrainSpec, list[Path]]:
     """Build one wave-specific brain invocation and return its temporary cleanup paths."""
     elves_bin = bridge_command() or str(Path(sys.executable).parent / "elves")
@@ -1000,10 +1081,11 @@ def _build_task_spec(
     if task_spec.depends_on:
         instructions += "\n\nPrerequisite tasks already completed and merged: " + ", ".join(task_spec.depends_on) + "."
     if attempt > 1:
+        why = f" The previous attempt failed: {redact_secrets(previous_failure)[:300]}." if previous_failure else ""
         instructions = (
-            f"This is retry attempt {attempt} for task {task_spec.id}. Continue from the existing git checkout: "
-            "read CONTRACT.md and inspect `git status` before editing; do not start over blindly.\n\n"
-            + instructions
+            f"This is retry attempt {attempt} for task {task_spec.id}.{why} Your checkout is a fresh branch from "
+            "the current main, so none of that attempt's work is in it: read CONTRACT.md, check `git log` and "
+            "`git status`, then do the whole task.\n\n" + instructions
         )
     peers = "\n".join(
         f"- {o.agent}: {o.title} (owns: {', '.join(o.owns)})" for o in plan.tasks if o.agent != slot
@@ -1207,31 +1289,36 @@ def _execute_task_waves(
     used_slots: set[str] = set()
     expected_main_sha = ""
     task_by_id = {task.id: task for task in plan.tasks}
+    max_brains = getattr(run.settings, "elves_max_brains", 8)
 
     while not queue.is_finished():
-        ready = queue.next_ready(len(slots))
-        if not ready:
+        wave = queue.assign_wave(slots, agent_brains, available_brains, legacy_branches=simple_first_wave)
+        if not wave:
             raise OrchestratorError("task scheduler made no progress: pending tasks have incomplete dependencies")
+        _extend_wave_ttls(run, [item.slot for item in wave], brain_batches(len(wave), max_brains), brain_timeout)
 
         assignments: list[dict[str, Any]] = []
-        wave_slots: set[str] = set()
         cleanup_paths: list[Path] = []
         contained_targets: list[dict[str, str]] = []
         specs: list[BrainSpec] = []
-        for task_spec in ready:
-            free_slots = [slot for slot in slots if slot not in wave_slots]
-            if not free_slots:
-                break
-            slot = task_spec.agent if task_spec.agent in free_slots else free_slots[0]
-            brain_kind = agent_brains.get(slot, "claude")
-            attempt = queue.attempts[task_spec.id] + 1
-            branch = (
-                slot
-                if simple_first_wave and attempt == 1
-                else next_branch_name(slot, task_spec.id, attempt)
+        for item in wave:
+            task_spec, slot, branch, brain_kind, attempt = (
+                item.task, item.slot, item.branch, item.brain_kind, item.attempt
             )
-            queue.mark_running(task_spec.id, agent=slot, brain_kind=brain_kind, branch=branch)
-            wave_slots.add(slot)
+            if item.failover_from is not None:
+                agent_brains[slot] = brain_kind
+                meta.team[slot] = brain_kind
+                try:
+                    write_job_meta(run.disk, meta)
+                except Exception:
+                    pass
+                post_chat(
+                    run.disk,
+                    run.job_id,
+                    "santa",
+                    f"@{slot} switched from {item.failover_from} to {brain_kind} for {task_spec.id} "
+                    f"(attempt {attempt}): {queue.failure_reasons[task_spec.id][-1]}",
+                )
             _prepare_slot_for_branch(
                 run,
                 slot,
@@ -1254,6 +1341,7 @@ def _execute_task_waves(
                 brain_dir=brain_dir,
                 brain_timeout=brain_timeout,
                 env_file=env_file,
+                previous_failure=queue.failure_reasons[task_spec.id][-1] if attempt > 1 else None,
             )
             cleanup_paths.extend(cleanup)
             specs.append(spec)
@@ -1267,13 +1355,7 @@ def _execute_task_waves(
             raise OrchestratorError("task scheduler could not assign any ready task to an elf sandbox")
 
         try:
-            brain_results = _call_run_brains_parallel(
-                specs,
-                run.disk,
-                run.job_id,
-                run.cancel,
-                getattr(run.settings, "elves_max_brains", 8),
-            )
+            brain_results = _call_run_brains_parallel(specs, run.disk, run.job_id, run.cancel, max_brains)
         finally:
             try:
                 _verify_contained_empty_dirs(run, contained_targets, contained_dir_checks)
@@ -1303,7 +1385,6 @@ def _execute_task_waves(
             branch = item["branch"]
             brain_kind = item["brain"]
             brain = brain_results.get(slot) or BrainRunResult(agent=slot, exit_code=-1, error="brain result missing")
-            _record_brain_result(result, slot, brain, brain_kind)
 
             failure_reason = None
             if not brain.ok:
@@ -1312,6 +1393,16 @@ def _execute_task_waves(
                 )
             elif not _remote_branch_exists(run.santa, branch):
                 failure_reason = f"{slot} did not push origin/{branch}; nothing to merge"
+            _record_brain_result(
+                result,
+                slot,
+                brain,
+                brain_kind,
+                task_id=task_spec.id,
+                attempt=item["attempt"],
+                branch=branch,
+                failure=failure_reason,
+            )
 
             if failure_reason is None:
                 queue.mark_done(task_spec.id)
@@ -1331,18 +1422,14 @@ def _execute_task_waves(
 
             requeued = queue.mark_failed(task_spec.id, failure_reason, retryable=True, max_attempts=2)
             if requeued:
+                # The retry's slot and brain are chosen when the next wave is assigned (assign_wave), which
+                # never reuses a brain kind that already failed this task while another kind is enabled.
                 next_brain = queue.pick_failover_brain(task_spec.id, available_brains) or brain_kind
-                agent_brains[slot] = next_brain
-                meta.team[slot] = next_brain
-                try:
-                    write_job_meta(run.disk, meta)
-                except Exception:
-                    pass
                 post_chat(
                     run.disk,
                     run.job_id,
                     "santa",
-                    f"@{slot} switched from {brain_kind} to {next_brain} for {task_spec.id}: {failure_reason}",
+                    f"@{slot} failed {task_spec.id} on {brain_kind}: {failure_reason}. Retrying it with {next_brain}.",
                 )
                 _update_board(
                     run.disk,
@@ -1355,7 +1442,7 @@ def _execute_task_waves(
                     brain=next_brain,
                 )
             else:
-                final_failures.append(f"{slot}: {failure_reason}")
+                final_failures.append(f"{slot} ({task_spec.id}): {failure_reason}")
                 _update_board(
                     run.disk,
                     run.job_id,
@@ -1367,6 +1454,11 @@ def _execute_task_waves(
                     brain=brain_kind,
                 )
 
+        if final_failures:
+            # Continue no further (and merge nothing more: the run fails, so a merge would only waste time
+            # and could hide this error behind a merge error). Dependents are already blocked by the queue.
+            raise OrchestratorError("elves failed: " + "; ".join(final_failures))
+
         completed_ids = {task_id for _, _, task_id in wave_completed}
         feeds_pending = any(
             dependency in completed_ids
@@ -1377,10 +1469,6 @@ def _execute_task_waves(
             pushed_sha = _merge_intermediate_branches(run, result, main_branch, wave_completed, premerged, plan=plan)
             if pushed_sha:
                 expected_main_sha = pushed_sha
-
-        if final_failures:
-            # Continue no further: dependencies of final failures have already been blocked by the queue.
-            raise OrchestratorError("elves failed: " + "; ".join(final_failures))
 
     if queue.failed or queue.blocked:
         details = [f"{task_id}: {reason}" for task_id, reason in sorted(queue.failed.items())]
@@ -1571,9 +1659,12 @@ def _integrate(
             raise OrchestratorError("integration tests failed:\n" + output[-800:])
         what = "install failed" if install.exit_code != 0 else "tests failed"
         heal(f"{what} after merging all branches", output)
-    result.commits_by_agent["santa"] = _git_commits(
-        santa, f"--committer=santa origin/{shlex.quote(main_branch)}..HEAD"
-    )  # Santa's merges and repairs only (the elves' own commits are listed under their names)
+    # Santa's merges and repairs only (the elves' own commits are listed under their names). Merges of
+    # earlier waves were already pushed, so they are not in this range: keep them, oldest first.
+    santa_commits = result.commits_by_agent.setdefault("santa", [])
+    for commit in reversed(_git_commits(santa, f"--committer=santa origin/{shlex.quote(main_branch)}..HEAD")):
+        if commit not in santa_commits:
+            santa_commits.append(commit)
     graph_res = exec_with_retry(
         santa, "git log --graph --oneline --decorate -n 30", cwd=WORK, timeout_seconds=60
     )
@@ -1692,8 +1783,14 @@ def _run_qa_loop(
     verify_url: bool,
     console: Console,
 ) -> Any:
-    """Run structured QA rounds and best-effort Santa repairs without ever failing the completed job."""
-    elves_bin = str(Path(sys.executable).parent / "elves")
+    """Run structured QA rounds and best-effort Santa repairs without ever failing the completed job.
+
+    At most ``MAX_QA_ROUNDS`` QA runs and ``MAX_QA_ROUNDS - 1`` repairs (one between two QA runs), whatever
+    the reports say. A finding counts as ``repaired`` only once a later QA round passes; a fix that was
+    deployed but not re-verified is reported as such.
+    """
+    elves_bin = bridge_command() or str(Path(sys.executable).parent / "elves")
+    qa_repairs = 0
     for round_num in range(1, MAX_QA_ROUNDS + 1):
         run.stage(f"QA elf round {round_num}/{MAX_QA_ROUNDS}: verifying {result.app_url}")
         try:
@@ -1720,6 +1817,10 @@ def _run_qa_loop(
             )
             break
 
+        if attributed.passed and qa_rounds_data:
+            for finding in qa_rounds_data[-1]["findings"]:  # the fix deployed after that round is now verified
+                if finding["repaired"] == QA_FIX_UNVERIFIED:
+                    finding["repaired"] = True
         post_chat(run.disk, run.job_id, "qa-elf", format_qa_chat_message(attributed, round_num))
         entry = {
             "round": round_num,
@@ -1744,7 +1845,8 @@ def _run_qa_loop(
 
         details = format_qa_chat_message(attributed, round_num)
         try:
-            result.heal_rounds += 1
+            result.heal_rounds += 1  # total Santa repair rounds; the prompt numbers the QA repairs on their own
+            qa_repairs += 1
             cfg = write_mcp_config(
                 Path(brain_dir),
                 elves_bin=elves_bin,
@@ -1757,8 +1859,8 @@ def _run_qa_loop(
             )
             prompt = render_prompt(
                 "santa_integrate.md",
-                round_num=result.heal_rounds,
-                max_rounds=MAX_HEAL_ROUNDS,
+                round_num=qa_repairs,
+                max_rounds=MAX_QA_ROUNDS - 1,
                 failure_kind="QA findings in the running app",
                 details=details[-3000:],
                 contract=plan.contract,
@@ -1790,6 +1892,7 @@ def _run_qa_loop(
                 console.print("[yellow]QA repair left the integration tests failing[/yellow]")
                 break
             _sh(run.santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push QA repair")
+            _export_bundle(run, result, console, when=" after the QA repairs")  # `elves pull` gets repaired code
             try:
                 app_proc.kill()
             except Exception:
@@ -1821,10 +1924,13 @@ def _run_qa_loop(
                     )
             if reachable:
                 for finding in entry["findings"]:
-                    finding["repaired"] = True
+                    finding["repaired"] = QA_FIX_UNVERIFIED  # True once the next QA round passes
         except Exception as exc:
             console.print(
-                safe_text(f"QA repair round failed cleanly: {type(exc).__name__}: {redact_secrets(str(exc))}", style="yellow"),
+                safe_text(
+                    f"QA repair round failed cleanly: {type(exc).__name__}: {redact_secrets(str(exc))}",
+                    style="yellow",
+                ),
                 soft_wrap=True,
             )
             break
@@ -2275,7 +2381,7 @@ def run_job(
             + (f" (conflicts in {', '.join(result.merge_conflicts)}, repaired)" if result.merge_conflicts else "")
             + f". Tests {'PASSED' if result.tests_passed else 'FAILED'}.",
         )
-        _export_bundle(run, result)
+        _export_bundle(run, result, console)
         lap("integrate_s")
 
         # 6. SHOWTIME
@@ -2295,7 +2401,6 @@ def run_job(
         post_chat(disk, job_id, "santa", f"The app is live at {url}")
         update_board(disk, job_id, "santa", "done", f"app live at {url}")
         if enable_qa and verify_url and result.app_url and (not mock or qa_runner is not None):
-            heals_before_qa = result.heal_rounds
             app_proc = _run_qa_loop(
                 run,
                 plan,
@@ -2311,8 +2416,6 @@ def run_job(
                 verify_url=verify_url,
                 console=console,
             )
-            if result.heal_rounds != heals_before_qa:  # QA repairs committed new code: re-export what `pull` gets
-                _export_bundle(run, result, when=" after the QA repairs")
         if keep_alive_minutes > 0:
             try:
                 run.santa.set_timeout(keep_alive_minutes * 60)

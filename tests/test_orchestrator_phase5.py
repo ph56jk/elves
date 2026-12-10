@@ -122,7 +122,7 @@ def test_dag_tasks_reuse_two_sandboxes_and_run_three_waves(monkeypatch):
     assert result.elf_results["elf-1"]["tool_calls"] == 4
     assert set(result.merged_branches) == {"elf-1/api", "elf-2/ui", "elf-1/docs"}
     elf_one = client.created[1]
-    assert any("git checkout -q -B elf-1/api" in command for command in elf_one.commands)
+    assert any("git checkout -q -f -B elf-1/api" in command for command in elf_one.commands)
 
 
 def test_failed_brain_fails_over_to_the_team_alternative(monkeypatch):

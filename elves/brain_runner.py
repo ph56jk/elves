@@ -160,6 +160,57 @@ class BrainRunResult:
         )
 
 
+# The longest one Elves tool call may legitimately take: the bridge's ``bash`` tool accepts timeouts up to
+# 600 s (``bridge.MAX_BASH_TIMEOUT_SECONDS``). While a call is in flight the brain is waiting on its sandbox,
+# not stalled, so the stall window grows by this much; the brain's overall timeout still applies.
+TOOL_CALL_GRACE_SECONDS = 600
+_TOOL_ITEM_TYPES = frozenset(
+    {"mcp_tool_call", "command_execution", "file_change", "function_call", "custom_tool_call", "local_shell_call"}
+)
+
+
+def _json_object(line: str) -> dict[str, Any] | None:
+    try:
+        value = json.loads(line)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _tool_flight(event: dict[str, Any] | None) -> tuple[int, int]:
+    """``(started, finished)`` tool calls in one raw stream frame (Claude stream-json or Codex JSONL)."""
+    if not event:
+        return 0, 0
+    kind = event.get("type")
+    if kind in ("assistant", "user"):
+        message = event.get("message")
+        blocks = message.get("content") if isinstance(message, dict) else None
+        wanted = "tool_use" if kind == "assistant" else "tool_result"
+        count = sum(1 for b in blocks if isinstance(b, dict) and b.get("type") == wanted) if isinstance(blocks, list) else 0
+        return (count, 0) if kind == "assistant" else (0, count)
+    if kind in ("item.started", "item.completed"):
+        item = event.get("item") if isinstance(event.get("item"), dict) else {}
+        if item.get("item_type", item.get("type")) in _TOOL_ITEM_TYPES:
+            return (1, 0) if kind == "item.started" else (0, 1)
+    return 0, 0
+
+
+def _ended_successfully(lines: list[str]) -> bool:
+    """True when the last result-like frame of the output reports success (Claude ``result`` or Codex turn)."""
+    for line in reversed(lines):
+        event = _json_object(line.strip())
+        if event is None:
+            continue
+        kind = event.get("type")
+        if kind == "result":
+            return event.get("is_error") is False and event.get("subtype", "success") == "success"
+        if kind == "turn.completed":
+            return True
+        if kind in ("turn.failed", "error"):
+            return False
+    return False
+
+
 def _stop(proc: subprocess.Popen) -> None:
     if proc.poll() is not None:
         return
@@ -324,7 +375,8 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
     try:
         threading.Thread(target=pump, daemon=True).start()
         deadline = start + spec.timeout_seconds
-        last_activity = start
+        last_activity = start  # last tool call started or finished
+        in_flight = 0  # tool calls started and not finished yet
         done = False
         while not done:
             if cancel_event is not None and cancel_event.is_set():
@@ -337,11 +389,18 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
                 result.error = f"timed out after {spec.timeout_seconds}s"
                 _stop(proc)
                 break
-            if spec.stall_timeout_seconds is not None and (time.monotonic() - last_activity) > spec.stall_timeout_seconds:
-                result.stalled = True
-                result.error = f"stalled: no tool calls for {spec.stall_timeout_seconds}s"
-                _stop(proc)
-                break
+            if spec.stall_timeout_seconds is not None:
+                # A long `bash` call (tests, installs) is not a stall: allow it up to the bridge's own tool limit.
+                stall_limit = spec.stall_timeout_seconds + (TOOL_CALL_GRACE_SECONDS if in_flight else 0)
+                if (time.monotonic() - last_activity) > stall_limit:
+                    result.stalled = True
+                    result.error = (
+                        f"stalled: a tool call made no progress for {stall_limit}s"
+                        if in_flight
+                        else f"stalled: no tool calls for {spec.stall_timeout_seconds}s"
+                    )
+                    _stop(proc)
+                    break
             try:
                 line = lines.get(timeout=0.5)
             except queue.Empty:
@@ -351,6 +410,11 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
                 break
             clean = redact_secrets(line.rstrip("\n"))
             result.tail = (result.tail + [clean])[-8:]
+            raw_event = _json_object(clean)
+            started, finished = _tool_flight(raw_event)
+            in_flight = max(0, in_flight + started - finished)
+            if started or finished:
+                last_activity = time.monotonic()
             tool_calls = 0
             if spec.parse_event is not None:
                 parsed = spec.parse_event(clean)
@@ -362,13 +426,8 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
                     events = [parsed]
                 for event in events:
                     tool_calls += _log_custom_event(disk, job_id, spec.agent, event)
-            else:
-                try:
-                    event = json.loads(clean)
-                except ValueError:
-                    continue
-                if isinstance(event, dict):
-                    tool_calls = _log_stream_event(disk, job_id, spec.agent, event)
+            elif raw_event is not None:
+                tool_calls = _log_stream_event(disk, job_id, spec.agent, raw_event)
             if tool_calls:
                 result.tool_calls += tool_calls
                 last_activity = time.monotonic()
@@ -385,7 +444,9 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
     if result.exit_code not in (0, None) and not result.error:
         result.error = f"exit code {result.exit_code}: {' | '.join(result.tail[-3:])[:400]}"
     detector = spec.detect_rate_limit or _default_rate_limit_reason
-    reason = detector("\n".join(result.tail), result.exit_code)
+    # A run that exited 0 on a successful final result is a success, whatever words its last lines contain.
+    succeeded = result.exit_code == 0 and not result.error and _ended_successfully(result.tail)
+    reason = None if succeeded else detector("\n".join(result.tail), result.exit_code)
     if reason:
         result.rate_limited = True
         result.rate_limit_reason = reason

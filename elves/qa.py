@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .models import WorkshopPlan
 
 MAX_QA_ROUNDS = 2
+# Repair status of a finding whose fix Santa deployed but no later QA round has confirmed yet.
+QA_FIX_UNVERIFIED = "fix deployed, not re-verified"
 PROMPT_DIR = Path(__file__).parent / "prompts"
 _ELF_AGENT = re.compile(r"elf-\d+")
 

@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .archil_client import _is_gone
+
 ARCHIL_DEFAULT_SANDBOX_LIMIT = 20
 MAX_ELVES = 19  # one sandbox in the default account limit is reserved for Santa
 DEFAULT_MAX_BRAINS = 8
@@ -31,13 +33,18 @@ class SandboxCapacity:
 
 
 def _count_active_sandboxes(client: Any) -> int:
+    """Sandboxes that still count against the account limit (not deleted, and not on their way out).
+
+    Right after ``elves cleanup`` the listing still shows sandboxes in Archil's ``deleting``/``deleted``
+    states; counting them would refuse a run that has room. Same rule as the cleanup (``_is_gone``).
+    """
     sandboxes_api = getattr(client, "sandboxes", None)
     list_sandboxes = getattr(sandboxes_api, "list", None)
     if callable(list_sandboxes):
         sandboxes = list_sandboxes() or []
     else:
         sandboxes = getattr(client, "created", []) or []
-    return sum(1 for sandbox in sandboxes if not getattr(sandbox, "deleted", False))
+    return sum(1 for sandbox in sandboxes if not _is_gone(sandbox))
 
 
 def check_sandbox_capacity(

@@ -195,7 +195,7 @@ uv run elves init
 | `ELVES_SANTA_EFFORT` | `medium` | Claude effort for Santa; valid values are `low`, `medium`, `high`, `xhigh`, or `max`. |
 | `ELVES_ELF_EFFORT` | `medium` | Reasoning effort for elf brains; same valid values as Santa effort. |
 | `ELVES_MAX_BRAINS` | `8` | Maximum concurrent brain processes running on the laptop (`TaskQueue` queues extra tasks cleanly). |
-| `ELVES_STALL_TIMEOUT` | `300` | Seconds without MCP tool activity before a brain is marked stalled and eligible for retry/failover. |
+| `ELVES_STALL_TIMEOUT` | `300` | Seconds without MCP tool activity before a brain is marked stalled and eligible for retry/failover. While a tool call is still running (e.g. a long `npm install`), the window grows by the bridge's 600 s `bash` cap. |
 
 ### Run the deterministic mock demo
 
