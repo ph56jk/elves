@@ -12,9 +12,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .workshop import job_prefix
+from .workshop import ObjectTooLarge, job_prefix, read_object
 
 BUNDLE_FILENAME = "repo.bundle"
+# Any sandbox of the job can replace the bundle file, and get_object buffers it in memory: refuse anything bigger.
+MAX_BUNDLE_BYTES = 1024 * 1024 * 1024
 
 
 def bundle_key(job_id: str) -> str:
@@ -40,7 +42,9 @@ def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
     """Download ``jobs/<job_id>/result/repo.bundle`` and clone it cleanly into ``dest`` (or ``./<job_id>``)."""
     key = bundle_key(job_id)
     try:
-        bundle_bytes = bytes(disk.get_object(key))
+        bundle_bytes = read_object(disk, key, MAX_BUNDLE_BYTES)
+    except ObjectTooLarge as exc:
+        raise ValueError(f"The git bundle of job {job_id} is too large to pull: {exc}") from exc
     except Exception as exc:
         raise FileNotFoundError(
             f"No git bundle found for job {job_id} ({key}). Only jobs finished with bundle export can be pulled."

@@ -29,6 +29,47 @@ _MENTION = re.compile(r"@([a-zA-Z0-9_-]+)")
 _ts_lock = threading.Lock()
 _last_ts = 0
 
+# Every sandbox of a job can write any file under jobs/<job_id>/ (it is the sandbox's /workshop mount), and
+# ``Disk.get_object`` buffers the whole object in the laptop's memory. These caps keep a planted multi-GB file from
+# exhausting the memory of the orchestrator (whose live dashboard re-reads the job every few seconds), the bridges,
+# ``elves watch`` and ``elves report``. They are far above what Elves itself writes.
+MAX_DOC_BYTES = 4 * 1024 * 1024  # task.md, plan.json, meta.json, result/summary.json
+MAX_MESSAGE_BYTES = 256 * 1024  # one chat message or board entry
+MAX_LOG_BYTES = 16 * 1024 * 1024  # one agent's logs/<agent>.jsonl
+MAX_CHAT_MESSAGES = 2000  # newest chat messages read per call
+MAX_LISTED_OBJECTS = 256  # board entries or log files read per call
+
+
+class ObjectTooLarge(ValueError):
+    """An object on the workshop disk is larger than the laptop is willing to download."""
+
+
+def listed_size(obj: Any) -> int | None:
+    """The size a listing (or ``head_object``) reported for an object, if it reported one."""
+    size = getattr(obj, "size", None)
+    return size if isinstance(size, int) and not isinstance(size, bool) else None
+
+
+def read_object(disk: Any, key: str, max_bytes: int, *, size: int | None = None) -> bytes:
+    """Download ``key`` only when it is at most ``max_bytes``; raise :class:`ObjectTooLarge` otherwise.
+
+    The size comes from the listing (``size``) or, when the caller has none, from ``head_object``, so a huge
+    object is refused before any of it is downloaded. The length is checked again after the read.
+    """
+    if size is None:
+        head = getattr(disk, "head_object", None)
+        if callable(head):
+            meta = head(key)
+            if meta is None:
+                raise FileNotFoundError(key)
+            size = listed_size(meta)
+    if size is not None and size > max_bytes:
+        raise ObjectTooLarge(f"{key} is {size} bytes; the limit is {max_bytes}")
+    data = bytes(disk.get_object(key))
+    if len(data) > max_bytes:
+        raise ObjectTooLarge(f"{key} is more than {max_bytes} bytes; the limit is {max_bytes}")
+    return data
+
 
 def next_ts_ms() -> int:
     """Strictly increasing epoch milliseconds (per process)."""
@@ -73,9 +114,9 @@ def _put_json(disk: Any, key: str, obj: Any) -> None:
     disk.put_object(key, json.dumps(payload, ensure_ascii=False, indent=2), "application/json")
 
 
-def _get_json(disk: Any, key: str) -> Any | None:
+def _get_json(disk: Any, key: str, max_bytes: int = MAX_DOC_BYTES, *, size: int | None = None) -> Any | None:
     try:
-        return json.loads(disk.get_object(key).decode("utf-8"))
+        return json.loads(read_object(disk, key, max_bytes, size=size).decode("utf-8"))
     except Exception:
         return None
 
@@ -86,7 +127,7 @@ def write_task(disk: Any, job_id: str, task: str) -> None:
 
 def read_task(disk: Any, job_id: str) -> str:
     try:
-        return disk.get_object(f"{job_prefix(job_id)}/task.md").decode("utf-8")
+        return read_object(disk, f"{job_prefix(job_id)}/task.md", MAX_DOC_BYTES).decode("utf-8")
     except Exception:
         return ""
 
@@ -124,14 +165,14 @@ def post_chat(disk: Any, job_id: str, agent: str, message: str) -> ChatMessage:
 
 def read_chat(disk: Any, job_id: str, since_ms: int = 0) -> list[ChatMessage]:
     listing = disk.list_objects(f"{job_prefix(job_id)}/chat/", recursive=True)
-    wanted: list[tuple[int, str]] = []
+    wanted: list[tuple[int, str, int | None]] = []
     for obj in listing.objects:
         m = re.match(r"^(\d+)-.+\.json$", obj.key.rsplit("/", 1)[-1])
         if m and int(m.group(1)) > since_ms:
-            wanted.append((int(m.group(1)), obj.key))
+            wanted.append((int(m.group(1)), obj.key, listed_size(obj)))
     messages: list[ChatMessage] = []
-    for _, key in sorted(wanted):
-        data = _get_json(disk, key)
+    for _, key, size in sorted(wanted, key=lambda item: item[:2])[-MAX_CHAT_MESSAGES:]:
+        data = _get_json(disk, key, MAX_MESSAGE_BYTES, size=size)
         if data:
             try:
                 messages.append(ChatMessage.model_validate(data))
@@ -153,8 +194,8 @@ def update_board(
 def read_board(disk: Any, job_id: str) -> list[BoardEntry]:
     listing = disk.list_objects(f"{job_prefix(job_id)}/board/", recursive=True)
     entries: list[BoardEntry] = []
-    for obj in listing.objects:
-        data = _get_json(disk, obj.key)
+    for obj in listing.objects[:MAX_LISTED_OBJECTS]:
+        data = _get_json(disk, obj.key, MAX_MESSAGE_BYTES, size=listed_size(obj))
         if data:
             try:
                 entries.append(BoardEntry.model_validate(data))
@@ -172,17 +213,20 @@ def append_log_event(disk: Any, job_id: str, event: LogEvent) -> None:
         pass  # logging must never break a run
 
 
+def _log_objects(disk: Any, job_id: str) -> list[Any]:
+    """The ``logs/<agent>.jsonl`` objects of a job, at most :data:`MAX_LISTED_OBJECTS` of them."""
+    listing = disk.list_objects(f"{job_prefix(job_id)}/logs/", recursive=True)
+    return [obj for obj in listing.objects if obj.key.endswith(".jsonl")][:MAX_LISTED_OBJECTS]
+
+
 def read_latest_logs(disk: Any, job_id: str, tail: int = 1) -> dict[str, list[LogEvent]]:
     """Latest ``tail`` tool-call events per agent (stream events are skipped)."""
-    listing = disk.list_objects(f"{job_prefix(job_id)}/logs/", recursive=True)
     out: dict[str, list[LogEvent]] = {}
-    for obj in listing.objects:
+    for obj in _log_objects(disk, job_id):
         name = obj.key.rsplit("/", 1)[-1]
-        if not name.endswith(".jsonl"):
-            continue
         agent = name[: -len(".jsonl")]
         try:
-            raw = disk.get_object(obj.key).decode("utf-8", "replace")
+            raw = read_object(disk, obj.key, MAX_LOG_BYTES, size=listed_size(obj)).decode("utf-8", "replace")
         except Exception:
             continue
         events: list[LogEvent] = []
@@ -204,14 +248,11 @@ def read_result(disk: Any, job_id: str) -> dict[str, Any] | None:
 
 def read_all_tool_logs(disk: Any, job_id: str) -> dict[str, list[LogEvent]]:
     """Every tool-call event per agent (oldest first), for the report."""
-    listing = disk.list_objects(f"{job_prefix(job_id)}/logs/", recursive=True)
     out: dict[str, list[LogEvent]] = {}
-    for obj in listing.objects:
+    for obj in _log_objects(disk, job_id):
         name = obj.key.rsplit("/", 1)[-1]
-        if not name.endswith(".jsonl"):
-            continue
         try:
-            raw = disk.get_object(obj.key).decode("utf-8", "replace")
+            raw = read_object(disk, obj.key, MAX_LOG_BYTES, size=listed_size(obj)).decode("utf-8", "replace")
         except Exception:
             continue
         events: list[LogEvent] = []
