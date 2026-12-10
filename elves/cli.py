@@ -20,6 +20,7 @@ from .config import (
     require_archil_key,
     require_disk_id,
 )
+from .hands import hands_command
 
 app = typer.Typer(name="elves", no_args_is_help=True, help="Santa's workshop for coding agents.")
 console = Console()
@@ -468,3 +469,6 @@ def disk(
         _fail_friendly(exc, "Could not inspect workshop disk")
         return
     console.print(Text(tree), soft_wrap=False)
+
+
+app.command(name="hands")(hands_command)
