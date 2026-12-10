@@ -10,7 +10,13 @@ from rich.console import Console
 from rich.text import Text
 
 from . import __version__
-from .config import ConfigError, load_settings, require_archil_key, require_disk_id, update_env_disk_id
+from .config import (
+    ConfigError,
+    load_settings,
+    require_archil_key,
+    require_disk_id,
+    update_env_disk_id,
+)
 
 app = typer.Typer(name="elves", no_args_is_help=True, help="Santa's workshop for coding agents.")
 console = Console()
