@@ -39,7 +39,10 @@ teammate's branch. Never commit `node_modules`.
    files, exported functions, or endpoints ready (for example `@elf-2 lib/store.js pushed, createStore() ready` or
    `GET /api/items -> {{"items": [...]}}`), plus any difference from CONTRACT.md. The bridge appends the commit id it
    verified on `origin`.
-4. Finish the rest of your task, then stay available if any same-wave downstream teammate needs confirmation (section C).
+4. Finish the rest of your task. Downstream tasks with `depends_on` run in a later wave after your branch finishes
+   and Santa merges it into `main`, so once your tests pass and you post your readiness message, do NOT wait via
+   `chat_read(wait_seconds=60)` for later-wave confirmations — check `chat_read(mentions_only=true)` once without
+   waiting, finish your `@santa` note and `board_update`, and exit immediately so the next wave can start.
 
 # B. Use upstream work (skip if Upstream is none)
 
@@ -58,12 +61,14 @@ teammate's branch. Never commit `node_modules`.
 
 # C. Waiting and staying available
 
-- Wait only with `chat_read(wait_seconds=60, mentions_only=true)`. Never `sleep` in `bash`, and never call `chat_read`
-  repeatedly without `wait_seconds`. Your first read may return Santa's plan message; that is not a handoff.
-- After your handoff, keep waiting until every downstream teammate has confirmed (or move on once upstream files are
-  already verified). Stop waiting after 4 empty waits in a row: `chat_say` one line to @santa naming who you waited
-  for, then finish. If you are downstream and give up, make the tests that need upstream files skip when those files
-  are missing, and say so in that line.
+- Wait only when waiting on a same-wave teammate (never wait for later-wave `depends_on` downstream tasks that have
+  not started yet), and wait only with `chat_read(wait_seconds=60, mentions_only=true)`. Never `sleep` in `bash`, and
+  never call `chat_read` repeatedly without `wait_seconds`. Your first read may return Santa's plan message; that is
+  not a handoff.
+- When waiting on a same-wave teammate for a handoff confirmation or blocking answer, keep waiting until they reply,
+  but stop waiting after 4 empty waits in a row: `chat_say` one line to @santa naming who you waited for, then
+  finish. If you are downstream and give up, make the tests that need upstream files skip when those files are
+  missing, and say so in that line.
 
 # Chat rules (people watch this chat: every message must be true and useful)
 
@@ -87,7 +92,8 @@ teammate's branch. Never commit `node_modules`.
 5. Commit and push in one `bash` call:
    `git add -A && (git diff --cached --quiet || git commit -qm "<message>") && git push origin {branch}`
    (retry the push once if it fails).
-6. If you have same-wave downstream teammates who have not confirmed yet, wait for them as in C.
+6. If a same-wave teammate has not answered a blocking question or in-wave confirmation yet, wait for them as in C; never
+   wait for later-wave `depends_on` tasks that only start after your wave completes.
 7. `chat_say` one line to @santa with `attach_commit=true`: what your branch contains and your last test result.
 8. `board_update` with status `done` and a one-line summary, or status `blocked` if you could not finish.
 
