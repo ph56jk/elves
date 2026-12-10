@@ -70,6 +70,17 @@ def test_planning_attempts_are_recorded_in_the_result(wiring, monkeypatch):
     assert summary["plan_attempts"][0]["output_tokens"] == 1500 and "plan_s" in summary["step_timings"]
 
 
+def test_commits_are_attributed_to_their_author_and_the_plan_lists_handoffs(wiring):
+    result, client, disk = go(wiring)
+    assert result.status == "done", result.error
+    logs = [c for box in client.created for c in box.commands if c.startswith("git log --format")]
+    elf2 = next(c for c in logs if "origin/elf-2" in c)
+    assert "--no-merges --author=elf-2@elves.local" in elf2  # elf-2 merged elf-1's branch; not its commits
+    chat = [json.loads(v) for k, v in disk.store.items() if "/chat/" in k]
+    plan_msg = next(m["message"] for m in chat if m["message"].startswith("Plan ready"))
+    assert "Handoffs: @elf-1 -> @elf-2" in plan_msg
+
+
 def test_clean_claude_run_builds_prompts_and_publishes_a_report(wiring):
     result, client, disk = go(wiring)
     assert result.status == "done", result.error

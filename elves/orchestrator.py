@@ -302,7 +302,12 @@ def _integrate(
 
     _sh(santa, "git fetch -q origin", cwd=WORK, what="santa: fetch")
     for t in plan.tasks:
-        result.commits_by_agent[t.agent] = _git_commits(santa, f"origin/{shlex.quote(main_branch)}..origin/{shlex.quote(t.agent)}")
+        # A consumer's branch also carries the upstream commits it merged: list only the elf's own commits.
+        result.commits_by_agent[t.agent] = _git_commits(
+            santa,
+            f"--no-merges --author={shlex.quote(t.agent + '@elves.local')} "
+            f"origin/{shlex.quote(main_branch)}..origin/{shlex.quote(t.agent)}",
+        )
     for t in plan.tasks:
         branch_ref = f"origin/{t.agent}"
         remote_ref = f"refs/remotes/{branch_ref}"
@@ -529,12 +534,14 @@ def run_job(
             cwd=WORK,
             what="santa: commit CONTRACT.md",
         )
+        handoffs = [f"@{dep} -> @{t.agent}" for t in plan.tasks for dep in t.depends_on]
         post_chat(
             disk,
             job_id,
             "santa",
             "Plan ready: "
             + "; ".join(f"@{t.agent} takes '{t.title}'" for t in plan.tasks)
+            + (f". Handoffs: {', '.join(handoffs)}" if handoffs else "")
             + ". Read CONTRACT.md and own only your files.",
         )
         update_board(disk, job_id, "santa", "planning", "plan written")
