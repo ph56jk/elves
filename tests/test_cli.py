@@ -118,8 +118,10 @@ def test_help_lists_every_public_command(runner):
     result = runner.invoke(app, ["--help"])
 
     assert result.exit_code == 0
+    # Typer forces colour on GitHub Actions, so strip ANSI codes before matching.
+    output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
     for command in ("init", "bridge", "cleanup", "run", "watch", "jobs", "report"):
-        assert re.search(rf"^│ {command}(?:\s|│)", result.output, re.MULTILINE), command
+        assert re.search(rf"^│ {command}(?:\s|│)", output, re.MULTILINE), command
 
 
 def test_init_without_archil_key_fails_friendly(runner, tmp_path):

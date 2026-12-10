@@ -171,7 +171,8 @@ def test_format_test_counts_handles_wrong_shape_values(passed: Any, failed: Any,
 def test_parse_test_counts_no_quadratic_blowup_on_adversarial_lines(adversarial: str) -> None:
     started = time.perf_counter()
     parse_test_counts(adversarial)
-    assert time.perf_counter() - started < 0.25
+    # Generous bound for slow CI runners; a quadratic blowup on these inputs takes far longer.
+    assert time.perf_counter() - started < 2.0
 
 
 # ----------------------------------------------------------------------------- Task loader & acceptance parser
