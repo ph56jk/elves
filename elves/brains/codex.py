@@ -102,6 +102,10 @@ class CodexAdapter(BrainAdapter):
             f"mcp_servers.elves.command={json.dumps(elves_bin)}",
             "-c",
             f"mcp_servers.elves.args={json.dumps(args)}",
+            "-c",
+            "mcp_servers.elves.enabled=true",
+            "-c",
+            f"mcp_servers.elves.default_tools_approval_mode={json.dumps('approve')}",
         ]
         chosen_model = model or self.default_model
         if chosen_model:

@@ -264,6 +264,8 @@ def test_codex_invocation_uses_ephemeral_empty_dir_and_inline_toml(tmp_path):
     overrides = [command[index + 1] for index, value in enumerate(command[:-1]) if value == "-c"]
     assert f"mcp_servers.elves.command={json.dumps('elves')}" in overrides
     assert f"mcp_servers.elves.args={json.dumps(expected_bridge_args())}" in overrides
+    assert "mcp_servers.elves.enabled=true" in overrides
+    assert f"mcp_servers.elves.default_tools_approval_mode={json.dumps('approve')}" in overrides
     assert f"model_reasoning_effort={json.dumps('high')}" in overrides
     assert command[command.index("-m") + 1] == "o3"
     assert command[-1] == "build the thing"
