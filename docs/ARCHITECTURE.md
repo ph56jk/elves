@@ -18,11 +18,10 @@ The important consequence is that the laptop orchestrates and thinks, while untr
                                | Archil API
 +------------------------------|-------------------------------+
 | Archil                                                       |
-|   sandbox "santa"      sandbox "elf-1"      sandbox "elf-N"  |
-|        \                    /                    /           |
-|         \                  /                    /            |
-|          +---- job prefix jobs/<id> mounted at /workshop ---------+ |
-|          repo.git/ and result/ inside /workshop                   |
+|   sandbox "santa"  --fork-->  sandbox "elf-1" ... "elf-N"    |
+|        \                        /                /           |
+|         +-- job prefix jobs/<id> mounted at /workshop --+     |
+|             repo.git/ and result/ inside /workshop            |
 +--------------------------------------------------------------+
 ```
 
@@ -54,7 +53,7 @@ The important consequence is that the laptop orchestrates and thinks, while untr
 | `elves/task_loader.py` | Resolves the task from the inline argument or `--task-file` (exactly one; UTF-8; at most 20,000 characters; stripped and non-empty). |
 | `elves/errors.py` | Turns exceptions into short, single-line, secret-redacted CLI messages with an actionable hint (`format_friendly_error()`). |
 | `elves/best_of.py` | Internal tested best-of-N helper that forks a sandbox with `sandbox.fork()` and scores candidates (not yet exposed in the CLI). |
-| `elves/prompts/*.md` | Prompt templates: `santa_plan.md` (planning), `elf_work.md` (each elf), `santa_integrate.md` (repair rounds), and `qa_verify.md` (QA elf). |
+| `elves/prompts/*.md` | Prompt templates: `santa_plan.md` (planning), `elf_work.md` (each elf), `santa_integrate.md` (repair rounds), and `qa_elf.md` (QA elf). |
 | `elves/archil_client.py` | Thin Archil SDK helpers: create/open/find the workshop disk, create labelled TTL-limited sandboxes with per-job `SandboxMountSpec`, retry transient `exec` connection errors, redact secrets, expose ports as full URLs, stop/delete sandboxes, and clean up by label/run token. |
 | `elves/config.py`, `elves/models.py` | Supporting configuration and pydantic schemas. `config.py` loads `.env` via `dotenv_values()` and atomically updates only `ELVES_DISK_ID=` via `tempfile.mkstemp()` + `os.replace()`; `models.py` defines plan, chat, board, log, usage, metadata and result shapes. |
 
@@ -84,7 +83,20 @@ Every sandbox's request and deletion time is recorded (`SandboxUsage`) and kept 
 
 ### 3. SPAWN
 
-All elf sandboxes are created and prepared in parallel. Each sandbox:
+The elf sandboxes are prepared in parallel, preferably by forking Santa (`spawn_mode` in `summary.json` records which path ran).
+
+**Fork (preferred, `_spawn_elves_via_fork()`).** Used when Santa's sandbox object offers `fork`, `stop` and `start`, as the `archil` 0.27 SDK does. Santa has already committed `CONTRACT.md` in `/work`. The orchestrator then:
+
+1. stops Santa's sandbox once;
+2. calls `santa.fork(name=..., labels={app, job, agent: elf-N, run}, wait=True)` for every elf slot in parallel. The labels replace Santa's, so cleanup by `agent` still works;
+3. starts each fork if it came back stopped, and calls `set_timeout(elf_ttl_seconds(brain_timeout))` best effort;
+4. in each fork, sets the elf's git identity and `safe.directory` and runs `git checkout -B elf-N` in the inherited `/work` clone, so there is no clone and no wait;
+5. starts Santa again and restarts the dashboard's `http.server`;
+6. posts `Forked myself into @elf-1 ... in N.Ns` in chat.
+
+A fork inherits Santa's image, size and per-job `/workshop` mount.
+
+**Fresh sandboxes (fallback, `_make_elf()`).** If anything in the fork path raises, the terminal prints a yellow `Fork spawn unavailable (...); falling back to fresh sandboxes.`, deletes any forks that were made, and creates the elves from scratch. Each sandbox:
 
 - is named according to Archil's lowercase DNS-like rules;
 - uses `node:24-bookworm`, 2 vCPUs and 4096 MiB RAM by default;
@@ -94,9 +106,18 @@ All elf sandboxes are created and prepared in parallel. Each sandbox:
 - waits until `CONTRACT.md` is visible in the bare repository (the shared disk can need a moment to propagate);
 - clones `/workshop/repo.git` into `/work`, checks out the main branch, then creates branch `elf-N`.
 
+Neither path's timing, nor whether forks keep `on_timeout=delete`, has been measured on a live run yet (see [ARCHIL_NOTES.md](ARCHIL_NOTES.md)).
+
 ### 4. WORK
 
-One brain process per elf is started concurrently on the laptop.
+The plan's tasks run in **dependency waves** (`_execute_task_waves()` with `scheduler.TaskQueue`).
+
+- **Waves.** A task becomes ready only when every task in its `depends_on` has completed. Each wave runs the ready tasks on free elf slots at once.
+- **Between waves.** Santa merges the finished prerequisite branches into the main branch, and the next wave's slots are reset onto that merged main before their brains start.
+- **Real plans.** They must connect every task through `depends_on` (`santa._validate_handoffs()`), so a multi-elf real run always has at least two waves.
+- **Mock plans.** They have no dependencies, so all mock elves run in one wave on branches named `elf-N`.
+
+Within a wave, one brain process per elf is started concurrently on the laptop.
 
 Real mode uses a Claude Code command equivalent to:
 
@@ -119,13 +140,15 @@ Integration happens in Santa's sandbox, in `/work`:
 
 1. `git fetch origin`.
 2. Santa records the commits on each `origin/elf-N` branch.
-3. Before each merge the orchestrator checks that `refs/remotes/origin/elf-N` exists; if an elf never pushed, the job fails with `elf-N did not push origin/elf-N; nothing to merge`.
+3. Before each merge the orchestrator checks that `refs/remotes/origin/elf-N` exists; if an elf never pushed, the job fails with `elf-N did not push origin/elf-N; nothing to merge`. It then runs the **ownership guard** (`ownership.evaluate_ownership()`): the branch's `git diff --name-only` against its merge base is compared with the task's `owns` paths and recorded in `ownership_checks`. A violation is posted in chat and shown in the report, but it does not block the merge.
 4. Each elf branch is merged into the main branch with `git merge --no-ff` and a shell-quoted message `Merge elf-N (<task id>)`.
 5. If a merge conflicts in real mode, the orchestrator starts a Santa repair round. A failed merge that leaves no merge in progress and no unmerged files is not a conflict and fails the job immediately. The repair brain is a Claude process (the Santa model, fixed 600 second timeout, retried once after zero tool calls) whose MCP bridge is pointed at Santa's sandbox. It inspects the conflict, edits files, commits the resolution and reports in chat. The orchestrator verifies that no unmerged files remain and commits a leftover `MERGE_HEAD` itself.
 6. After every merge the orchestrator requires a clean worktree (`git status --porcelain` empty) and that `origin/elf-N` is an ancestor of `HEAD`.
 7. After all branches are merged, it runs the plan's `install` command and then its `test` command (300 second timeout each).
 8. Install/test failures also trigger Santa repair rounds in real mode. There are at most **two** repair rounds total (`MAX_HEAL_ROUNDS = 2`) across merge conflicts and test failures. Mock mode does not repair; it fails fast because its output is deterministic. After a test repair round the worktree and current branch are **not** re-verified, so a repair that is not committed on `main` is not detected (see SECURITY.md, P1-2).
-9. When tests pass, Santa's integration commits are recorded and `main` is pushed back to the bare repository.
+9. The `node --test` summary of the last test run is parsed into `test_counts` (passed, failed and skipped).
+10. When tests pass, Santa's integration commits and `git log --graph --oneline --decorate -n 30` (`merge_graph`) are recorded, and `main` is pushed back to the bare repository.
+11. The orchestrator runs `git bundle create /workshop/result/repo.bundle --all` in Santa's `/work` (best effort; a failure prints a warning). `elves pull` downloads this bundle later. It is written only after a successful integration and before any QA repair, and the dashboard serves the `result/` folder publicly while Santa is alive (see SECURITY.md).
 
 ### 6. SHOWTIME
 
@@ -134,7 +157,9 @@ Integration happens in Santa's sandbox, in `/work`:
 3. For a positive `keep_alive` value (the CLI default is 30 minutes), the orchestrator calls `sandbox.set_timeout(keep_alive_minutes * 60)` best-effort (a failure only prints a warning) and disconnects the process handle so the app keeps running after the CLI exits. This happens after the local probe and before the port is exposed.
 4. `sandbox.expose_port(port)` returns a bare hostname; `expose_port_url()` normalizes it to `https://<hostname>`.
 5. Unless disabled by tests, the laptop performs an HTTP GET against the public URL with retries.
-6. The URL is stored in `meta.json`/the result, announced in chat and on the board, and the job status becomes `done`.
+6. The URL is stored in `meta.json`/the result, and announced in chat and on the board.
+7. **QA elf** (real mode, unless `--no-qa`): `_run_qa_loop()` runs a Claude QA brain (`elves/prompts/qa_elf.md`, structured JSON output, 300 s timeout) whose MCP bridge points at Santa's sandbox. It checks the public URL and posts its findings as `qa-elf`, attributed to the owning `@elf-N`. If it fails, Santa gets one repair round (counted in `heal_rounds`). Then install, test, push, restart the app, and a second QA round (`MAX_QA_ROUNDS = 2`). QA problems are recorded in `qa_rounds` but never fail the job.
+8. The job status becomes `done`.
 
 ### 7. CLEANUP
 
@@ -166,13 +191,15 @@ Success, failure and cancellation all attempt to leave a report (after cleanup, 
 |---|---|---|
 | `claude auth status` preflight | 30 s | `brain_runner.claude_login_method()` |
 | Santa planning call | 600 s per call, at most 2 calls | `santa.plan_with_santa()` |
-| Elf wait for `CONTRACT.md` in the bare repo | 40 polls, 1 s apart | `orchestrator._make_elf()` |
+| Elf wait for `CONTRACT.md` in the bare repo (fresh-sandbox fallback only) | 40 polls, 1 s apart | `orchestrator._make_elf()` |
+| Fork spawn git setup per elf | 90 s | `orchestrator._fork_one_elf()` |
 | Elf brain | `--timeout` (default 1200 s) per attempt; one retry with a fresh timeout after zero tool calls | `cli.run`, `brain_runner.run_brain()` |
 | Santa repair brain | 600 s per round, at most 2 rounds (each can be retried once after zero tool calls) | `orchestrator._integrate()` |
 | Each merge / `install` / `test` command | 120 s / 300 s / 300 s | `orchestrator._integrate()` |
 | Bridge `bash` tool | 120 s by default; agent-chosen timeout capped at 600 s | `bridge.BridgeCore.bash()` |
 | App start probe | 25 attempts, 1 s apart | `orchestrator._wait_for_app()` |
 | Public URL check | 6 tries, 2 s apart | `orchestrator.http_check()` |
+| QA elf | 300 s per round, at most 2 rounds with at most 1 Santa repair between them | `orchestrator._run_live_qa()`, `_run_qa_loop()` |
 | Elf sandbox | `elf_ttl_seconds(brain_timeout)` = `max(1800, 2 * brain_timeout + 600)` s | `orchestrator.elf_ttl_seconds()` |
 | Santa sandbox | `santa_ttl_seconds(brain_timeout, keep_alive_minutes)` s, then `set_timeout(keep_alive * 60)` once the app answers | `orchestrator.santa_ttl_seconds()` |
 | Report share link | 604800 s (7 days) | `report.SHARE_SECONDS` |
@@ -207,7 +234,8 @@ jobs/<id>/
     ├── summary.json                # machine-readable final outcome
     ├── report.html                 # self-contained human-readable report
     ├── live.html                   # live dashboard page; the final report once the job ends
-    └── index.html                  # redirects the bare dashboard URL to live.html
+    ├── index.html                  # redirects the bare dashboard URL to live.html
+    └── repo.bundle                 # git bundle of Santa's /work after a green integration (elves pull)
 ```
 
 ### Object contents
@@ -218,7 +246,7 @@ jobs/<id>/
 - `board/<agent>.json`: `agent`, `status`, `summary`, `updated_ms`, and optionally `task_id`, `title`, and `brain` when written by the orchestrator.
 - `chat/<ms>-<agent>.json`: `ts_ms`, `agent`, `message`, and a sorted unique `mentions` list extracted from `@name` tokens. A single object put is atomic, so there is no need for a mutable chat log file or locking. Timestamps are made strictly increasing per writer process.
 - `logs/<agent>.jsonl`: one JSON object per line with `ts_ms`, `agent`, `tool`, `duration_ms`, `ok`, `args` and optional `error`. Bridge audit entries omit `kind` (readers treat the pydantic default as `tool`); brain-runner stream entries explicitly use `kind="stream"`.
-- `result/summary.json`: `status`, `error`, `app_url`, `tests_passed`, `merged_branches`, `merge_conflicts`, `heal_rounds` (repair rounds), `sandboxes_used`, `commits_by_agent`, `step_timings` (`init_s`, `plan_s`, `spawn_s`, `work_s`, `integrate_s`, `showtime_s`, `report_s`, `total_s`), `duration_seconds`, `keep_alive_minutes`, `elf_results` (per elf: `ok`, `exit_code`, `seconds`, `tool_calls`, `retries`, `error`, `brain`, `brain_kind`, `stalled`, `rate_limited`, `rate_limit_reason`, `attempts`), `plan_attempts`, `team`, `contained_brains`, `contained_dir_checks`, `contained_dir_clean`, `qa_rounds`, `cost_estimate` (`usd`, `keep_alive_usd`, `sandbox_minutes`, the two rates and a note that it is an estimate), `remaining_sandboxes`, plus `report_url` and `report_generated_at` added by `publish_report()`. Santa's repair-brain results are not stored. (`test_output` is kept in the in-memory `RunResult` but is not currently written to this object.) No CLI command prints this object; read it through the Archil disk API.
+- `result/summary.json`: `status`, `error`, `app_url`, `tests_passed`, `merged_branches`, `merge_conflicts`, `heal_rounds` (repair rounds, including a QA repair), `sandboxes_used`, `spawn_mode` (`fork` or `create`), `bundle_key`, `ownership_checks`, `test_counts`, `merge_graph`, `commits_by_agent`, `step_timings` (`init_s`, `plan_s`, `spawn_s`, `work_s`, `integrate_s`, `showtime_s`, `report_s`, `total_s`), `duration_seconds`, `keep_alive_minutes`, `elf_results` (per elf: `ok`, `exit_code`, `seconds`, `tool_calls`, `retries`, `error`, `brain`, `brain_kind`, `stalled`, `rate_limited`, `rate_limit_reason`, `attempts`), `plan_attempts`, `team`, `contained_brains`, `contained_dir_checks`, `contained_dir_clean`, `qa_rounds`, `cost_estimate` (`usd`, `keep_alive_usd`, `sandbox_minutes`, the two rates and a note that it is an estimate), `remaining_sandboxes`, plus `report_url` and `report_generated_at` added by `publish_report()`. Santa's repair-brain results are not stored. (`test_output` is kept in the in-memory `RunResult` but is not currently written to this object.) No CLI command prints this object; read it through the Archil disk API.
 - `result/report.html`: rendered HTML report. It is derived only from disk state, so it can be regenerated after the processes and most sandboxes are gone.
 
 Nothing in Elves deletes old job objects (there is no `elves rm`), so the workshop disk grows with every run; `elves jobs` intentionally lists legacy jobs even if they predate `meta.json`.
@@ -229,12 +257,12 @@ After any optional initial clone from `--repo`, there is no central git daemon a
 
 1. Santa creates or clones the **bare** repository at `/workshop/repo.git` (corresponding to `jobs/<id>/repo.git` on the disk).
 2. Santa also keeps a non-bare working clone at `/work` in Santa's sandbox.
-3. Every elf sandbox mounts the same disk and clones from the same local path into its own `/work`.
+3. Every elf sandbox mounts the same job folder. A forked elf inherits a copy of Santa's `/work` clone (whose `origin` is `/workshop/repo.git`); on the fresh-sandbox fallback, the elf clones from that path into its own `/work`.
 4. Each elf works on branch `elf-N` and pushes that branch to `origin`, where `origin` is the shared bare repository.
 5. Santa fetches `origin`, merges `origin/elf-N` branches, adds repair commits when necessary, and pushes the integrated main branch back to the bare repository.
 6. Because the pushes write into a repository stored on the shared disk, every sandbox sees the same refs and objects without any additional synchronization service.
 
-The initial wait for `CONTRACT.md` in each elf is deliberate: it tolerates short propagation delays before the freshly created bare repository becomes visible in other sandboxes. Ownership disjointness is planned and validated so parallel branches usually merge cleanly, but the merge/repair phase does not depend on perfect behavior by the agents.
+On the fresh-sandbox fallback, the initial wait for `CONTRACT.md` in each elf is deliberate: it tolerates short propagation delays before the freshly created bare repository becomes visible in other sandboxes. Between waves, a reused slot waits until the merged main commit is visible in `origin` before it resets onto it. Ownership disjointness is planned and validated so parallel branches usually merge cleanly, but the merge/repair phase does not depend on perfect behavior by the agents.
 
 ## Measured timings
 
@@ -291,22 +319,35 @@ sequenceDiagram
     CLI->>D: write plan.json, chat announcement, board rows
     CLI->>SS: write CONTRACT.md, commit and push it
 
-    par prepare each elf
-        CLI->>ES: create sandbox elf-N
-        ES->>D: read the bare repo through the /workshop mount
-        ES->>ES: clone it into /work, checkout main, create branch elf-N
+    alt fork spawn (preferred)
+        CLI->>SS: stop Santa
+        par fork each elf
+            CLI->>SS: santa.fork(name, labels agent=elf-N)
+            SS-->>ES: elf-N starts from a copy of Santa's /work
+            CLI->>ES: set_timeout, git identity, checkout -B elf-N
+        end
+        CLI->>SS: start Santa, restart the dashboard server
+    else fallback: fresh sandboxes
+        par prepare each elf
+            CLI->>ES: create sandbox elf-N
+            ES->>D: read the bare repo through the /workshop mount
+            ES->>ES: clone it into /work, checkout main, create branch elf-N
+        end
     end
 
-    par run each brain
-        CLI->>EBrain: start Claude or mock brain for elf-N
-        EBrain->>BR: MCP tool call
-        BR->>ES: exec command or transfer file in elf-N sandbox
-        BR->>D: write chat/board entries and audit logs
-        ES->>D: write git objects/refs by pushing branch elf-N
-        EBrain-->>CLI: stream-json result
+    loop each dependency wave
+        par run each ready task's brain
+            CLI->>EBrain: start Claude or mock brain for elf-N
+            EBrain->>BR: MCP tool call
+            BR->>ES: exec command or transfer file in elf-N sandbox
+            BR->>D: write chat/board entries and audit logs
+            ES->>D: write git objects/refs by pushing the task branch
+            EBrain-->>CLI: stream-json result
+        end
+        CLI->>SS: merge prerequisite branches needed by the next wave, push main
     end
 
-    CLI->>SS: git fetch; merge each origin/elf-N
+    CLI->>SS: git fetch; ownership guard; merge each remaining branch
     CLI->>SS: run install command and test command
 
     opt merge conflict or failing tests in real mode (max 2 rounds)
@@ -315,10 +356,15 @@ sequenceDiagram
         BR->>SS: inspect, edit, commit, rerun install/tests
     end
 
-    CLI->>SS: push integrated main
+    CLI->>SS: push integrated main; git bundle create result/repo.bundle
     CLI->>SS: sandbox.run(start command)
     CLI->>SS: probe local port, then expose_port(port)
     SS-->>CLI: public hostname
+
+    opt real mode QA (unless --no-qa, max 2 rounds)
+        CLI->>BR: QA elf brain (laptop) checks the public URL through a bridge on Santa's sandbox
+        CLI->>SBrain: one Santa repair if QA found problems, then restart the app
+    end
     CLI->>ES: stop and delete elf sandboxes
 
     alt successful demo with positive keep-alive
