@@ -169,7 +169,7 @@ def _format_orchestrator_error(exc: OrchestratorError) -> tuple[str, str | None]
         )
     elif "claude" in lower and "not logged in" in lower:
         hint = (
-            "Run `claude`, type /login and choose your claude.ai account (check with `claude auth status`), "
+            "Run `claude` and type /login to log in with your claude.ai account (check with `claude auth status`), "
             "then retry; or use --mock."
         )
     elif "integration tests failed" in lower or "tests failed" in lower:
