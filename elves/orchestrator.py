@@ -98,7 +98,7 @@ from .santa import (  # noqa: F401
     render_prompt,
     run_claude_json,
 )
-from .scheduler import TaskQueue
+from .scheduler import TaskQueue, brain_batches
 from .workshop import (
     post_chat,
     read_result,
@@ -122,6 +122,7 @@ PLAN_BUDGET_S = 2 * 600  # plan_with_santa: two attempts of 600 s
 INSTALL_TEST_BUDGET_S = 2 * 300  # one install + one test run
 REPAIR_BRAIN_S = 600  # one Santa repair brain
 SLACK_S = 900  # init, spawn, merges, showtime probes and the public URL check
+WAVE_SLACK_S = 300  # resetting a reused sandbox, fetching and merging one wave's branches
 
 
 def elf_ttl_seconds(brain_timeout: int) -> int:
@@ -568,6 +569,41 @@ def _prepare_slot_for_branch(
         timeout=120,
         what=f"{slot}: reset for {branch}",
     )
+
+
+def _extend_wave_ttls(run: _Run, slots: list[str], batches: int, brain_timeout: int) -> None:
+    """Before a wave, make sure its sandboxes (and Santa, who merges after it) outlive it. Best-effort.
+
+    Elf TTLs are sized at creation for one round of brains (``elf_ttl_seconds``), but a DAG runs several
+    waves on the same sandboxes, and a wave wider than ``ELVES_MAX_BRAINS`` runs its brains in ``batches``.
+    A TTL is only ever raised, to the time already spent plus this wave's worst case (plus, for Santa, the
+    integration and repair budget after the work), so the value is enough whether Archil counts
+    ``set_timeout`` from now or from creation. The cost estimate's TTL cap follows the new value.
+    """
+    now = _now_ms()
+    wave_s = max(1, batches) * 2 * max(0, brain_timeout)
+    after_work_s = INSTALL_TEST_BUDGET_S + MAX_HEAL_ROUNDS * (REPAIR_BRAIN_S + INSTALL_TEST_BUDGET_S) + SLACK_S
+    targets = [(slot, run.elves.get(slot), wave_s + WAVE_SLACK_S) for slot in slots]
+    targets.append(("santa", run.santa, wave_s + after_work_s))
+    for agent, box, needed_s in targets:
+        usage = run.usage.get(agent)
+        setter = getattr(box, "set_timeout", None)
+        if usage is None or not callable(setter):
+            continue
+        elapsed_s = max(0, (now - usage.started_ms) // 1000)
+        total_s = int(elapsed_s + needed_s)
+        if usage.max_ttl_seconds is not None and total_s <= usage.max_ttl_seconds:
+            continue
+        try:
+            setter(total_s)
+        except Exception as exc:
+            run.console.print(
+                Text(f"could not extend {agent}'s sandbox TTL: {type(exc).__name__}: {exc}", style="yellow"),
+                soft_wrap=True,
+            )
+            continue
+        with run._lock:
+            run.usage[agent] = usage.model_copy(update={"max_ttl_seconds": total_s})
 
 
 def _make_elf(run: _Run, agent: str, main_branch: str, repo: str, ttl: int = ELF_TTL_SECONDS) -> None:
@@ -1124,6 +1160,7 @@ def _execute_task_waves(
         wave = queue.assign_wave(slots, agent_brains, available_brains, legacy_branches=simple_first_wave)
         if not wave:
             raise OrchestratorError("task scheduler made no progress: pending tasks have incomplete dependencies")
+        _extend_wave_ttls(run, [item.slot for item in wave], brain_batches(len(wave), max_brains), brain_timeout)
 
         assignments: list[dict[str, Any]] = []
         cleanup_paths: list[Path] = []
