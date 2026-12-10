@@ -14,7 +14,8 @@
 | P0-6 cleanup reconciliation and delete retries | ✅ Fixed | `archil_client.safe_delete_sandbox()` retries; `cleanup_job_sandboxes()` runs inside Ctrl+C/SIGTERM guarded `finally` |
 | P1-1 missing elf branch counted as merged | ✅ Fixed | `git show-ref` / `rev-parse` checks before merge; conflict repair only with `MERGE_HEAD` or unmerged files |
 | P1-2 integration branch and dirty tree | **Partially fixed** | clean-tree and ancestry checks after each merge; post-repair check remains open |
-| P1-3 to P1-9, P1-11, P1-12 | Tracked | see SECURITY.md "Open P1 and P2 leftovers" |
+| P1-3 to P1-6, P1-8, P1-9, P1-11, P1-12 | Tracked | see SECURITY.md "Open P1 and P2 leftovers" |
+| P1-7 elf TTL fixed at 30 minutes | ✅ Fixed | `orchestrator.elf_ttl_seconds(brain_timeout)` = `max(1800, 2 * brain_timeout + 600)` for created elves; forked elves get the same value through `set_timeout()` (best effort) |
 | P1-10 `package.json` ownership | ✅ Fixed | `santa.validate_plan()`; real planning passes `require_package_json=True` |
 | P2-1 to P2-4, P2-6, P2-7 | Tracked | non-HTTP schemes are inert; remaining minor items tracked in SECURITY.md |
 | P2-5 raw exception text | **Partially fixed** | CLI errors go through `errors.format_friendly_error()`; minor best-effort warnings noted in SECURITY.md |
@@ -241,6 +242,8 @@ Sort by `(ts_ms, key)`. For polling, either return entries `>= since_ms` with id
 **Suggested fix:** include a random component in every job id (for example six or eight hex characters) and still keep the readable timestamp/slug. If the object store supports conditional writes, also reserve `jobs/<id>/lock` atomically.
 
 ### P1-7. Elf sandbox TTL is fixed at 30 minutes while brain timeout is configurable
+
+**Status: ✅ fixed.** Elf sandboxes now use `elf_ttl_seconds(brain_timeout)`. The text below is the original finding.
 
 **Where:** creation at `elves/orchestrator.py:140-143`, CLI timeout at `elves/cli.py:110`
 

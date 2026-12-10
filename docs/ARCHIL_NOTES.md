@@ -17,7 +17,22 @@ Everything below was read from the installed packages with `inspect` or measured
   - There is no list/stat/delete on `files`; the bridge uses `exec` with a small `python3` script for `list_files`, `grep`, and `read_file`'s symlink-escape check.
 - `Sandbox.expose_port(port) -> str` returns a **hostname** (no scheme), for example `3000-<id>.prod-aws-us-east-1-green.archil.app`; use `https://<hostname>`.
 - Other `Sandbox` members: `stop(wait=True)`, `delete()`, `pause`, `resume`, `fork`, `checkpoint`, `set_timeout`, `list_ports`, `unexpose_port`, `create_port_token`, `labels`, `id`, `status`.
+- `Sandbox.fork(*, name=None, labels=None, wait=True)`. Its docstring says three things:
+  - "A running sandbox is paused for the snapshot and resumed once the fork is accepted; a paused or stopped sandbox is left as it is."
+  - Resuming the source is best effort.
+  - "The fork keeps this sandbox's labels unless `labels` replaces them; `{}` clears them."
+
+  `Sandbox.start(*, wait=True)` and `stop(*, wait=True)` exist alongside `pause`/`resume`. Elves' fork spawn stops Santa, forks each elf with replacement labels, starts any fork that comes back stopped, and starts Santa again.
 - `Disk.list_objects(prefix, *, recursive, ...) -> ListObjectsResult` (not a list: use `.objects`, each with `.key`). `Disk.put_object(key, body, content_type)`, `get_object(key) -> bytes`, `append_object(key, body)` (max 1 MiB per call), `share(key, *, expires_in) -> ShareUrl` (`.url`; signed bearer URL, at most 604800 s).
+
+### Not measured live yet
+
+The one real end-to-end run (2026-12-10, 08:44 UTC) used fresh elf sandboxes, one wave, no live dashboard, no QA elf and no git bundle. These later features are covered only by offline tests with fake sandboxes. Measure them before quoting numbers:
+
+- **Fork:** the time of `fork()` against `sandboxes.create()`. Whether a fork keeps the per-job `/workshop` mount and `on_timeout="delete"`, and whether `set_timeout()` on a fork takes effect.
+- **Exposed port across stop/start:** whether Santa's exposed port 8080 still serves the dashboard after the stop/start around the fork (the server process is restarted; the exposure is not re-requested).
+- **Laptop to mount:** how long a laptop `put_object` of `result/live.html` takes to appear under `/workshop/result` for `http.server`.
+- **Mount to laptop:** how long a `git bundle create /workshop/result/repo.bundle` written through the mount takes to become readable with `get_object` (for `elves pull`).
 
 ## MCP SDK (mcp 2.x)
 
