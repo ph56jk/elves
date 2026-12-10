@@ -71,8 +71,14 @@ _SECRET_PATTERNS = [
 ]
 
 
+def redact_url_userinfo(text: str) -> str:
+    """Replace credentials in HTTP(S) URL userinfo with ``[REDACTED]``."""
+    return re.sub(r"(https?://)[^/@\s]+@", r"\1[REDACTED]@", text)
+
+
 def redact_secrets(text: str) -> str:
     """Replace anything that looks like a token or API key with ``[REDACTED]``."""
+    text = redact_url_userinfo(text)
     for pattern in _SECRET_PATTERNS:
         text = pattern.sub("[REDACTED]", text)
     return text
@@ -117,24 +123,79 @@ def exec_with_retry(
             time.sleep(backoff_seconds * (2 ** (attempt - 1)))
 
 
-def safe_delete_sandbox(sandbox: Any) -> bool:
-    """Stop (ignoring errors) then delete a sandbox. Returns True when the delete succeeded."""
+_DELETE_RETRY_MARKERS = ("409", "conflict", "stopping", "in use")
+
+
+def _is_retryable_delete_error(exc: BaseException) -> bool:
+    message = str(exc).lower()
+    return is_transient_error(exc) or any(marker in message for marker in _DELETE_RETRY_MARKERS)
+
+
+def safe_delete_sandbox(sandbox: Any, *, retries: int = 3, backoff_seconds: float = 0.5) -> bool:
+    """Stop (ignoring errors) then delete a sandbox, retrying transient/state conflicts."""
     try:
         sandbox.stop()
     except Exception as exc:
         log.debug("stop failed: %s", exc)
-    try:
-        sandbox.delete()
-        return True
-    except Exception as exc:
-        log.warning("could not delete sandbox: %s", exc)
-        return False
+    attempts = max(1, retries)
+    for attempt in range(attempts):
+        try:
+            sandbox.delete()
+            return True
+        except Exception as exc:
+            if attempt + 1 >= attempts or not _is_retryable_delete_error(exc):
+                log.warning("could not delete sandbox: %s", exc)
+                return False
+            time.sleep(backoff_seconds * (2**attempt))
+    return False
 
 
 def expose_port_url(sandbox: Any, port: int) -> str:
     """Expose a port and return a full https URL (the SDK returns a bare hostname)."""
     host = sandbox.expose_port(port)
     return host if host.startswith(("http://", "https://")) else f"https://{host}"
+
+
+def _list_job_sandboxes(client: Any, job_id: str) -> list[Any]:
+    list_fn = getattr(getattr(client, "sandboxes", None), "list", None)
+    if callable(list_fn):
+        return list_fn(labels={"app": "elves", "job": job_id})
+    boxes = []
+    for box in getattr(client, "created", []):
+        labels = getattr(box, "kwargs", {}).get("labels", {})
+        if labels.get("app") == "elves" and labels.get("job") == job_id:
+            boxes.append(box)
+    return boxes
+
+
+def cleanup_job_sandboxes(
+    client: Any,
+    job_id: str,
+    *,
+    keep_ids: set[str] | None = None,
+    rounds: int = 4,
+    backoff_seconds: float = 1.0,
+) -> tuple[list[str], list[str]]:
+    """Delete every sandbox labelled for ``job_id`` except ``keep_ids``; returns ``(deleted, remaining)``."""
+    keep = set(keep_ids or ())
+    deleted: set[str] = set()
+    remaining: set[str] = set()
+    attempts = max(1, rounds)
+    for round_index in range(attempts):
+        boxes = [
+            box
+            for box in _list_job_sandboxes(client, job_id)
+            if box.id not in keep and not getattr(box, "deleted", False)
+        ]
+        if not boxes:
+            return sorted(deleted), []
+        remaining = {box.id for box in boxes}
+        for box in boxes:
+            if safe_delete_sandbox(box):
+                deleted.add(box.id)
+        if round_index + 1 < attempts:
+            time.sleep(backoff_seconds)
+    return sorted(deleted), sorted(remaining - deleted)
 
 
 def cleanup_sandboxes(client: archil.Archil, *, job_id: str | None = None) -> list[str]:
