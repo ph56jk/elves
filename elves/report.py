@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from .archil_client import redact_secrets
 from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent, WorkshopPlan
 from .report_styles import ENHANCED_CSS, header_html
 from .workshop import (
@@ -25,8 +26,19 @@ from .workshop import (
 )
 
 _MENTION = re.compile(r"@([a-zA-Z0-9_-]+)")
+_URL_USERINFO = re.compile(r"(https?://)[^/@\s]+@")
 _NOTABLE = {"bash", "write_file", "edit_file", "read_file", "grep", "list_files", "chat_say", "board_update", "chat_read"}
 SHARE_SECONDS = 604800
+
+
+def redact_url_userinfo(text: str) -> str:
+    """Remove credentials embedded in HTTP(S) URLs while keeping the scheme and host visible."""
+    return _URL_USERINFO.sub(r"\1[REDACTED]@", text)
+
+
+def public_text(text: str) -> str:
+    """Text safe to publish in a report: known token shapes and URL userinfo are redacted."""
+    return redact_secrets(redact_url_userinfo(text))
 
 
 @dataclass
@@ -55,7 +67,7 @@ def collect_report_data(disk: Any, job_id: str) -> ReportData:
 
 
 def _esc(value: Any) -> str:
-    return html.escape(str(value), quote=True)
+    return html.escape(public_text(str(value)), quote=True)
 
 
 def _hue(agent: str, agents: list[str]) -> int:
@@ -67,13 +79,12 @@ def _hue(agent: str, agents: list[str]) -> int:
 
 
 def _safe_link(url: str | None, label: str | None = None) -> str:
-    if url and url.startswith(("http://", "https://")):
-        return f'<a href="{_esc(url)}" target="_blank" rel="noopener noreferrer">{_esc(label or url)}</a>'
-    return _esc(url or "-")
+    """Render a URL as inert text: the public report must not contain external links."""
+    return _esc(url or label or "-")
 
 
 def _mentions(text: str, agents: list[str]) -> str:
-    escaped = html.escape(text, quote=True)
+    escaped = html.escape(public_text(text), quote=True)
     return _MENTION.sub(
         lambda m: f'<span class="chip" style="--h:{_hue(m.group(1), agents)}">@{m.group(1)}</span>', escaped
     )
@@ -86,7 +97,7 @@ def _badge(agent: str, agents: list[str]) -> str:
 def _arg_preview(ev: LogEvent) -> str:
     for key in ("command", "path", "pattern", "message", "status"):
         if key in ev.args:
-            return str(ev.args[key]).replace("\n", " ")[:110]
+            return public_text(str(ev.args[key]).replace("\n", " "))[:110]
     return ""
 
 
@@ -124,7 +135,7 @@ def render_report_html(data: ReportData) -> str:
         card("Repair rounds", _esc(summary.get("heal_rounds", 0))),
     ]
     if app_url:
-        cards.append(card("App", _safe_link(app_url, "open the app")))
+        cards.append(card("App", _safe_link(app_url)))
 
     out: list[str] = []
     heading_title = _esc(data.task or (meta.task if meta else data.job_id))
