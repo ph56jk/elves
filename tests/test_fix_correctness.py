@@ -165,7 +165,7 @@ def test_interrupts_are_ignored_while_sandboxes_are_deleted_and_restored_afterwa
 def test_child_env_file_round_trips_through_load_settings(tmp_path, monkeypatch):
     for name in ("ARCHIL_API_KEY", "ARCHIL_REGION", "ELVES_DISK_ID"):
         monkeypatch.delenv(name, raising=False)
-    tricky = "key with 'quote' \back\slash $HOME #not-a-comment"
+    tricky = r"key with 'quote' \back\slash \\double $HOME #not-a-comment"
     settings = Settings(archil_api_key=tricky, archil_region="aws-eu-west-1", elves_disk_id="dsk-123")
     path = write_child_env_file(settings, str(tmp_path))
     loaded = load_settings(path)
