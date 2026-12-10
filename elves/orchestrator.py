@@ -109,6 +109,7 @@ from .santa import (  # noqa: F401
     run_claude_json,
 )
 from .scheduler import TaskQueue, next_branch_name
+from .watch_format import BAD_STYLE, MUTED_STYLE, OK_STYLE, WARN_STYLE, dag_levels
 from .workshop import (
     post_chat,
     read_result,
@@ -120,7 +121,6 @@ from .workshop import (
     write_result,
     write_task,
 )
-from .watch_format import BAD_STYLE, MUTED_STYLE, OK_STYLE, WARN_STYLE, dag_levels
 
 MOUNT = "/workshop"
 WORK = "/work"
