@@ -1,0 +1,223 @@
+"""Keep docs/ in step with the code they describe.
+
+Each test pins one documented fact to the behaviour or constant that makes it true, so a code change that
+invalidates a doc claim fails here instead of silently leaving the docs wrong. Everything is offline.
+"""
+
+from __future__ import annotations
+
+import inspect
+import os
+import re
+from pathlib import Path
+
+import pytest
+import typer
+
+import elves.brain_runner as brain_runner
+import elves.orchestrator as orchestrator
+from elves.archil_client import create_elf_sandbox
+from elves.cli import app
+from elves.config import load_settings
+from elves.models import JobMetadata
+from elves.report import SHARE_SECONDS, ReportData, render_report_html
+from elves.report_md import render_report_markdown
+from elves.santa import PlanningError, heal_with_santa, plan_with_santa
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / "docs"
+
+
+def _doc(name: str) -> str:
+    return (DOCS / name).read_text(encoding="utf-8")
+
+
+def _cli():
+    return typer.main.get_command(app)
+
+
+def _section(text: str, command: str) -> str:
+    """The body of the ``## `elves <command> ...`` section of docs/CLI.md."""
+    match = re.search(rf"^## `elves {re.escape(command)}\b.*?$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    assert match, f"docs/CLI.md has no section for `elves {command}`"
+    return match.group(0)
+
+
+# Typer bundles its own copy of click, so match parameters by kind instead of by click class.
+def _options(command) -> list:
+    options = [p for p in command.params if p.param_type_name == "option" and "--help" not in p.opts]
+    assert options or command.name == "jobs", f"no options found for `elves {command.name}`"
+    return options
+
+
+def _arguments(command) -> list:
+    return [p for p in command.params if p.param_type_name == "argument"]
+
+
+def _without_code(markdown: str) -> str:
+    """Drop fenced blocks and inline code so regexes and shell snippets are not mistaken for links."""
+    markdown = re.sub(r"^```.*?^```", "", markdown, flags=re.M | re.S)
+    return re.sub(r"`[^`\n]*`", "", markdown)
+
+
+# ----------------------------------------------------------------------------- links and coverage
+
+
+@pytest.mark.parametrize("doc", sorted([ROOT / "README.md", *DOCS.glob("*.md")]), ids=lambda p: p.name)
+def test_every_relative_markdown_link_resolves(doc: Path):
+    for target in re.findall(r"\]\(([^)\s]+)\)", _without_code(doc.read_text(encoding="utf-8"))):
+        if target.startswith(("http://", "https://", "mailto:", "#")):
+            continue
+        path = target.split("#", 1)[0]
+        assert (doc.parent / path).exists(), f"{doc.name} links to missing {target}"
+
+
+def test_architecture_component_table_lists_every_module():
+    text = _doc("ARCHITECTURE.md")
+    modules = sorted(p.name for p in (ROOT / "elves").glob("*.py") if p.name != "__init__.py")
+    missing = [m for m in modules if f"`elves/{m}`" not in text]
+    assert not missing, f"docs/ARCHITECTURE.md does not describe: {missing}"
+
+
+def test_cli_reference_documents_every_command_option_and_default():
+    text = _doc("CLI.md")
+    group = _cli()
+    assert "## `elves --version`" in text
+    for name, command in group.commands.items():
+        section = _section(text, name)
+        for param in _arguments(command):
+            assert param.name.upper() in section, f"`elves {name}` argument {param.name} is undocumented"
+        for option in _options(command):
+            flag = option.opts[0]
+            rows = [line for line in section.splitlines() if re.match(rf"\| `{re.escape(flag)}[ `]", line)]
+            assert rows, f"`elves {name} {flag}` is missing from docs/CLI.md"
+            if option.default not in (None, False) and not option.is_flag:
+                assert f"`{option.default}`" in rows[0], f"`elves {name} {flag}` default {option.default!r} differs"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="README.md lags the CLI (audit R-1/R-2): apply ../README-PATCH-docs.md, then remove this marker",
+)
+def test_readme_mentions_every_user_facing_option():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    commands = _cli().commands
+    missing = [
+        f"{name} {option.opts[0]}"
+        for name in ("run", "watch", "report", "cleanup")
+        for option in _options(commands[name])
+        if option.opts[0] not in readme
+    ]
+    assert not missing, f"README.md does not mention: {missing}"
+
+
+# ----------------------------------------------------------------------------- environment claims
+
+
+def test_security_doc_env_allowlist_matches_the_code():
+    line = next(
+        line for line in _doc("SECURITY.md").splitlines() if "`clean_claude_env()` builds a minimal allowlist" in line
+    )
+    listed = re.findall(r"`([A-Z_]+\*?)`", line.split("for planning", 1)[0])
+    exact = {name for name in listed if not name.endswith("*")}
+    prefixes = {name[:-1] for name in listed if name.endswith("*")}
+    assert exact == set(brain_runner._KEEP_ENV_EXACT)
+    assert prefixes == set(brain_runner._KEEP_ENV_PREFIXES)
+
+
+def test_subprocesses_read_archil_settings_only_from_the_env_file(tmp_path, monkeypatch):
+    """Documented in ARCHITECTURE/SECURITY/TROUBLESHOOTING/CLI: exported ARCHIL_* never reach bridges."""
+    monkeypatch.setenv("ARCHIL_API_KEY", "key-exportedonly123")
+    monkeypatch.setenv("ARCHIL_REGION", "exported-region")
+    monkeypatch.setenv("ELVES_DISK_ID", "disk-from-env")
+    child_env = brain_runner.clean_claude_env()
+    assert "ARCHIL_API_KEY" not in child_env and "ARCHIL_REGION" not in child_env
+    assert child_env["ELVES_DISK_ID"] == "disk-from-env"
+
+    # Reproduce the bridge / mock-elf process: only the allowlisted environment plus the --env-file path.
+    for name in list(os.environ):
+        if name not in child_env and not name.startswith("PYTEST_"):
+            monkeypatch.delenv(name, raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text("ELVES_MODEL=sonnet\n", encoding="utf-8")
+    assert load_settings(env_file).archil_api_key is None
+    assert load_settings(env_file).archil_region == "aws-us-east-1"
+    env_file.write_text("ARCHIL_API_KEY=key-fromfile123\nARCHIL_REGION=file-region\n", encoding="utf-8")
+    settings = load_settings(env_file)
+    assert (settings.archil_api_key, settings.archil_region) == ("key-fromfile123", "file-region")
+
+    config = brain_runner.write_mcp_config(
+        tmp_path, elves_bin="elves", job_id="j", agent="elf-1", sandbox_id="sb", cwd="/work", env_file=str(env_file)
+    )
+    text = config.read_text(encoding="utf-8")
+    assert "--env-file" in text and "key-fromfile123" not in text
+
+
+# ----------------------------------------------------------------------------- timing claims
+
+
+def test_planning_timeout_counts_as_a_failed_attempt_and_is_retried_once():
+    calls: list[int] = []
+
+    def slow_runner(prompt: str, schema: str, model: str, timeout_seconds: int) -> str:
+        calls.append(timeout_seconds)
+        raise PlanningError(f"Santa took longer than {timeout_seconds}s to plan")
+
+    with pytest.raises(PlanningError) as exc:
+        plan_with_santa("tiny app", "README.md", 2, "opus", runner=slow_runner)
+    assert calls == [600, 600]
+    message = "Santa could not produce a valid plan: Santa took longer than 600s to plan"
+    assert str(exc.value) == message
+    troubleshooting = _doc("TROUBLESHOOTING.md")
+    assert message in troubleshooting and "about **twenty** minutes" in troubleshooting
+
+
+def test_documented_timeouts_and_lifetimes_match_the_code():
+    architecture = _doc("ARCHITECTURE.md")
+    run_defaults = {o.opts[0]: o.default for o in _options(_cli().commands["run"])}
+    integrate_source = inspect.getsource(orchestrator._integrate)
+    make_elf_source = inspect.getsource(orchestrator._make_elf)
+
+    assert inspect.signature(plan_with_santa).parameters["timeout_seconds"].default == 600
+    assert "600 s per call, at most 2 calls" in architecture
+    assert inspect.signature(heal_with_santa).parameters["timeout_seconds"].default == 600
+    assert "timeout_seconds=600" in integrate_source and "600 s per round" in architecture
+    assert orchestrator.MAX_HEAL_ROUNDS == 2 and "`MAX_HEAL_ROUNDS = 2`" in architecture
+    assert integrate_source.count("timeout_seconds=300") == 2 and "120 s / 300 s / 300 s" in architecture
+    assert "max_ttl_seconds=1800" in make_elf_source
+    assert inspect.signature(create_elf_sandbox).parameters["max_ttl_seconds"].default == 1800
+    assert "1800 s maximum TTL, fixed" in architecture
+    assert "max(1800, (keep_alive_minutes + 20) * 60)" in inspect.getsource(orchestrator.run_job)
+    assert SHARE_SECONDS == 604800 and "604800 s (7 days)" in architecture
+    assert run_defaults["--timeout"] == 1200 and "default 1200 s" in architecture
+    assert run_defaults["--keep-alive"] == 30 and run_defaults["--elves"] == 3
+
+
+# ----------------------------------------------------------------------------- report claims
+
+
+def test_report_emits_no_hyperlinks_as_the_security_doc_states():
+    url = "https://3000-abc.prod-aws-us-east-1-green.archil.app"
+    html = render_report_html(
+        ReportData(
+            job_id="j",
+            task="t",
+            meta=JobMetadata(job_id="j", task="t", created_at="now", app_url=url, report_url=url),
+            summary={"app_url": url},
+        )
+    )
+    assert url in html
+    assert "<a " not in html and "href=" not in html
+    security = _doc("SECURITY.md")
+    assert "the report contains no hyperlinks at all" in security
+    assert "links are emitted only for" not in security
+
+
+def test_reports_do_not_show_brain_retry_counters_so_docs_point_to_summary_json():
+    summary = {"status": "failed", "elf_results": {"elf-1": {"ok": False, "tool_calls": 0, "retries": 1}}}
+    data = ReportData(job_id="j", task="t", summary=summary)
+    for rendered in (render_report_html(data), render_report_markdown(data)):
+        assert "retries" not in rendered and "tool_calls" not in rendered
+    troubleshooting = _doc("TROUBLESHOOTING.md")
+    assert "elf_results.<elf>.retries" in troubleshooting
+    assert "Check the `retries` field in the report" not in troubleshooting
