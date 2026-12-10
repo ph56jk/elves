@@ -32,6 +32,8 @@ from .report_visuals import (
     render_merge_graph_html,
     render_timeline_svg,
     report_origin_ms,
+    safe_float,
+    safe_int,
     sort_agents,
     utc_iso,
 )
@@ -84,19 +86,24 @@ def collect_report_data(disk: Any, job_id: str) -> ReportData:
 
 def planning_summary(summary: dict[str, Any]) -> str | None:
     """Plan duration for the reports, e.g. ``92s; 1 attempt: 88s, 2,345 output tokens, 1 turn``; None if unknown."""
-    plan_s = (summary.get("step_timings") or {}).get("plan_s")
-    attempts = [a for a in (summary.get("plan_attempts") or []) if isinstance(a, dict)]
-    if not isinstance(plan_s, (int, float)) and not attempts:
+    raw_timings = summary.get("step_timings")
+    plan_s = safe_float(raw_timings.get("plan_s")) if isinstance(raw_timings, dict) else None
+    raw_attempts = summary.get("plan_attempts")
+    attempts = [a for a in raw_attempts if isinstance(a, dict)] if isinstance(raw_attempts, list) else []
+    if plan_s is None and not attempts:
         return None
-    parts = [f"{plan_s:.0f}s"] if isinstance(plan_s, (int, float)) else []
+    parts = [f"{plan_s:.0f}s"] if plan_s is not None else []
     if attempts:
         details = []
         for a in attempts:
-            bits = [f"{a['seconds']:.0f}s" if isinstance(a.get("seconds"), (int, float)) else "?s"]
-            if isinstance(a.get("output_tokens"), int):
-                bits.append(f"{a['output_tokens']:,} output tokens")
-            if isinstance(a.get("num_turns"), int):
-                bits.append(f"{a['num_turns']} turn{'' if a['num_turns'] == 1 else 's'}")
+            sec = safe_float(a.get("seconds"))
+            bits = [f"{sec:.0f}s" if sec is not None else "?s"]
+            out_tok = a.get("output_tokens")
+            if isinstance(out_tok, int) and not isinstance(out_tok, bool):
+                bits.append(f"{out_tok:,} output tokens")
+            turns = a.get("num_turns")
+            if isinstance(turns, int) and not isinstance(turns, bool):
+                bits.append(f"{turns} turn{'' if turns == 1 else 's'}")
             if a.get("problems"):
                 bits.append("rejected")
             details.append(", ".join(bits))
@@ -191,13 +198,13 @@ def brain_summary_rows(data: ReportData) -> list[dict[str, str]]:
         for agent in agents:
             result = elf_results.get(agent) if isinstance(elf_results, dict) else None
             if isinstance(result, dict):
-                calls = result.get("tool_calls")
-                if isinstance(calls, (int, float)) and not isinstance(calls, bool):
+                calls = safe_float(result.get("tool_calls"))
+                if calls is not None:
                     tool_calls += int(calls)
                     saw_tool_calls = True
-                duration = result.get("seconds")
-                if isinstance(duration, (int, float)) and not isinstance(duration, bool):
-                    seconds += float(duration)
+                duration = safe_float(result.get("seconds"))
+                if duration is not None:
+                    seconds += duration
                     saw_seconds = True
                 if "ok" in result:
                     states.append(bool(result.get("ok")))
@@ -475,19 +482,20 @@ def render_report_html(
     if counts_text:
         tests_html += f'<div class="sub">{_esc(counts_text)}</div>' + count_bar_html(test_counts)
     elves = len([a for a in agents if a not in {"santa", "qa-elf"}])
-    duration = summary.get("duration_seconds")
+    duration = safe_float(summary.get("duration_seconds"))
     if duration is None and meta:
-        duration = meta.duration_seconds
+        duration = safe_float(meta.duration_seconds)
     raw_app_url = summary.get("app_url") or (meta.app_url if meta else None)
     app_url = public_text(str(raw_app_url)) if raw_app_url else ""
     status = str(summary.get("status") or (meta.status if meta else "unknown"))
-    timings = summary.get("step_timings") or {}
+    raw_timings = summary.get("step_timings")
+    timings = raw_timings if isinstance(raw_timings, dict) else {}
     brains = brain_assignments(data)
     contained = contained_brain_kinds(data)
     contained_set = set(contained)
     brain_rows = brain_summary_rows(data)
     qa_rounds = normalize_qa_rounds(summary.get("qa_rounds"))
-    plan_s = timings.get("plan_s")
+    plan_s = safe_float(timings.get("plan_s"))
     planning = planning_summary(summary)
     origin = report_origin_ms(data)
 
@@ -503,15 +511,19 @@ def render_report_html(
     if cost:
         minutes = f"{cost.sandbox_minutes:.1f} sandbox-min"
         cost_html = f'{_esc(approx_usd(cost.usd))}<div class="sub">{_esc(minutes)}</div>'
-    heal_rounds = int(summary.get("heal_rounds", 0) or 0)
+    heal_rounds = safe_int(summary.get("heal_rounds", 0))
     if "integration_heal_rounds" in summary or "qa_heal_rounds" in summary:
-        int_repairs = int(summary.get("integration_heal_rounds", 0) or 0)
-        qa_repairs = int(summary.get("qa_heal_rounds", 0) or 0)
+        int_repairs = safe_int(summary.get("integration_heal_rounds", 0))
+        qa_repairs = safe_int(summary.get("qa_heal_rounds", 0))
         repairs_html = (
             f'{_esc(heal_rounds)}<div class="sub">integration {int_repairs}/2 &middot; QA {qa_repairs}/1</div>'
         )
     else:
         repairs_html = _esc(heal_rounds)
+    raw_conflicts = summary.get("merge_conflicts")
+    conflict_count = len(raw_conflicts) if isinstance(raw_conflicts, (list, tuple, set, dict)) else 0
+    raw_sb = summary.get("sandboxes_used")
+    sandboxes_used = raw_sb if isinstance(raw_sb, int) and not isinstance(raw_sb, bool) else elves + 1
     # Order and widths fill whole rows of the 6- and 4-column grids: two wide cards per six slots.
     no_app = "" if app_url else "wide"
     cards = [
@@ -519,9 +531,9 @@ def render_report_html(
         card("Tests", tests_html, "wide"),
         card("Time", _esc(f"{duration:.0f}s") if duration is not None else "-"),
         card("Elves", str(elves)),
-        card("Sandboxes", _esc(summary.get("sandboxes_used", elves + 1))),
-        card("Planning", _esc(f"{plan_s:.0f}s") if isinstance(plan_s, (int, float)) else "-"),
-        card("Merge conflicts", _esc(len(summary.get("merge_conflicts", []) or []))),
+        card("Sandboxes", _esc(sandboxes_used)),
+        card("Planning", _esc(f"{plan_s:.0f}s") if plan_s is not None else "-"),
+        card("Merge conflicts", _esc(conflict_count)),
         card("Repair rounds", repairs_html),
         card("Archil cost (est.)", cost_html, no_app),
     ]
@@ -572,16 +584,14 @@ def render_report_html(
             f'<div class="notice-contained" role="note"><b>Contained mode: {_esc(kinds)}.</b> {notice_body}</div>'
         )
     out.append('<div class="cards">' + "".join(cards) + "</div>")
-    if timings:
+    step_bits = [
+        f"{_esc(str(k).replace('_s', ''))} {fv:.0f}s"
+        for k, v in timings.items()
+        if (fv := safe_float(v)) is not None
+    ]
+    if step_bits:
         spawn_note = f" &middot; spawn {_esc(summary['spawn_mode'])}" if summary.get("spawn_mode") else ""
-        out.append(
-            '<p class="sub">Steps: '
-            + " &middot; ".join(
-                f"{_esc(k.replace('_s', ''))} {v:.0f}s" for k, v in timings.items() if isinstance(v, (int, float))
-            )
-            + spawn_note
-            + "</p>"
-        )
+        out.append('<p class="sub">Steps: ' + " &middot; ".join(step_bits) + spawn_note + "</p>")
     if planning:
         out.append(f'<p class="sub">Planning: {_esc(planning)}</p>')
     if cost:
@@ -648,13 +658,13 @@ def render_report_html(
         )
 
     raw_ownership = summary.get("ownership_checks") or []
-    ownership_rows = [item for item in raw_ownership if isinstance(item, dict)]
+    ownership_rows = [item for item in raw_ownership if isinstance(item, dict)] if isinstance(raw_ownership, list) else []
     if ownership_rows:
         out.append("<h2>Ownership guard</h2><table><tr><th>Agent</th><th>Branch</th><th>Touched</th><th>Owned</th><th>Result</th></tr>")
         for row in ownership_rows:
-            touched = [str(p) for p in (row.get("touched") or [])]
-            owned = [str(p) for p in (row.get("owned") or [])]
-            violations = [str(p) for p in (row.get("violations") or [])]
+            touched = [str(p) for p in (_string_items(row.get("touched")))]
+            owned = [str(p) for p in (_string_items(row.get("owned")))]
+            violations = [str(p) for p in (_string_items(row.get("violations")))]
             if row.get("clean", True):
                 verdict = f'<span class="pass">touched {len(touched)} file(s), all owned &check;</span>'
             else:
@@ -695,10 +705,12 @@ def render_report_html(
         out.append('<p class="sub small">Times are minutes:seconds since the job started.</p>')
 
     out.append("<h2>What each agent did</h2>")
-    commits = summary.get("commits_by_agent", {}) or {}
+    raw_commits = summary.get("commits_by_agent")
+    commits = raw_commits if isinstance(raw_commits, dict) else {}
     for agent in agents:
         events = [e for e in data.tool_logs.get(agent, []) if e.tool in _NOTABLE]
-        agent_commits = commits.get(agent, []) if isinstance(commits, dict) else []
+        raw_agent_commits = commits.get(agent, [])
+        agent_commits = list(raw_agent_commits) if isinstance(raw_agent_commits, (list, tuple)) else []
         if not events and not agent_commits:
             continue
         failed = sum(1 for e in events if not e.ok)

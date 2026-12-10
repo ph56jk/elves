@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
 from typing import Any
 
 from .cost import RATES_NOTE, describe_cost
@@ -19,7 +18,7 @@ from .report import (
     planning_summary,
     public_text,
 )
-from .report_visuals import format_test_counts
+from .report_visuals import format_test_counts, safe_float, safe_int, safe_time_hms
 
 _NOTABLE_MARKDOWN_TOOLS = {"bash", "write_file", "edit_file", "read_file", "grep"}
 _MAX_TOOL_EVENTS_PER_AGENT = 40
@@ -77,14 +76,19 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
     """Render a job report as Markdown using the same data and fallbacks as the HTML report."""
     meta, plan, summary = data.meta, data.plan, data.summary
     cost = job_cost(data, now_ms)
-    commits_by_agent = summary.get("commits_by_agent", {}) or {}
+    raw_commits = summary.get("commits_by_agent")
+    commits_by_agent = {str(k): v for k, v in raw_commits.items()} if isinstance(raw_commits, dict) else {}
     agents = sorted(
         {b.agent for b in data.board}
         | {m.agent for m in data.chat}
         | set(data.tool_logs)
         | ({t.agent for t in plan.tasks} if plan else set())
         | set(commits_by_agent)
-        | (set(summary.get("elf_results") or {}) if isinstance(summary.get("elf_results"), dict) else set())
+        | (
+            {str(k) for k in summary["elf_results"]}
+            if isinstance(summary.get("elf_results"), dict)
+            else set()
+        )
         | {"santa"}
     )
     tests = summary.get("tests_passed", meta.tests_passed if meta else None)
@@ -93,10 +97,13 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
     if counts_text:
         tests_text = f"{tests_text} ({counts_text})"
     elves = len([a for a in agents if a not in {"santa", "qa-elf"}])
-    duration = summary.get("duration_seconds") or (meta.duration_seconds if meta else None)
+    duration = safe_float(summary.get("duration_seconds"))
+    if duration is None and meta:
+        duration = safe_float(meta.duration_seconds)
     app_url = summary.get("app_url") or (meta.app_url if meta else None)
-    status = summary.get("status") or (meta.status if meta else "unknown")
-    timings = summary.get("step_timings") or {}
+    status = str(summary.get("status") or (meta.status if meta else "unknown"))
+    raw_timings = summary.get("step_timings")
+    timings = raw_timings if isinstance(raw_timings, dict) else {}
     brains = brain_assignments(data)
     contained = contained_brain_kinds(data)
     brain_rows = brain_summary_rows(data)
@@ -119,26 +126,31 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
             ]
         )
 
-    heal_rounds = int(summary.get("heal_rounds", 0) or 0)
+    heal_rounds = safe_int(summary.get("heal_rounds", 0))
     if "integration_heal_rounds" in summary or "qa_heal_rounds" in summary:
-        int_repairs = int(summary.get("integration_heal_rounds", 0) or 0)
-        qa_repairs = int(summary.get("qa_heal_rounds", 0) or 0)
+        int_repairs = safe_int(summary.get("integration_heal_rounds", 0))
+        qa_repairs = safe_int(summary.get("qa_heal_rounds", 0))
         repairs_text: Any = f"{heal_rounds} (integration {int_repairs}/2 · QA {qa_repairs}/1)"
     else:
-        repairs_text = summary.get("heal_rounds", 0)
+        repairs_text = heal_rounds
+    raw_conflicts = summary.get("merge_conflicts")
+    conflict_count = len(raw_conflicts) if isinstance(raw_conflicts, (list, tuple, set, dict)) else 0
+    raw_sb = summary.get("sandboxes_used")
+    sandboxes_used = raw_sb if isinstance(raw_sb, int) and not isinstance(raw_sb, bool) else elves + 1
     stats_rows: list[list[Any]] = [
         ["Status", status],
         ["Elves", elves],
-        ["Sandboxes", summary.get("sandboxes_used", elves + 1)],
-        ["Time", f"{duration:.0f}s" if duration else "-"],
+        ["Sandboxes", sandboxes_used],
+        ["Time", f"{duration:.0f}s" if duration is not None else "-"],
         ["Planning", planning_summary(summary) or "-"],
         ["Tests", tests_text],
-        ["Merge conflicts", len(summary.get("merge_conflicts", []) or [])],
+        ["Merge conflicts", conflict_count],
         ["Repair rounds", repairs_text],
         ["Archil cost (estimate)", describe_cost(cost)],
     ]
-    if "plan_s" in timings:
-        stats_rows.insert(4, ["Plan", f"{timings['plan_s']:.0f}s"])
+    plan_s = safe_float(timings.get("plan_s"))
+    if plan_s is not None:
+        stats_rows.insert(4, ["Plan", f"{plan_s:.0f}s"])
     if app_url and str(app_url).startswith("http"):
         stats_rows.append(["App URL", app_url])
     lines.extend(["## Stats", ""])
@@ -148,10 +160,13 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
         lines.extend([_escape_inline(RATES_NOTE), ""])
 
     lines.extend(["## Step timings", ""])
-    if timings:
-        lines.append(
-            " · ".join(f"{_escape_inline(key.replace('_s', ''))} {value:.0f}s" for key, value in timings.items())
-        )
+    step_bits = [
+        f"{_escape_inline(str(key).replace('_s', ''))} {fv:.0f}s"
+        for key, value in timings.items()
+        if (fv := safe_float(value)) is not None
+    ]
+    if step_bits:
+        lines.append(" · ".join(step_bits))
     else:
         lines.append("no step timings recorded")
     lines.append("")
@@ -206,13 +221,15 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
         lines.append("")
 
     raw_ownership = summary.get("ownership_checks") or []
-    ownership_rows = [item for item in raw_ownership if isinstance(item, dict)]
+    ownership_rows = [item for item in raw_ownership if isinstance(item, dict)] if isinstance(raw_ownership, list) else []
     if ownership_rows:
         lines.extend(["## Ownership guard", ""])
         guard_rows = []
         for row in ownership_rows:
-            touched = [str(p) for p in (row.get("touched") or [])]
-            violations = [str(p) for p in (row.get("violations") or [])]
+            raw_touched = row.get("touched")
+            raw_violations = row.get("violations")
+            touched = [str(p) for p in raw_touched] if isinstance(raw_touched, (list, tuple, set)) else []
+            violations = [str(p) for p in raw_violations] if isinstance(raw_violations, (list, tuple, set)) else []
             verdict = (
                 f"touched {len(touched)} file(s), all owned"
                 if row.get("clean", True)
@@ -240,7 +257,7 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
                 ["Time", "Agent", "Message"],
                 [
                     [
-                        datetime.fromtimestamp(message.ts_ms / 1000).strftime("%H:%M:%S"),
+                        safe_time_hms(message.ts_ms),
                         _agent_label(message.agent, brains),
                         message.message,
                     ]
@@ -256,7 +273,8 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
     any_activity = False
     for agent in agents:
         events = [e for e in data.tool_logs.get(agent, []) if e.tool in _NOTABLE_MARKDOWN_TOOLS]
-        agent_commits = commits_by_agent.get(agent, [])
+        raw_agent_commits = commits_by_agent.get(agent, [])
+        agent_commits = list(raw_agent_commits) if isinstance(raw_agent_commits, (list, tuple)) else []
         if not events and not agent_commits:
             continue
         any_activity = True

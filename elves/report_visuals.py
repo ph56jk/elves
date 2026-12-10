@@ -8,6 +8,7 @@ Everything here renders self-contained markup (no external assets, no scripts). 
 from __future__ import annotations
 
 import html
+import math
 import re
 from datetime import datetime, timezone
 from typing import Any
@@ -27,6 +28,26 @@ def redact_url_userinfo(text: str) -> str:
 def public_text(text: str) -> str:
     """Text safe to publish in a report: known token shapes and URL userinfo are redacted."""
     return redact_secrets(redact_url_userinfo(text))
+
+
+def safe_int(value: Any, default: int = 0) -> int:
+    """Best-effort finite integer conversion from untrusted JSON values."""
+    if isinstance(value, bool) or value is None:
+        return default
+    if isinstance(value, float) and not math.isfinite(value):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def safe_float(value: Any) -> float | None:
+    """Finite float conversion from untrusted JSON values, or ``None``."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    out = float(value)
+    return out if math.isfinite(out) else None
 
 
 def _esc(value: Any) -> str:
@@ -393,7 +414,10 @@ def _created_ms(data: Any) -> int | None:
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
-    return int(parsed.timestamp() * 1000)
+    try:
+        return int(parsed.timestamp() * 1000)
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def _event_spans(data: Any) -> list[tuple[str, int, int, Any]]:
@@ -438,10 +462,19 @@ def format_offset(seconds: float) -> str:
 
 def clock_offset(ts_ms: int, origin_ms: int | None) -> str:
     """``+3:05`` (or ``+1:02:03``) since the job started; the same in every time zone."""
-    seconds = max(0, int((ts_ms - origin_ms) / 1000)) if origin_ms is not None else 0
+    seconds = max(0, (ts_ms - origin_ms) // 1000) if origin_ms is not None else 0
     minutes, secs = divmod(seconds, 60)
     hours, minutes = divmod(minutes, 60)
     return f"+{hours}:{minutes:02d}:{secs:02d}" if hours else f"+{minutes}:{secs:02d}"
+
+
+def safe_time_hms(ts_ms: int, tz: Any = None) -> str:
+    """Format ``ts_ms`` as ``HH:MM:SS``, falling back to the epoch when ``ts_ms`` is out of range."""
+    try:
+        moment = datetime.fromtimestamp(ts_ms / 1000, tz=tz)
+    except (OverflowError, OSError, ValueError):
+        moment = datetime.fromtimestamp(0, tz=tz)
+    return moment.strftime("%H:%M:%S")
 
 
 def utc_iso(ts_ms: int) -> str:
@@ -462,8 +495,8 @@ def _phase_spans(data: Any, origin_ms: int) -> list[tuple[str, int, int]]:
     spans = []
     cursor = created
     for key in _PHASES:
-        value = timings.get(key)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        value = safe_float(timings.get(key))
+        if value is None or value < 0:
             continue
         end = cursor + int(value * 1000)
         if end > cursor:

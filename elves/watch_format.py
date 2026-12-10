@@ -370,6 +370,17 @@ def parse_qa_message(message: str) -> QAStatus | None:
     )
 
 
+def _safe_int(value: Any, default: int = 0) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    if isinstance(value, float) and not math.isfinite(value):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def qa_status(
     chat: list[ChatMessage],
     logs: dict[str, list[LogEvent]],
@@ -380,15 +391,25 @@ def qa_status(
     """What the QA elf is doing, from its chat reports and tool calls; ``None`` before showtime."""
     reports = [status for msg in chat if msg.agent == "qa-elf" and (status := parse_qa_message(msg.message))]
     last = reports[-1] if reports else None
-    if qa_rounds and not last:
-        entry = qa_rounds[-1]
-        last = QAStatus(
-            round=int(entry.get("round") or len(qa_rounds)),
-            state="passed" if entry.get("passed") else "failed",
-            checks=int(entry.get("checks_run") or 0),
-            findings=len(entry.get("findings") or []),
-            owners=tuple(dict.fromkeys(str(f.get("owner")) for f in entry.get("findings") or [] if f.get("owner"))),
-        )
+    rounds_list = qa_rounds if isinstance(qa_rounds, list) else None
+    if rounds_list and not last:
+        entry = rounds_list[-1]
+        if isinstance(entry, dict):
+            raw_findings = entry.get("findings")
+            findings_list = raw_findings if isinstance(raw_findings, list) else []
+            last = QAStatus(
+                round=_safe_int(entry.get("round"), len(rounds_list)) or len(rounds_list),
+                state="passed" if entry.get("passed") else "failed",
+                checks=_safe_int(entry.get("checks_run"), 0),
+                findings=len(findings_list),
+                owners=tuple(
+                    dict.fromkeys(
+                        str(f.get("owner"))
+                        for f in findings_list
+                        if isinstance(f, dict) and f.get("owner")
+                    )
+                ),
+            )
     qa_events = logs.get("qa-elf") or []
     last_report_ms = max((msg.ts_ms for msg in chat if msg.agent == "qa-elf"), default=0)
     busy = bool(qa_events) and qa_events[-1].ts_ms > last_report_ms
@@ -402,6 +423,6 @@ def qa_status(
         return last or QAStatus(round=1, state="running")
     if last:
         return last
-    if job_status in {"done", "failed", "cancelled"} and qa_rounds is not None:
+    if job_status in {"done", "failed", "cancelled"} and rounds_list is not None:
         return QAStatus(round=0, state="not run")
     return None

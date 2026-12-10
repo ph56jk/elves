@@ -23,6 +23,7 @@ from rich.text import Text
 
 from .cost import describe_cost, estimate_cost
 from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent, WorkshopPlan
+from .report_visuals import safe_time_hms
 from .term import terminal_safe, terminal_safe_data
 from .watch_format import (
     ACTIVE_STATUSES,
@@ -569,7 +570,7 @@ class WatchView:
     def _chat(self, lines: int, glyphs: Glyphs) -> Group:
         feed: list[Text] = []
         for msg in self.chat[-lines:]:
-            stamp = datetime.fromtimestamp(msg.ts_ms / 1000, tz=self.tz).strftime("%H:%M:%S")
+            stamp = safe_time_hms(msg.ts_ms, self.tz)
             line = Text(no_wrap=True, overflow="ellipsis")
             line.append(f"{stamp} ", style=MUTED_STYLE)
             line.append(f"{msg.agent}: ", style=self.color(msg.agent))
