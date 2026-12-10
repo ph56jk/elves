@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any
 
 from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent, WorkshopPlan
+from .report_styles import ENHANCED_CSS, header_html
 from .workshop import (
     job_prefix,
     read_all_tool_logs,
@@ -89,43 +90,7 @@ def _arg_preview(ev: LogEvent) -> str:
     return ""
 
 
-CSS = """
-:root { color-scheme: light dark; --bg:#f6f4ef; --card:#ffffff; --ink:#1d2330; --muted:#667085; --line:#e3e0d8;
-  --accent:#b3261e; --ok:#1a7f4b; --bad:#b3261e; --code:#f0eee8; }
-@media (prefers-color-scheme: dark) {
-  :root { --bg:#0f1713; --card:#16221b; --ink:#eef3ee; --muted:#9fb0a5; --line:#27382d; --accent:#ff7a70;
-    --ok:#5fd694; --bad:#ff8a80; --code:#0d1511; }
-}
-* { box-sizing: border-box; }
-body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
-.wrap { max-width:1000px; margin:0 auto; padding:2rem 1rem 4rem; }
-h1 { margin:.2rem 0; font-size:1.8rem; } h2 { margin:2.2rem 0 .8rem; font-size:1.2rem; border-bottom:2px solid var(--line); padding-bottom:.3rem; }
-.sub { color:var(--muted); margin:.2rem 0 1.2rem; }
-.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:.7rem; }
-.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:.8rem 1rem; }
-.card .k { color:var(--muted); font-size:.75rem; text-transform:uppercase; letter-spacing:.06em; }
-.card .v { font-size:1.35rem; font-weight:650; word-break:break-word; }
-.pass { color:var(--ok); } .fail { color:var(--bad); }
-table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
-th,td { text-align:left; padding:.5rem .7rem; border-bottom:1px solid var(--line); vertical-align:top; font-size:.9rem; }
-th { color:var(--muted); font-weight:600; font-size:.75rem; text-transform:uppercase; letter-spacing:.05em; }
-tr:last-child td { border-bottom:0; }
-.badge { display:inline-block; padding:.05rem .55rem; border-radius:999px; font-weight:600; font-size:.82rem;
-  color:hsl(var(--h) 65% 28%); background:hsl(var(--h) 70% 90%); border:1px solid hsl(var(--h) 55% 70%); }
-@media (prefers-color-scheme: dark) { .badge { color:hsl(var(--h) 80% 82%); background:hsl(var(--h) 40% 20%); border-color:hsl(var(--h) 40% 38%); } }
-.chip { font-weight:700; padding:0 .3rem; border-radius:6px; color:hsl(var(--h) 65% 28%); background:hsl(var(--h) 85% 85%); }
-@media (prefers-color-scheme: dark) { .chip { color:hsl(var(--h) 85% 85%); background:hsl(var(--h) 45% 24%); } }
-.pill { padding:.05rem .5rem; border-radius:6px; font-size:.8rem; font-weight:600; background:var(--code); }
-.pill.done { color:var(--ok); } .pill.failed,.pill.blocked { color:var(--bad); }
-.chat { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:.4rem .9rem; }
-.msg { display:grid; grid-template-columns:4.7rem 6.5rem 1fr; gap:.6rem; padding:.45rem 0; border-bottom:1px solid var(--line); }
-.msg:last-child { border-bottom:0; } .msg .t { color:var(--muted); font-variant-numeric:tabular-nums; font-size:.82rem; }
-details { background:var(--card); border:1px solid var(--line); border-radius:12px; margin:.6rem 0; padding:.55rem .9rem; }
-summary { cursor:pointer; font-weight:600; }
-code,pre { background:var(--code); border-radius:8px; font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; }
-code { padding:.05rem .3rem; } pre { padding:.8rem; overflow:auto; white-space:pre-wrap; word-break:break-word; }
-a { color:var(--accent); } .muted { color:var(--muted); } footer { margin-top:3rem; color:var(--muted); font-size:.85rem; }
-"""
+CSS = ENHANCED_CSS
 
 
 def render_report_html(data: ReportData) -> str:
@@ -139,7 +104,9 @@ def render_report_html(data: ReportData) -> str:
         '<span class="pass">PASS</span>' if tests else '<span class="fail">FAIL</span>' if tests is False else "-"
     )
     elves = len([a for a in agents if a != "santa"])
-    duration = summary.get("duration_seconds") or (meta.duration_seconds if meta else None)
+    duration = summary.get("duration_seconds")
+    if duration is None and meta:
+        duration = meta.duration_seconds
     app_url = summary.get("app_url") or (meta.app_url if meta else None)
     status = summary.get("status") or (meta.status if meta else "unknown")
     timings = summary.get("step_timings") or {}
@@ -151,7 +118,7 @@ def render_report_html(data: ReportData) -> str:
         card("Status", _esc(status)),
         card("Elves", str(elves)),
         card("Sandboxes", _esc(summary.get("sandboxes_used", elves + 1))),
-        card("Time", _esc(f"{duration:.0f}s") if duration else "-"),
+        card("Time", _esc(f"{duration:.0f}s") if duration is not None else "-"),
         card("Tests", tests_html),
         card("Merge conflicts", _esc(len(summary.get("merge_conflicts", [])))),
         card("Repair rounds", _esc(summary.get("heal_rounds", 0))),
@@ -160,9 +127,10 @@ def render_report_html(data: ReportData) -> str:
         cards.append(card("App", _safe_link(app_url, "open the app")))
 
     out: list[str] = []
+    heading_title = _esc(data.task or (meta.task if meta else data.job_id))
     out.append(
-        f'<h1>{_esc(data.task or (meta.task if meta else data.job_id))}</h1>'
-        f'<p class="sub">Job <code>{_esc(data.job_id)}</code>'
+        header_html(heading_title)
+        + f'<p class="sub">Job <code>{_esc(data.job_id)}</code>'
         + (f" &middot; mode {_esc(meta.mode)}" if meta else "")
         + (f" &middot; {_esc(meta.created_at)}" if meta and meta.created_at else "")
         + "</p>"
