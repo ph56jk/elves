@@ -3336,11 +3336,17 @@ class E2EHarness:
         assert summary["status"] == meta["status"] == status
         assert summary["remaining_sandboxes"] == []
         assert summary["error"] == r.error
+        for key in ("merged_branches", "merge_conflicts", "heal_rounds", "spawn_mode", "app_url", "tests_passed",
+                    "bundle_key", "elf_results", "plan_attempts"):
+            assert summary[key] == getattr(r, key), f"summary.{key} does not match the run result"
+        assert meta["app_url"] == r.app_url and meta["tests_passed"] == r.tests_passed
         ended = [u for u in meta["sandboxes"] if u.get("ended_ms") is None]
         assert not ended, f"sandboxes recorded without an end time: {ended}"
         if report:
             html = self.report_html()
             assert self.job_id in html and status in html
+            missing = [a for a in r.elf_results if a not in html] + [u for u in [r.app_url] if u and u not in html]
+            assert not missing, f"the report does not show {missing}"
             assert r.report_url and r.report_url.startswith("https://share.fake-archil.dev/")
             assert summary["report_url"] == meta["report_url"] == r.report_url
         if r.dashboard_url:
