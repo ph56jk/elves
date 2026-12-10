@@ -10,14 +10,14 @@ Everything below was read from the installed packages with `inspect` or measured
 - `client.sandboxes.get(id) -> Sandbox`; `client.sandboxes.list(*, disk, labels, name, name_prefix) -> list[Sandbox]`
 - `archil.SandboxMountSpec(disk, path=None, subdirectory=None, read_only=False, conditional=False, queue_ms=None)`
 - `Sandbox.exec(command, *, cwd, terminal, env, timeout_seconds, on_output, collect_output) -> SandboxProcessResult(status, stdout, stderr, exit_code, exit_reason)`; blocking.
-- `Sandbox.run(command, *, cwd, ...) -> SandboxProcess` (background; `.wait()`, `.kill()`, `.output()`, `.send_input()`, `.close_stdin()`).
+- `Sandbox.run(command, *, cwd, ...) -> SandboxProcess` (background; `.wait()`, `.kill()`, `.output()`, `.send_input()`, `.close_stdin()`, `.disconnect()`). Elves calls `.disconnect()` on the app process so the app keeps running in Santa's sandbox after the CLI exits.
 - `Sandbox.files` (`SandboxFiles`) has exactly two methods, both work through `run()` and `cat`:
   - `upload_file(local_path, remote_path, *, mode=None)` (remote path must be absolute; writes a temp file next to the target, then `mv` for an atomic replace; creates parent directories)
   - `download_file(remote_path, local_path)` (remote path must be absolute)
-  - There is no list/stat/delete on `files`; the bridge uses `exec` with a small `python3` script for `list_files` and `grep`.
+  - There is no list/stat/delete on `files`; the bridge uses `exec` with a small `python3` script for `list_files`, `grep`, and `read_file`'s symlink-escape check.
 - `Sandbox.expose_port(port) -> str` returns a **hostname** (no scheme), for example `3000-<id>.prod-aws-us-east-1-green.archil.app`; use `https://<hostname>`.
 - Other `Sandbox` members: `stop(wait=True)`, `delete()`, `pause`, `resume`, `fork`, `checkpoint`, `set_timeout`, `list_ports`, `unexpose_port`, `create_port_token`, `labels`, `id`, `status`.
-- `Disk.list_objects(prefix, *, recursive, ...) -> ListObjectsResult` (not a list: use `.objects`, each with `.key`). `Disk.put_object(key, body, content_type)`, `get_object(key) -> bytes`, `append_object(key, body)` (max 1 MiB per call).
+- `Disk.list_objects(prefix, *, recursive, ...) -> ListObjectsResult` (not a list: use `.objects`, each with `.key`). `Disk.put_object(key, body, content_type)`, `get_object(key) -> bytes`, `append_object(key, body)` (max 1 MiB per call), `share(key, *, expires_in) -> ShareUrl` (`.url`; signed bearer URL, at most 604800 s).
 
 ## MCP SDK (mcp 2.x)
 
@@ -59,4 +59,4 @@ The bridge also writes the same numbers to `jobs/<job>/logs/<agent>.jsonl` on th
 
 ### Flakiness seen
 
-- On the very first run Claude reported having no tools (the MCP server had not finished connecting) and one `sandbox.exec` raised `ConnectionError: Process connection closed before exit`. Both disappeared on re-run. The smoke script now retries `exec` and retries the brain once when it called no tool. Phase 2 should do the same.
+- On the very first run Claude reported having no tools (the MCP server had not finished connecting) and one `sandbox.exec` raised `ConnectionError: Process connection closed before exit`. Both disappeared on re-run. The smoke script now retries `exec` and retries the brain once when it called no tool. The orchestrator (phase 2) does the same: `exec_with_retry()` retries transient connection errors for up to 3 attempts with 1 s and 2 s backoff (never an ordinary non-zero exit), and elf and Santa repair brains are retried once after zero tool calls.
