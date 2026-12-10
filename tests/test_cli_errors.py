@@ -345,6 +345,7 @@ def _cli_args(command_name: str) -> list[str]:
         "bridge": ["bridge", "--job", "job-1", "--agent", "elf-1", "--sandbox", "sbx-1"],
         "cleanup": ["cleanup"],
         "run": ["run", "build a tiny app", "--mock"],
+        "doctor": ["doctor", "--offline"],
         "watch": ["watch", "job-1", "--once"],
         "jobs": ["jobs"],
         "report": ["report", "job-1"],
@@ -352,7 +353,7 @@ def _cli_args(command_name: str) -> list[str]:
 
 
 # ----------------------------------------------------------------------------- CLI configuration failures
-@pytest.mark.parametrize("command_name", ["init", "bridge", "cleanup", "run", "watch", "jobs", "report"])
+@pytest.mark.parametrize("command_name", ["init", "bridge", "cleanup", "run", "doctor", "watch", "jobs", "report"])
 def test_disk_commands_handle_config_error_without_traceback(runner, monkeypatch, command_name):
     def broken_settings(*args, **kwargs):
         raise ConfigError("simulated configuration failure")
@@ -417,8 +418,7 @@ def test_bridge_handles_archil_error_while_serving_without_traceback(runner, mon
 
 def test_run_handles_archil_error_without_traceback(runner, monkeypatch):
     _patch_valid_settings(monkeypatch)
-    monkeypatch.setattr(orchestrator_module, "create_client", lambda settings: object())
-    monkeypatch.setattr(orchestrator_module, "open_workshop_disk", _raise_archil)
+    monkeypatch.setattr(orchestrator_module, "run_job", _raise_archil)
     result = runner.invoke(cli.app, _cli_args("run"))
     _assert_clean_cli_failure(result)
     assert "Archil" in result.output
