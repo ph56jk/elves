@@ -62,7 +62,7 @@ def claude_login_method() -> str | None:
         info = json.loads(done.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
-    if not isinstance(info, dict):
+    if not isinstance(info, dict):  # valid JSON, but not the status object we expect
         return None
     return str(info.get("authMethod")) if info.get("loggedIn") else None
 

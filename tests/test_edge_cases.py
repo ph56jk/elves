@@ -178,6 +178,7 @@ def test_truncate_output_small_max_does_not_duplicate_the_input():
     text = "x" * 101
     out = truncate_output(text, max_chars=100)
     assert len(out) < len(text)
+    assert "[truncated 101 chars]" in out and "x" not in out  # nothing kept, nothing duplicated
 
 
 # ---------------------------------------------------------------------------
@@ -322,6 +323,13 @@ def test_validate_plan_treats_duplicate_slashes_as_the_same_path():
     assert any("overlapping ownership" in problem for problem in validate_plan(plan, 2))
 
 
+@pytest.mark.parametrize("owned", ["/etc/x", "//etc/x", "src/../../x", "src/./../x", "./", ".//.", "//"])
+def test_path_normalization_never_turns_an_invalid_owned_path_into_a_valid_one(owned):
+    plan = plain_plan(2)
+    plan.tasks[0].owns = [owned]
+    assert any("owns an invalid path" in problem for problem in validate_plan(plan, 2))
+
+
 @pytest.mark.parametrize("other", ["src2", "src2/app.js", "src-other/file.js"])
 def test_validate_plan_prefix_trap_src_is_not_parent_of_src2(other):
     plan = plain_plan(2)
@@ -361,6 +369,18 @@ def test_extract_structured_json_ignores_log_noise_even_when_logs_contain_braces
     envelope = json.dumps({"type": "result", "is_error": False, "result": json.dumps(plan)})
     raw = 'warning {"startup":true}\n' + envelope + '\nmetrics {"seconds":1}'
     assert extract_structured_json(raw) == plan
+
+
+def test_extract_structured_json_still_reports_a_claude_error_hidden_between_braced_log_lines():
+    envelope = json.dumps({"type": "result", "is_error": True, "result": "Credit balance is too low"})
+    raw = 'warning {"startup":true}\n' + envelope + '\nmetrics {"seconds":1}'
+    with pytest.raises(PlanningError, match="Claude reported an error: Credit balance is too low"):
+        extract_structured_json(raw)
+
+
+def test_extract_structured_json_without_any_json_object_is_still_a_planning_error():
+    with pytest.raises(PlanningError, match="not valid JSON"):
+        extract_structured_json("claude crashed {before writing anything")
 
 
 def test_extract_structured_json_with_nested_fenced_block_inside_plan_text():
@@ -447,3 +467,9 @@ def test_sandbox_name_preserves_agent_distinction_for_very_long_job_ids():
     job_id = "20261210-0830Z-" + "x" * 80
     names = {sandbox_name(job_id, agent) for agent in ("santa", "elf-1", "elf-2")}
     assert len(names) == 3
+    assert all(name.endswith(("-santa", "-elf-1", "-elf-2")) and len(name) == 63 for name in names)
+
+
+def test_sandbox_name_is_unchanged_for_ordinary_job_ids():
+    assert sandbox_name("20261210-0830Z-todo-api", "elf-2") == "elves-20261210-0830z-todo-api-elf-2"
+    assert sandbox_name("20261210-0830Z-todo-api", "santa") == "elves-20261210-0830z-todo-api-santa"

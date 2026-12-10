@@ -1,4 +1,11 @@
-"""Peer review of core planning, best-of, and orchestration edge cases."""
+"""Peer review of core planning, best-of, and orchestration edge cases.
+
+Bug found by this review, since fixed:
+
+- ``validate_plan`` normalized leading ``./`` and trailing slashes, but not nested ``/./`` or repeated
+  slashes, so ownership written as ``src/./api`` or ``src//api`` evaded the overlap check. ``_norm_path``
+  now collapses empty and ``.`` segments; the tests below pin that.
+"""
 
 import io
 import json

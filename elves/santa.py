@@ -84,25 +84,30 @@ def _loads_loose(text: str) -> Any:
             return json.loads(fenced.group(1))
         except ValueError:
             pass
-    decoder = json.JSONDecoder()
-    objects: list[dict[str, Any]] = []
-    preferred: list[dict[str, Any]] = []
-    for index, char in enumerate(text):
-        if char != "{":
-            continue
-        try:
-            value, _ = decoder.raw_decode(text, index)
-        except ValueError:
-            continue
-        if isinstance(value, dict):
-            objects.append(value)
-            if any(key in value for key in ("structured_output", "result", "tasks")):
-                preferred.append(value)
-    if preferred:
-        return preferred[-1]
-    if objects:
-        return objects[-1]
+    found = _embedded_objects(text)
+    if found:
+        return next((obj for obj in found if any(key in obj for key in _ANSWER_KEYS)), found[0])
     raise PlanningError(f"Santa's answer is not valid JSON: {text[:200]!r}")
+
+
+_ANSWER_KEYS = ("structured_output", "result", "is_error", "tasks")
+
+
+def _embedded_objects(text: str) -> list[dict[str, Any]]:
+    """Every top-level JSON object embedded in ``text`` (log noise around them may contain braces too)."""
+    decoder = json.JSONDecoder()
+    found: list[dict[str, Any]] = []
+    index = text.find("{")
+    while index != -1:
+        try:
+            obj, end = decoder.raw_decode(text, index)
+        except ValueError:
+            index = text.find("{", index + 1)
+            continue
+        if isinstance(obj, dict):
+            found.append(obj)
+        index = text.find("{", end)
+    return found
 
 
 def extract_structured_json(raw_stdout: str) -> dict[str, Any]:
@@ -128,11 +133,14 @@ def extract_structured_json(raw_stdout: str) -> dict[str, Any]:
 
 
 def _norm_path(path: str) -> str:
+    """Canonical spelling of an owned path: no empty or ``.`` segments, no trailing slash.
+
+    ``..`` segments are kept (not resolved) so ``validate_plan`` can still reject them, and a leading ``/``
+    is kept so absolute paths are still rejected.
+    """
     p = path.strip().replace("\\", "/")
-    rooted = p.startswith("/")
     parts = [part for part in p.split("/") if part not in ("", ".")]
-    normalized = "/".join(parts)
-    return f"/{normalized}" if rooted else normalized
+    return ("/" if p.startswith("/") else "") + "/".join(parts)
 
 
 def _looks_like_root_node_package(plan: WorkshopPlan, owned: list[tuple[str, str]]) -> bool:

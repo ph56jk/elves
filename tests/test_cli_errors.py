@@ -264,6 +264,29 @@ def test_exception_chain_uses_actionable_root_cause_for_hint():
     assert "elves init" in combined
 
 
+def test_exception_chain_without_a_known_cause_keeps_the_generic_message():
+    try:
+        raise RuntimeError("outer") from ValueError("inner")
+    except RuntimeError as exc:
+        assert format_friendly_error(exc) == ("RuntimeError: outer", None)
+
+
+def test_cyclic_exception_chain_terminates():
+    first, second = RuntimeError("first"), ValueError("second")
+    first.__cause__, second.__cause__ = second, first
+    assert format_friendly_error(first) == ("RuntimeError: first", None)
+
+
+def test_exception_chain_message_is_redacted_and_bounded():
+    cause = ConfigError("bad token key-supersecret123 " + "x" * 1000)
+    try:
+        raise RuntimeError("wrapper with ghp_abcdefghijkl") from cause
+    except RuntimeError as exc:
+        message, _hint = format_friendly_error(exc)
+    assert "key-supersecret123" not in message and "ghp_abcdefghijkl" not in message
+    assert len(message) <= MAX_ERROR_CHARS
+
+
 # ----------------------------------------------------------------------------- friendly errors: redaction, length, unicode
 KEY_SECRET = "key-supersecret123"
 BEARER_SECRET = "Bearer abcdefghijkl"

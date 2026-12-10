@@ -151,11 +151,14 @@ def update_env_disk_id(env_path: Path, disk_id: str) -> None:
         if lines and not lines[-1].endswith(b"\n"):
             lines[-1] += b"\n"
         lines.append(new_line + b"\n")
+    # A fresh sibling created with O_EXCL: a pre-existing file or symlink is never followed.
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(b"".join(lines))
+            fh.flush()
+            os.fsync(fh.fileno())
         os.chmod(tmp, mode)
         os.replace(tmp, path)
     finally:

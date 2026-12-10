@@ -116,9 +116,10 @@ def test_claude_login_method_returns_none_for_non_json_output(monkeypatch):
     assert claude_login_method() is None
 
 
-def test_claude_login_method_returns_none_for_valid_non_object_json(monkeypatch):
+@pytest.mark.parametrize("stdout", ["[]", '["loggedIn"]', '"loggedIn"', "null", "42"])
+def test_claude_login_method_returns_none_for_valid_non_object_json(monkeypatch, stdout):
     def fake_run(*args, **kwargs):
-        return SimpleNamespace(stdout="[]")
+        return SimpleNamespace(stdout=stdout)
 
     monkeypatch.setattr(
         brain_runner,
@@ -129,17 +130,20 @@ def test_claude_login_method_returns_none_for_valid_non_object_json(monkeypatch)
 
 
 def test_brain_output_with_invalid_utf8_does_not_turn_into_a_timeout(tmp_path):
-    script = "import os\nos.write(1,b'\\xff\\xfe\\n')\n"
+    # a bad byte between valid lines; the last line is UTF-8 that a locale codec (cp1252) would mangle
+    script = "import os\nos.write(1, b'before\\n\\xff\\xfe\\nafter \\xe2\\x9c\\x93\\n')\n"
     spec = BrainSpec(
         agent="elf-review",
         command=[sys.executable, "-c", script],
         cwd=str(tmp_path),
-        timeout_seconds=0.2,
+        timeout_seconds=10,  # the bug turned EOF into a timeout; a generous budget keeps slow CI honest
         env={},
     )
     result = run_brain(spec, MemDisk(), "review-job")
     assert not result.timed_out
     assert result.exit_code == 0
+    assert result.duration_seconds < 10
+    assert result.tail == ["before", "��", "after ✓"]
 
 
 @dataclass
@@ -415,3 +419,32 @@ def test_healthy_stream_json_with_429_numbers_is_not_flagged_rate_limited(tmp_pa
     assert result.exit_code == 0
     assert result.rate_limited is False
     assert result.ok is True
+
+
+def test_update_env_disk_id_never_reuses_a_preexisting_tmp_file(tmp_path):
+    # the same flaw as the symlink case, but runnable without symlink privileges (e.g. on Windows)
+    env_path = tmp_path / ".env"
+    other = tmp_path / ".env.tmp"
+    env_path.write_bytes(b"A=1\n")
+    other.write_bytes(b"someone else's file\n")
+
+    update_env_disk_id(env_path, "dsk-new")
+
+    assert env_path.read_bytes() == b"A=1\nELVES_DISK_ID=dsk-new\n"
+    assert other.read_bytes() == b"someone else's file\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".env", ".env.tmp"]
+
+
+def test_update_env_disk_id_leaves_no_temporary_file_and_the_old_env_when_the_swap_fails(tmp_path, monkeypatch):
+    env_path = tmp_path / ".env"
+    env_path.write_bytes(b"A=1\n")
+
+    def refuse(_src, _dst):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(os, "replace", refuse)
+    with pytest.raises(PermissionError):
+        update_env_disk_id(env_path, "dsk-new")
+
+    assert env_path.read_bytes() == b"A=1\n"
+    assert [p.name for p in tmp_path.iterdir()] == [".env"]

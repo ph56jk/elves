@@ -49,11 +49,15 @@ def truncate_output(text: str, max_chars: int = MAX_OUTPUT_CHARS) -> str:
         return ""
     keep = (max_chars - 100) // 2
     if keep <= 0:
+        marker = f"... [truncated {len(text)} chars] ..."
+        if max_chars >= len(marker):
+            return marker
         if max_chars >= 4:
             return text[: max_chars - 3] + "..."
         return text[:max_chars]
     dropped = len(text) - 2 * keep
-    return f"{text[:keep]}\n... [truncated {dropped} chars] ...\n{text[-keep:]}"
+    tail = text[-keep:] if keep else ""  # text[-0:] would be the whole text
+    return f"{text[:keep]}\n... [truncated {dropped} chars] ...\n{tail}"
 
 
 class BoundedOutput:

@@ -968,7 +968,7 @@ def _fetch_until_pushed_cmd(agents: list[str], tries: int = 30, delay: int = 2) 
     return (
         f"for i in $(seq 1 {tries}); do "
         "if git fetch -q --prune origin; then missing=0; "
-        f'for r in {refs}; do git rev-parse --verify --quiet "$r" >/dev/null || missing=1; done; '
+        f'for r in {refs}; do git show-ref --verify --quiet "$r" >/dev/null || missing=1; done; '
         '[ "$missing" = 0 ] && exit 0; fi; '
         f"sleep {delay}; done; git fetch -q --prune origin"
     )

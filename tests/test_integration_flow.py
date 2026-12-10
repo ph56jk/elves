@@ -12,7 +12,7 @@ from elves.config import Settings
 from elves.mock_elf import build_mock_plan
 from elves.orchestrator import MAX_HEAL_ROUNDS, run_job
 
-from fakes import MemDisk, ScriptedClient
+from fakes import FakeResult, MemDisk, ScriptedClient, ScriptedSandbox
 
 TASK = "Build a tiny Secret Santa app"
 
@@ -134,3 +134,204 @@ def test_claude_mode_refuses_anything_but_the_subscription_login(wiring, monkeyp
     with pytest.raises(OrchestratorError, match="claude.ai"):
         run_job(Settings(), TASK, client=client, disk=MemDisk(), console=quiet(), mock=False)
     assert client.created == []  # nothing was created
+
+
+# ----------------------------------------------------------------------------- keep-alive, merge guards, secrets, budget
+
+
+def client_with(state, box_cls):
+    """ScriptedClient that builds ``box_cls`` sandboxes and lists live sandboxes by label, like Archil does."""
+    client = ScriptedClient(state)
+
+    def create(**kwargs):
+        box = box_cls(state, **kwargs)
+        client.created.append(box)
+        return box
+
+    def list_by_labels(labels):
+        return [
+            box for box in client.created
+            if not box.deleted and all(box.kwargs["labels"].get(k) == v for k, v in labels.items())
+        ]
+
+    client.sandboxes.create = create
+    client.sandboxes.list = list_by_labels
+    return client
+
+
+def run_claude(state, box_cls, *, elves=2, keep_alive_minutes=0, mock=False, console=None):
+    client, disk = client_with(state, box_cls), MemDisk()
+    result = run_job(Settings(), TASK, elves=elves, client=client, disk=disk, console=console or quiet(),
+                     verify_url=False, keep_alive_minutes=keep_alive_minutes, mock=mock)
+    return result, client, disk
+
+
+class KeepAliveSandbox(ScriptedSandbox):
+    def __init__(self, state, **kwargs):
+        super().__init__(state, **kwargs)
+        self.timeouts = []
+
+    def set_timeout(self, seconds, *args, **kwargs):
+        self.timeouts.append(seconds)
+
+
+def test_successful_keep_alive_run_keeps_only_santa_and_shortens_its_lifetime(wiring):
+    result, client, disk = run_claude(wiring, KeepAliveSandbox, keep_alive_minutes=5)
+
+    assert result.status == "done", result.error
+    santa, *elves = client.created
+    assert santa.kwargs["labels"]["agent"] == "santa" and santa.id == result.santa_sandbox_id
+    assert not santa.deleted and not santa.stopped  # the app URL must stay up after the run...
+    assert santa.timeouts == [300]  # ...but only for the requested five minutes
+    assert santa.kwargs["on_timeout"] == "delete"
+    assert len(elves) == 2 and all(box.deleted for box in elves)
+    summary = json.loads(disk.store[f"jobs/{result.job_id}/result/summary.json"])
+    assert summary["remaining_sandboxes"] == [] and summary["keep_alive_minutes"] == 5
+
+
+class GuardSandbox(ScriptedSandbox):
+    """Makes one post-merge integrity check fail: dirty tree, non-ancestor branch, or conflicts Santa left behind."""
+
+    def exec(self, command, **kwargs):
+        guard = self.state.get("guard")
+        if guard == "dirty" and command.startswith('test -z "$(git status --porcelain)"'):
+            self.commands.append(command)
+            return FakeResult(exit_code=1)
+        if guard == "not-ancestor" and command.startswith("git merge-base --is-ancestor origin/elf-1"):
+            self.commands.append(command)
+            return FakeResult(exit_code=1)
+        if guard == "unresolved" and "--diff-filter=U" in command:
+            self.commands.append(command)
+            return FakeResult(stdout="server.js\n")  # the repair round left the conflict in place
+        return super().exec(command, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("guard", "conflict", "expected_error", "bad_agent"),
+    [
+        ("dirty", False, "merge of elf-1 left Santa's worktree dirty", "elf-1"),
+        ("not-ancestor", False, "did not make origin/elf-1 an ancestor of HEAD", "elf-1"),
+        ("unresolved", True, "Santa could not resolve the conflicts in: server.js", "elf-2"),
+    ],
+)
+def test_a_merge_that_fails_an_integrity_check_is_never_tested_or_pushed(
+    wiring, guard, conflict, expected_error, bad_agent
+):
+    wiring.update(guard=guard, conflict=conflict)
+    result, client, _ = run_claude(wiring, GuardSandbox)
+
+    assert result.status == "failed" and expected_error in result.error
+    assert bad_agent not in result.merged_branches
+    commands = client.created[0].commands
+    assert not any(c.startswith("npm test") for c in commands), "tests ran on a broken merge"
+    assert not any(c.startswith("git push -q origin main") for c in commands), "a broken merge reached the repo"
+    if guard == "unresolved":
+        assert wiring["heals"] == 1 and "git merge --abort" in commands
+    assert all(box.deleted for box in client.created)
+
+
+GH_TOKEN = "ghp_" + "Z9y8X7w6V5u4T3s2R1q0"
+REGISTRY_PASSWORD = "hunter2-registry-pass"
+
+
+class LeakySandbox(ScriptedSandbox):
+    """Merge or test output that echoes credentials, as a misconfigured remote, registry or fixture would."""
+
+    LEAK = f"fetch https://ci:{REGISTRY_PASSWORD}@registry.example/pkg failed; GITHUB_TOKEN={GH_TOKEN} rejected"
+
+    def exec(self, command, **kwargs):
+        st = self.state
+        if st["leak"] == "tests" and command.startswith("npm test"):
+            self.commands.append(command)
+            return FakeResult(exit_code=1, stdout="not ok 1 - registry\n", stderr=self.LEAK)
+        if (st["leak"] == "merge" and "git merge --no-ff" in command and "origin/elf-2" in command
+                and not st.get("healed")):
+            self.commands.append(command)
+            return FakeResult(exit_code=1, stdout="CONFLICT (content): Merge conflict in server.js", stderr=self.LEAK)
+        return super().exec(command, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("leak", "mock"),
+    [("merge", False), ("tests", False), ("merge", True)],
+    ids=["merge-repaired-by-santa", "tests-stay-red", "merge-fails-in-mock-mode"],
+)
+def test_secrets_in_merge_or_test_output_never_reach_disk_prompts_report_or_console(wiring, leak, mock):
+    wiring.update(leak=leak, conflict=(leak == "merge"))
+    printed = io.StringIO()
+    result, _, disk = run_claude(
+        wiring, LeakySandbox, mock=mock, console=Console(file=printed, width=300, force_terminal=False)
+    )
+
+    prompts = [prompt for prompt, _model, _cfg in wiring["prompts"]]
+    report = disk.store[f"jobs/{result.job_id}/result/report.html"].decode("utf-8")
+    # the leaky output really reached what is scanned below (otherwise this test would pass vacuously)
+    if mock:  # no repair round: the raw merge output goes straight into the job error
+        assert result.status == "failed" and prompts == []
+        assert "registry.example" in result.error and "[REDACTED]" in result.error and "[REDACTED]" in report
+    else:
+        assert prompts and all("registry.example" in p and "[REDACTED]" in p for p in prompts)
+        if leak == "tests":
+            assert result.status == "failed" and result.heal_rounds == MAX_HEAL_ROUNDS
+            assert "[REDACTED]" in report
+        else:
+            assert result.status == "done" and result.merge_conflicts == ["elf-2"]
+    published = {
+        "result.error": result.error or "",
+        "result.test_output": result.test_output,
+        "console": printed.getvalue(),
+        **{f"repair prompt {i}": p for i, p in enumerate(prompts, 1)},
+        **{key: value.decode("utf-8", "replace") for key, value in disk.store.items()},
+    }
+    for where, text in published.items():
+        for secret in (GH_TOKEN, REGISTRY_PASSWORD):
+            assert secret not in text, f"{secret!r} leaked into {where}"
+
+
+class MultiConflictSandbox(ScriptedSandbox):
+    """Every branch in ``state["conflicting"]`` conflicts until a Santa repair round resolves it."""
+
+    def exec(self, command, **kwargs):
+        st = self.state
+        if command.startswith("git merge --no-ff"):
+            st["merging"] = command.rsplit("/", 1)[-1]
+            if st["merging"] in st["conflicting"]:
+                self.commands.append(command)
+                return FakeResult(exit_code=1, stdout=f"CONFLICT (content): Merge conflict in {st['merging']}.js")
+        if "--diff-filter=U" in command:
+            self.commands.append(command)
+            current = st.get("merging")
+            return FakeResult(stdout=f"{current}.js\n" if current in st["conflicting"] else "")
+        return super().exec(command, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("elves", "conflicting", "tests_fail", "expected_error"),
+    [
+        (3, {"elf-1", "elf-2", "elf-3"}, False, "merge of elf-3 failed"),
+        (2, {"elf-2"}, True, "integration tests failed"),
+    ],
+    ids=["three-conflicts", "conflict-then-red-tests"],
+)
+def test_repair_budget_is_shared_by_conflicts_and_tests_and_never_exceeded(
+    wiring, monkeypatch, elves, conflicting, tests_fail, expected_error
+):
+    wiring.update(conflicting=set(conflicting), test_fail_until_heals=99 if tests_fail else 0)
+    repairs = []
+
+    def fake_heal(**kwargs):
+        repairs.append(kwargs["prompt"])
+        wiring["conflicting"].discard(wiring.get("merging"))  # this round resolves the branch being merged
+        return BrainRunResult(agent="santa", exit_code=0, tool_calls=3)
+
+    monkeypatch.setattr(orchestrator, "heal_with_santa", fake_heal)
+    result, client, _ = run_claude(wiring, MultiConflictSandbox, elves=elves)
+
+    assert result.status == "failed" and expected_error in result.error
+    assert len(repairs) == result.heal_rounds == MAX_HEAL_ROUNDS  # never a third Claude repair call
+    commands = client.created[0].commands
+    if not tests_fail:
+        assert result.merged_branches == ["elf-1", "elf-2"]
+        last_merge = max(i for i, c in enumerate(commands) if c.startswith("git merge --no-ff") and "origin/elf-3" in c)
+        assert "git merge --abort" in commands[last_merge + 1:]  # the half-done merge is rolled back
+        assert not any(c.startswith("npm test") for c in commands)
