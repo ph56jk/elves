@@ -159,13 +159,14 @@ def test_report_header_clips_the_short_task_and_shows_the_full_task_below():
     assert re.search(r"<title>Elves report: .{1,80}</title>", html)
 
 
-def test_report_adds_a_plan_card_without_removing_total_time_or_step_details():
+def test_report_shows_one_planning_card_without_removing_total_time_or_step_details():
     report = data()
     report.summary = dict(report.summary)
     report.summary["step_timings"] = {"init_s": 5.0, "plan_s": 12.4, "work_s": 200.0}
     html = render_report_html(report)
 
-    assert '<div class="k">Plan</div><div class="v">12s</div>' in html
+    assert '<div class="k">Planning</div><div class="v">12s</div>' in html
+    assert '<div class="k">Plan</div>' not in html  # the same number used to appear on two cards
     assert '<div class="k">Time</div><div class="v">321s</div>' in html
     assert "plan 12s" in html and "init 5s" in html and "work 200s" in html
 
@@ -309,7 +310,7 @@ def test_report_renders_brain_tags_multi_model_table_contained_notice_and_qa_rou
 
     assert '<span class="brain-tag">claude</span>' in html
     assert re.search(r'<span class="badge" style="--h:\d+">elf-1</span><span class="brain-tag">claude</span>', html)
-    assert '<div class="notice-contained"><b>Contained mode: codex.</b>' in html
+    assert '<div class="notice-contained" role="note"><b>Contained mode: codex.</b>' in html
     assert "strict MCP-only isolation" in html
 
     assert "<h2>Multi-model team</h2>" in html

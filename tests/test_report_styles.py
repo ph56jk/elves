@@ -107,7 +107,8 @@ def test_enhanced_css_mentions_every_static_report_class():
     expected = {"wrap", "cards", "card", "badge", "chip", "pill", "chat", "msg"}
     assert expected <= names
     for name in sorted(names):
-        assert re.search(rf"(?<![\w-])\.{re.escape(name)}(?![\w-])", ENHANCED_CSS), f"missing .{name}"
+        # Compound selectors count (".pill.done", "td.num"); a digit before the dot would be a number ("0.5rem").
+        assert re.search(rf"(?<![\d])\.{re.escape(name)}(?![\w-])", ENHANCED_CSS), f"missing .{name}"
 
 
 def test_dynamic_board_status_classes_are_covered():
