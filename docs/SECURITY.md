@@ -146,7 +146,7 @@ These checks improve robustness. They are not a complete sandboxing policy by th
 4. **Mock mode and real mode measure different things.** Mock mode is deterministic and uses no Claude quota, but it writes a fixed tiny Node application; it proves the infrastructure path, not model ability. Real mode uses Claude for planning, every elf brain and every repair round, and its output quality/security varies with the model and prompt.
 5. **Real mode consumes Claude subscription quota.** One run can invoke Claude:
    - up to twice for planning (the initial attempt plus one validation retry);
-   - for every wave task, on up to 19 elves (`--elves auto` or `N`);
+   - for every wave task, on up to 19 elves (`--elves auto` or `N`), and once more for each task whose first attempt fails (on another enabled brain kind if there is one, otherwise on the same brain kind);
    - up to two QA verification rounds (unless `--no-qa`);
    - up to three Santa repair rounds: two for merge conflicts or failing tests, plus one after a failed QA round. All of them are counted together as "Repair rounds".
 
@@ -199,7 +199,7 @@ These are accepted hackathon-phase limitations, not assurances of safety.
 - Treat tasks, cloned repositories, dependencies and generated applications as untrusted.
 - Do not put production secrets or personal data into tasks, repositories, chat or the shared disk.
 - Use `--mock` when demonstrating orchestration without spending Claude quota.
-- Use `--keep-alive 0` when the exposed app, the live dashboard and its `repo.bundle` should disappear with the run.
+- Use `--keep-alive 0` when the exposed app and the live dashboard should disappear with the run (the `repo.bundle` for `elves pull` is outside `result/`, not publicly served, and stays on the shared disk either way).
 - Treat code fetched with `elves pull` as untrusted: read it before running anything from it on the laptop. The dashboard URL is printed at the start, so treat it like the report link and do not post it publicly during a recording unless the task is harmless.
 - Share report URLs only with intended viewers and assume they remain usable for seven days.
 - After abnormal termination, run `elves cleanup --job <job_id>` or `elves cleanup` and verify that no unexpected sandboxes remain.

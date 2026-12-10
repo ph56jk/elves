@@ -95,14 +95,14 @@ The elf sandboxes are prepared in parallel, preferably by forking Santa (`spawn_
 
 1. stops Santa's sandbox once;
 2. calls `santa.fork(name=..., labels={app, job, agent: elf-N, run}, wait=True)` for every elf slot in parallel. The labels replace Santa's, so cleanup by `agent` still works;
-3. starts each fork if it came back stopped, and calls `set_timeout(elf_ttl_seconds(brain_timeout))` best effort;
+3. starts each fork if it came back stopped, and calls `set_timeout(elf_ttl_seconds(brain_timeout))` (`_bound_fork_lifetime()`); if that call fails, or the fork reports an `on_timeout` other than `delete`, the fork spawn fails and Elves falls back to fresh sandboxes;
 4. in each fork, sets the elf's git identity and `safe.directory` and runs `git checkout -B elf-N` in the inherited `/work` clone, so there is no clone and no wait;
 5. starts Santa again and restarts the dashboard's `http.server`;
 6. posts `Forked myself into @elf-1 ... in N.Ns` in chat.
 
 A fork inherits Santa's image, size and per-job `/workshop` mount.
 
-**Fresh sandboxes (fallback, `_make_elf()`).** If anything in the fork path raises, the terminal prints a yellow `Fork spawn unavailable (...); falling back to fresh sandboxes.`, deletes any forks that were made, and creates the elves from scratch. Each sandbox:
+**Fresh sandboxes (fallback, `_make_elf()`).** If stopping Santa or any fork step raises, the terminal prints a yellow `Fork spawn unavailable (...); falling back to fresh sandboxes.`, deletes any forks that were made (also any fork Archil created but never returned), and creates the elves from scratch. If Santa's sandbox does not start again, there is no fallback: the job fails (`SantaRestartError`). Each sandbox:
 
 - is named according to Archil's lowercase DNS-like rules;
 - uses `node:24-bookworm`, 2 vCPUs and 4096 MiB RAM by default;
@@ -138,7 +138,7 @@ Mock mode starts `python -m elves.mock_elf` instead. A mock elf deliberately use
 
 Both the bridge and the mock elf run with the minimal brain environment, which excludes `ARCHIL_*` variables. During `elves run`, the orchestrator writes the resolved Archil settings (`ARCHIL_API_KEY`, `ARCHIL_REGION`, `ELVES_DISK_ID`) to a private mode-`0600` temporary file (`child.env` inside `brain_dir`) via `write_child_env_file()` and passes its `--env-file` path to every bridge and mock elf, then deletes the directory in `finally`. So exported `ARCHIL_*` values work in `elves run` without exposing credentials to brain processes.
 
-The brain runner captures stream-json, counts tool calls, redacts output, appends `tool_use` and final `result` stream events (with `kind="stream"`, which the reports do not show) to `logs/<agent>.jsonl`, enforces the per-brain timeout (default 1200 seconds per elf attempt), supports cancellation, and retries once with a fresh full timeout if Claude finished without calling any tool (a known first-run MCP startup flake). Any failed elf fails the whole job; there is no partial merge. Per-elf `exit_code`, `seconds`, `tool_calls`, `retries` and `error` are stored in `result/summary.json` under `elf_results`.
+The brain runner captures stream-json, counts tool calls, redacts output, appends `tool_use` and final `result` stream events (with `kind="stream"`, which the reports do not show) to `logs/<agent>.jsonl`, enforces the per-brain timeout (default 1200 seconds per elf attempt), supports cancellation, and retries once with a fresh full timeout if Claude finished without calling any tool (a known first-run MCP startup flake). Any failed elf fails the whole job; there is no partial merge. Per-elf `exit_code`, `seconds`, `tool_calls`, `retries`, `tasks`, and `error` are stored in `result/summary.json` under `elf_results`.
 
 ### 5. INTEGRATE
 
