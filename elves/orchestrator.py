@@ -23,6 +23,8 @@ from typing import Any
 from rich.console import Console
 
 from .archil_client import (
+    DEFAULT_MEM_MIB,
+    DEFAULT_VCPU,
     cleanup_job_sandboxes,
     create_client,
     create_elf_sandbox,
@@ -44,8 +46,9 @@ from .brain_runner import (
     write_mcp_config,
 )
 from .config import Settings
+from .cost import GIB_HOUR_USD, VCPU_HOUR_USD, estimate_cost
 from .mock_elf import build_mock_plan
-from .models import JobMetadata, RunResult, WorkshopPlan
+from .models import JobMetadata, RunResult, SandboxUsage, WorkshopPlan
 from .report import publish_report
 from .santa import PlanningError, heal_with_santa, plan_with_santa, render_prompt, run_claude_json  # noqa: F401
 from .workshop import (
@@ -63,6 +66,7 @@ from .workshop import (
 MOUNT = "/workshop"
 WORK = "/work"
 MAX_HEAL_ROUNDS = 2
+ELF_TTL_SECONDS = 1800
 
 
 def _raise_interrupt(*_: Any) -> None:
@@ -112,12 +116,39 @@ class _Run:
         self.console = console
         self.santa: Any = None
         self.elves: dict[str, Any] = {}
+        self.usage: dict[str, SandboxUsage] = {}
         self._lock = threading.Lock()
         self.cancel = threading.Event()
 
-    def track_elf(self, agent: str, sandbox: Any) -> None:
+    def record_start(self, agent: str, sandbox: Any, started_ms: int, max_ttl_seconds: int) -> None:
+        """Remember when a sandbox was requested (billing starts there) for the cost estimate."""
+        with self._lock:
+            self.usage[agent] = SandboxUsage(
+                agent=agent,
+                sandbox_id=str(getattr(sandbox, "id", "") or ""),
+                vcpu=DEFAULT_VCPU,
+                mem_mib=DEFAULT_MEM_MIB,
+                started_ms=started_ms,
+                max_ttl_seconds=max_ttl_seconds,
+            )
+
+    def record_end(self, agent: str, *, keep_alive_seconds: int = 0) -> None:
+        with self._lock:
+            usage = self.usage.get(agent)
+            if usage is not None and usage.ended_ms is None:
+                self.usage[agent] = usage.model_copy(
+                    update={"ended_ms": _now_ms(), "keep_alive_seconds": max(0, keep_alive_seconds)}
+                )
+
+    def usage_list(self) -> list[SandboxUsage]:
+        """Santa first, then the elves in name order."""
+        with self._lock:
+            return sorted(self.usage.values(), key=lambda u: (u.agent != "santa", u.agent))
+
+    def track_elf(self, agent: str, sandbox: Any, started_ms: int | None = None, max_ttl_seconds: int = 1800) -> None:
         with self._lock:
             self.elves[agent] = sandbox
+        self.record_start(agent, sandbox, _now_ms() if started_ms is None else started_ms, max_ttl_seconds)
 
     def stage(self, text: str) -> None:
         self.console.print(f"[bold cyan]>>[/bold cyan] {text}")
@@ -130,7 +161,14 @@ class _Run:
             return []
         with ThreadPoolExecutor(max_workers=len(boxes)) as pool:
             done = list(pool.map(lambda item: (item[0], safe_delete_sandbox(item[1])), boxes))
-        return [agent for agent, ok in done if ok]
+        deleted = [agent for agent, ok in done if ok]
+        for agent in deleted:
+            self.record_end(agent)
+        return deleted
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
 
 
 def sandbox_name(job_id: str, agent: str) -> str:
@@ -140,10 +178,12 @@ def sandbox_name(job_id: str, agent: str) -> str:
 
 
 def _make_elf(run: _Run, agent: str, main_branch: str, repo: str) -> None:
+    requested_ms = _now_ms()
     box = create_elf_sandbox(
-        run.client, run.disk, name=sandbox_name(run.job_id, agent), job_id=run.job_id, agent=agent, max_ttl_seconds=1800
+        run.client, run.disk, name=sandbox_name(run.job_id, agent), job_id=run.job_id, agent=agent,
+        max_ttl_seconds=ELF_TTL_SECONDS,
     )
-    run.track_elf(agent, box)
+    run.track_elf(agent, box, started_ms=requested_ms, max_ttl_seconds=ELF_TTL_SECONDS)
     _sh(
         box,
         f"git config --global --add safe.directory '*' && git config --global user.name {shlex.quote(agent)} "
@@ -389,10 +429,19 @@ def run_job(
     def set_status(status: str) -> None:
         meta.status = status
         meta.duration_seconds = round(time.monotonic() - started, 1)
+        meta.sandboxes = run.usage_list()
         try:
             write_job_meta(disk, meta)
         except Exception:
             pass
+
+    def record_cost() -> None:
+        result.sandbox_usage = run.usage_list()
+        estimate = estimate_cost(result.sandbox_usage)
+        if estimate is not None:
+            result.cost_usd = round(estimate.usd, 6)
+            result.keep_alive_cost_usd = round(estimate.keep_alive_usd, 6)
+            result.sandbox_minutes = round(estimate.sandbox_minutes, 2)
 
     def summary_dict() -> dict[str, Any]:
         return {
@@ -410,6 +459,14 @@ def run_job(
             "keep_alive_minutes": keep_alive_minutes,
             "elf_results": result.elf_results,
             "remaining_sandboxes": remaining_sandbox_ids,
+            "cost_estimate": {
+                "usd": result.cost_usd,
+                "keep_alive_usd": result.keep_alive_cost_usd,
+                "sandbox_minutes": result.sandbox_minutes,
+                "vcpu_hour_usd": VCPU_HOUR_USD,
+                "gib_hour_usd": GIB_HOUR_USD,
+                "note": "estimate: sandbox minutes x vCPU and GiB hourly rates, not a bill",
+            },
         }
 
     previous_term = None
@@ -422,9 +479,11 @@ def run_job(
         write_task(disk, job_id, task)
         set_status("starting")
         ttl = max(1800, (keep_alive_minutes + 20) * 60)
+        santa_requested_ms = _now_ms()
         run.santa = create_elf_sandbox(
             client, disk, name=sandbox_name(job_id, "santa"), job_id=job_id, agent="santa", max_ttl_seconds=ttl
         )
+        run.record_start("santa", run.santa, santa_requested_ms, ttl)
         meta.santa_sandbox_id = run.santa.id
         result.santa_sandbox_id = run.santa.id
         set_status("starting")
@@ -604,22 +663,18 @@ def run_job(
         return result
     finally:
         run.cancel.set()
-        try:
-            write_result(disk, job_id, summary_dict())
-            set_status(result.status)
-            report_started = time.monotonic()
-            result.report_url = publish_report(disk, job_id)
-            result.step_timings["report_s"] = round(time.monotonic() - report_started, 1)
-            meta.report_url = result.report_url
-        except Exception as exc:  # the report is a bonus: never block cleanup
-            console.print(f"[yellow]could not publish the report: {type(exc).__name__}: {exc}[/yellow]")
+        # Clean up before the report: sandboxes stop costing money sooner and the report shows their real lifetimes.
         deleted = run.delete_elves()
         if run.santa is not None and not keep_santa:
-            safe_delete_sandbox(run.santa)
+            if safe_delete_sandbox(run.santa):
+                run.record_end("santa")
         keep_ids = {run.santa.id} if keep_santa and run.santa is not None else set()
         try:
             _, remaining = cleanup_job_sandboxes(client, job_id, keep_ids=keep_ids)
             remaining_sandbox_ids[:] = remaining
+            for usage in run.usage_list():  # anything no longer listed for this job has been deleted
+                if usage.sandbox_id not in remaining and not (keep_santa and usage.agent == "santa"):
+                    run.record_end(usage.agent)
         except Exception as exc:
             console.print(f"[yellow]could not reconcile sandboxes for cleanup: {type(exc).__name__}: {exc}[/yellow]")
         if remaining_sandbox_ids:
@@ -628,6 +683,18 @@ def run_job(
                 + ", ".join(remaining_sandbox_ids)
                 + "; their Archil TTLs still apply.[/yellow]"
             )
+        if keep_santa:
+            run.record_end("santa", keep_alive_seconds=keep_alive_minutes * 60)
+        record_cost()
+        try:
+            write_result(disk, job_id, summary_dict())
+            set_status(result.status)
+            report_started = time.monotonic()
+            result.report_url = publish_report(disk, job_id)
+            result.step_timings["report_s"] = round(time.monotonic() - report_started, 1)
+            meta.report_url = result.report_url
+        except Exception as exc:  # the report is a bonus: never fail the run because of it
+            console.print(f"[yellow]could not publish the report: {type(exc).__name__}: {exc}[/yellow]")
         result.duration_seconds = round(time.monotonic() - started, 1)
         result.step_timings["total_s"] = result.duration_seconds
         try:
