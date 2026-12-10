@@ -197,8 +197,25 @@ def format_friendly_error(exc: BaseException) -> tuple[str, str | None]:
     """Return ``(message, hint)`` for ``exc``; the hint is ``None`` when no fix is known.
 
     Messages are single-line, secret-redacted, and at most 400 characters. ``KeyboardInterrupt``
-    deliberately has no friendly mapping so interrupt handling remains the caller's job.
+    deliberately has no friendly mapping so interrupt handling remains the caller's job. A generic
+    exception raised ``from`` a known one (for example a ``ConfigError``) borrows that cause's message
+    and hint, so the actionable root cause is not lost.
     """
+    known = _format_known(exc)
+    if known is not None:
+        return known
+    cause, seen = exc.__cause__, {id(exc)}
+    while cause is not None and id(cause) not in seen and len(seen) < 8:
+        seen.add(id(cause))
+        known = _format_known(cause)
+        if known is not None:
+            cause_message, hint = known
+            return _finish(f"{type(exc).__name__}: {_detail(exc)}: {cause_message}", hint)
+        cause = cause.__cause__
+    return _finish(f"{type(exc).__name__}: {_detail(exc)}")
+
+
+def _format_known(exc: BaseException) -> tuple[str, str | None] | None:
     if isinstance(exc, FileNotFoundError) and _is_missing_claude(exc):
         return _finish(
             "Claude Code (`claude`) was not found on PATH.",
@@ -214,4 +231,4 @@ def format_friendly_error(exc: BaseException) -> tuple[str, str | None]:
         return _format_orchestrator_error(exc)
     if isinstance(exc, (ConnectionError, TimeoutError, OSError)):
         return _format_os_error(exc)
-    return _finish(f"{type(exc).__name__}: {_detail(exc)}")
+    return None

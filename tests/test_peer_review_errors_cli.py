@@ -253,10 +253,6 @@ def test_unknown_exception_falls_back_to_type_and_non_ascii_message_unchanged():
     assert hint is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="format_friendly_error ignores actionable exception causes attached with raise ... from ...",
-)
 def test_exception_chain_uses_actionable_root_cause_for_hint():
     cause = ConfigError("ELVES_DISK_ID is not set. Run `elves init` to create the workshop disk.")
     try:
@@ -266,6 +262,30 @@ def test_exception_chain_uses_actionable_root_cause_for_hint():
     combined = _combined(message, hint)
     assert "ELVES_DISK_ID" in combined
     assert "elves init" in combined
+    assert message.startswith("RuntimeError: could not open the workshop disk")  # the outer context stays
+
+
+def test_exception_chain_without_a_known_cause_keeps_the_generic_message():
+    try:
+        raise RuntimeError("outer") from ValueError("inner")
+    except RuntimeError as exc:
+        assert format_friendly_error(exc) == ("RuntimeError: outer", None)
+
+
+def test_cyclic_exception_chain_terminates():
+    first, second = RuntimeError("first"), ValueError("second")
+    first.__cause__, second.__cause__ = second, first
+    assert format_friendly_error(first) == ("RuntimeError: first", None)
+
+
+def test_exception_chain_message_is_redacted_and_bounded():
+    cause = ConfigError("bad token key-supersecret123 " + "x" * 1000)
+    try:
+        raise RuntimeError("wrapper with ghp_abcdefghijkl") from cause
+    except RuntimeError as exc:
+        message, _hint = format_friendly_error(exc)
+    assert "key-supersecret123" not in message and "ghp_abcdefghijkl" not in message
+    assert len(message) <= MAX_ERROR_CHARS
 
 
 # ----------------------------------------------------------------------------- friendly errors: redaction, length, unicode
