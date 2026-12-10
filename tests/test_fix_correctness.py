@@ -306,3 +306,19 @@ def test_an_error_while_reading_a_brain_still_stops_its_process(monkeypatch, tmp
     with pytest.raises(type(error)):
         run_brain(spec, MemDisk(), "job")
     assert started and started[0].poll() is not None, "the brain process was left running"
+
+
+# ----------------------------------------------------------------------------- 15. a brain that never used a tool
+def test_a_brain_that_calls_no_tool_twice_is_not_ok(tmp_path):
+    spec = BrainSpec(agent="elf-1", command=[sys.executable, "-c", "print('I cannot see any tools')"],
+                     cwd=str(tmp_path), timeout_seconds=30, env=dict(os.environ), retry_on_zero_tools=True)
+    result = run_brain(spec, MemDisk(), "job")
+    assert result.exit_code == 0 and result.retries == 1 and result.tool_calls == 0
+    assert not result.ok
+    assert "without calling any Elves tool" in result.error
+
+
+def test_a_brain_without_the_tool_requirement_is_still_ok_without_tools(tmp_path):
+    spec = BrainSpec(agent="elf-1", command=[sys.executable, "-c", "print('mock output')"], cwd=str(tmp_path),
+                     timeout_seconds=30, env=dict(os.environ))
+    assert run_brain(spec, MemDisk(), "job").ok

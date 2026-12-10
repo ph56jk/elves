@@ -106,12 +106,13 @@ class BrainRunResult:
     cancelled: bool = False
     tool_calls: int = 0
     retries: int = 0
+    no_tool_calls: bool = False  # a brain that must use tools never called one, even after its retry
     error: str | None = None
     tail: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
-        return self.exit_code == 0 and not self.timed_out and not self.cancelled
+        return self.exit_code == 0 and not self.timed_out and not self.cancelled and not self.no_tool_calls
 
 
 def _stop(proc: subprocess.Popen) -> None:
@@ -235,6 +236,9 @@ def run_brain(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
         retry = _run_once(spec, disk, job_id, cancel_event)
         retry.retries = 1
         retry.duration_seconds = round(retry.duration_seconds + result.duration_seconds, 2)
+        if retry.ok and retry.tool_calls == 0:
+            retry.no_tool_calls = True
+            retry.error = "finished twice without calling any Elves tool (did the MCP bridge start?)"
         return retry
     return result
 
