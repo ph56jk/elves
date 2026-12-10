@@ -36,7 +36,7 @@ Hands a task to Santa and a team of elves. Pass the task either inline or with `
 | `--task-file PATH` | none | Read the task from a UTF-8 file of at most 20,000 characters, for example `examples/secret-santa.md`. |
 | `--elves VALUE` | `auto` | Number of elves (`1-19`) or `auto` for Santa to decide based on task complexity and Archil sandbox capacity. |
 | `--team SPEC` | none | Comma-separated brain team spec, e.g. `claude:2,codex:2`. |
-| `--santa BRAIN` | `claude` | Planner brain to use for Santa. Only `claude` is accepted today; any other value is rejected before a sandbox is created. |
+| `--santa BRAIN` | `claude` | Planner brain to use for Santa (hidden in `--help`; only `claude` is accepted today; any other value is rejected before a sandbox is created). |
 | `--allow-contained` | off | Allow brains classified as `contained` (such as `codex`) instead of `isolated`. |
 | `--no-qa` | off | Skip the post-showtime QA elf. Without this flag, real (non-mock) runs check the live app with a QA elf for up to 2 rounds, with one Santa repair between them; mock runs never run it. QA findings never fail a finished job. |
 | `--repo URL` | a fresh repository | Git URL to start from. It is cloned inside Santa's sandbox, so local SSH keys and credential helpers are not available. Credentials embedded in an HTTPS URL are scrubbed from the stored remote after the clone. |
@@ -122,7 +122,7 @@ Displays the shared-disk object hierarchy for one job (`task.md`, `plan.json`, `
 
 ## `elves pull JOB [DEST]`
 
-Imports the finished repository from the shared disk git bundle (`jobs/<job>/export/repo.bundle`, kept out of the publicly served `result/` folder, capped at 1 GiB, and re-exported after QA repairs; jobs from older versions are read from `result/repo.bundle`) into `DEST` (or `./<job>`) via `disk.get_object` and `git clone` without executing any agent code locally. Git runs with your user and system git config switched off (no filter drivers such as git-lfs, no hooks, no fsmonitor), objects are fsck-checked, trees with case-colliding paths or `.git` look-alikes are refused, symlinks are checked out as plain files (listed as warnings, flagged when they point outside the repository) and submodules are never fetched. On any failure the destination is left as it was. The pulled files are agent-written code: inspect them before running commands from the folder on your laptop.
+Imports the finished repository from the shared disk git bundle (`jobs/<job>/export/repo.bundle`, kept out of the publicly served `result/` folder, capped at 1 GiB, re-exported after QA repairs, and also exported best-effort on failure once commits exist; jobs from older versions are read from `result/repo.bundle`) into `DEST` (or `./<job>`) via `disk.get_object` and `git clone` without executing any agent code locally. Git runs with your user and system git config switched off (no filter drivers such as git-lfs, no hooks, no fsmonitor), objects are fsck-checked, trees with case-colliding paths or `.git` look-alikes are refused, symlinks are checked out as plain files (listed as warnings, flagged when they point outside the repository) and submodules are never fetched. On any failure the destination is left as it was. The pulled files are agent-written code: inspect them before running commands from the folder on your laptop.
 
 | Option | Default | Meaning |
 |---|---|---|

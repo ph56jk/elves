@@ -503,6 +503,15 @@ def render_report_html(
     if cost:
         minutes = f"{cost.sandbox_minutes:.1f} sandbox-min"
         cost_html = f'{_esc(approx_usd(cost.usd))}<div class="sub">{_esc(minutes)}</div>'
+    heal_rounds = int(summary.get("heal_rounds", 0) or 0)
+    if "integration_heal_rounds" in summary or "qa_heal_rounds" in summary:
+        int_repairs = int(summary.get("integration_heal_rounds", 0) or 0)
+        qa_repairs = int(summary.get("qa_heal_rounds", 0) or 0)
+        repairs_html = (
+            f'{_esc(heal_rounds)}<div class="sub">integration {int_repairs}/2 &middot; QA {qa_repairs}/1</div>'
+        )
+    else:
+        repairs_html = _esc(heal_rounds)
     # Order and widths fill whole rows of the 6- and 4-column grids: two wide cards per six slots.
     no_app = "" if app_url else "wide"
     cards = [
@@ -513,7 +522,7 @@ def render_report_html(
         card("Sandboxes", _esc(summary.get("sandboxes_used", elves + 1))),
         card("Planning", _esc(f"{plan_s:.0f}s") if isinstance(plan_s, (int, float)) else "-"),
         card("Merge conflicts", _esc(len(summary.get("merge_conflicts", []) or []))),
-        card("Repair rounds", _esc(summary.get("heal_rounds", 0))),
+        card("Repair rounds", repairs_html),
         card("Archil cost (est.)", cost_html, no_app),
     ]
     if app_url:

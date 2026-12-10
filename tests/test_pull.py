@@ -224,3 +224,31 @@ def test_no_second_export_when_qa_passes_first_time(monkeypatch):
     assert result.status == "done", result.error
     santa = next(b for b in client.created if b.kwargs["labels"]["agent"] == "santa")
     assert len(_bundle_commands(santa)) == 1
+
+
+def test_failed_job_still_exports_bundle_on_disk_when_commits_exist(monkeypatch):
+    _wire_offline(monkeypatch)
+    client, disk = ScriptedClient({"test_fail_until_heals": 99}), MemDisk()
+    result = run_job(
+        Settings(), "Build a tiny Secret Santa app", elves=2, client=client, disk=disk,
+        console=Console(file=io.StringIO(), force_terminal=False, width=300),
+        verify_url=False, keep_alive_minutes=0, mock=False, live_interval=0.05,
+    )
+    assert result.status == "failed"
+    assert result.integration_heal_rounds == 2 and result.heal_rounds == 2
+    assert result.bundle_key == bundle_key(result.job_id)
+    rows = dict(summary_rows(result))
+    assert rows["Pull"] == f"uv run elves pull {result.job_id}"
+    santa = next(b for b in client.created if b.kwargs["labels"]["agent"] == "santa")
+    assert any("git bundle create /workshop/export/repo.bundle --all" in cmd for cmd in santa.commands)
+
+
+def test_failed_e2e_job_exports_bundle_on_disk_when_commits_exist(monkeypatch):
+    from fakes import E2EHarness
+
+    e2e = E2EHarness(monkeypatch, faults={("santa", 1): "fail"})
+    e2e.run()
+    e2e_summary = e2e.assert_clean_exit("failed")
+    assert e2e_summary["bundle_key"] == bundle_key(e2e.job_id)
+    bundle = e2e.world.disk.text(bundle_key(e2e.job_id))
+    assert "refs/heads/main" in bundle and "refs/remotes/origin/elf-1/store" in bundle

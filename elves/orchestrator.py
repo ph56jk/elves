@@ -819,6 +819,26 @@ def _export_bundle(run: _Run, result: RunResult, console: Console | None = None,
     )
 
 
+def _export_bundle_on_failure(run: _Run, result: RunResult) -> None:
+    """Best-effort bundle export on failure so ``elves pull`` can retrieve whatever commits exist."""
+    if run.santa is None or result.bundle_key is not None:
+        return
+    bundle_path = bundle_path_in_sandbox(MOUNT)
+    export_dir = bundle_path.rsplit("/", 1)[0]
+    cmd = (
+        "test -d .git && git rev-parse --verify HEAD >/dev/null 2>&1 "
+        "&& (git fetch -q origin >/dev/null 2>&1 || true) "
+        f"&& mkdir -p {shlex.quote(export_dir)} "
+        f"&& git bundle create {shlex.quote(bundle_path)} --all"
+    )
+    try:
+        res = exec_with_retry(run.santa, cmd, cwd=WORK, timeout_seconds=45)
+        if res.exit_code == 0:
+            result.bundle_key = bundle_key(run.job_id)
+    except Exception:
+        pass
+
+
 def _start_dashboard_server(run: _Run) -> None:
     server = run.santa.run(serve_command(run.job_id, mount=MOUNT), cwd=result_dir_in_sandbox(run.job_id, MOUNT))
     try:
@@ -1628,15 +1648,16 @@ def _integrate(
     elves_bin = bridge_command() or str(Path(sys.executable).parent / "elves")
 
     def heal(kind: str, details: str, scope: str = "") -> None:
+        result.integration_heal_rounds += 1
         result.heal_rounds += 1
-        run.stage(f"Santa repair round {result.heal_rounds}/{MAX_HEAL_ROUNDS}: {kind}")
+        run.stage(f"Santa repair round {result.integration_heal_rounds}/{MAX_HEAL_ROUNDS}: {kind}")
         cfg = write_mcp_config(
             Path(brain_dir), elves_bin=elves_bin, job_id=run.job_id, agent="santa", sandbox_id=santa.id,
             cwd=WORK, env_file=str(env_file) if env_file else None, team=_team_roster(plan),
         )
         prompt = render_prompt(
             "santa_integrate.md",
-            round_num=result.heal_rounds,
+            round_num=result.integration_heal_rounds,
             max_rounds=MAX_HEAL_ROUNDS,
             failure_kind=kind,
             details=redact_secrets(details)[-3000:] + (f"\n\n{scope}" if scope else ""),
@@ -1645,7 +1666,7 @@ def _integrate(
             test_cmd=plan.integration.test,
             ownership=_ownership_lines(plan),
         )
-        post_chat(run.disk, run.job_id, "santa", f"Repair round {result.heal_rounds}: {kind}")
+        post_chat(run.disk, run.job_id, "santa", f"Repair round {result.integration_heal_rounds}: {kind}")
         brain = heal_with_santa(
             prompt=prompt,
             mcp_config=cfg,
@@ -1658,7 +1679,7 @@ def _integrate(
             effort=getattr(run.settings, "elves_santa_effort", None),
         )
         if not brain.ok:
-            raise OrchestratorError(f"Santa's repair round {result.heal_rounds} failed: {brain.error}")
+            raise OrchestratorError(f"Santa's repair round {result.integration_heal_rounds} failed: {brain.error}")
 
     items = completed_branches if completed_branches is not None else [(t.agent, t.agent, t.id) for t in plan.tasks]
     premerged = set(premerged_branches or ())
@@ -1714,7 +1735,7 @@ def _integrate(
         if merged.exit_code != 0:
             result.merge_conflicts.append(agent)
             detail = (merged.stdout + merged.stderr)[-1500:]
-            if mock or result.heal_rounds >= MAX_HEAL_ROUNDS:
+            if mock or result.integration_heal_rounds >= MAX_HEAL_ROUNDS:
                 exec_with_retry(santa, "git merge --abort", cwd=WORK, timeout_seconds=60)
                 raise OrchestratorError(f"merge of {branch_name} failed: {detail}")
             merge_in_progress = (
@@ -1761,7 +1782,7 @@ def _integrate(
         result.test_counts = parse_test_counts((tested.stdout or "") + "\n" + (tested.stderr or ""))
         if result.tests_passed:
             break
-        if mock or result.heal_rounds >= MAX_HEAL_ROUNDS:
+        if mock or result.integration_heal_rounds >= MAX_HEAL_ROUNDS:
             raise OrchestratorError("integration tests failed:\n" + output[-800:])
         what = "install failed" if install.exit_code != 0 else "tests failed"
         heal(f"{what} after merging all branches", output)
@@ -1948,6 +1969,7 @@ def _run_qa_loop(
 
         details = format_qa_chat_message(attributed, round_num)
         try:
+            result.qa_heal_rounds += 1
             result.heal_rounds += 1  # total Santa repair rounds; the prompt numbers the QA repairs on their own
             qa_repairs += 1
             cfg = write_mcp_config(
@@ -2150,6 +2172,8 @@ def run_job(
             "merged_branches": result.merged_branches,
             "merge_conflicts": result.merge_conflicts,
             "heal_rounds": result.heal_rounds,
+            "integration_heal_rounds": result.integration_heal_rounds,
+            "qa_heal_rounds": result.qa_heal_rounds,
             "sandboxes_used": result.sandboxes_used,
             "spawn_mode": result.spawn_mode,
             "bundle_key": result.bundle_key,
@@ -2396,6 +2420,11 @@ def run_job(
                 fork_s = _spawn_elves_via_fork(run, slot_names, elf_ttl, restart_dashboard=dashboard is not None)
                 spawned_via_fork = True
                 result.spawn_mode = "fork"
+                print_detail(
+                    console,
+                    f"forked Santa into {len(slot_names)} elf sandbox(es) in {fork_s:.1f}s",
+                    style=OK_STYLE,
+                )
                 post_chat(
                     disk,
                     job_id,
@@ -2575,6 +2604,7 @@ def run_job(
         console.print(safe_text(f"Job {job_id} failed. {message}", style="red"), soft_wrap=True)  # may quote agent output
         if hint:
             console.print(safe_text(f"Hint: {hint}", style=WARN_STYLE), soft_wrap=True)
+        _export_bundle_on_failure(run, result)
         return result
     finally:
         run.cancel.set()

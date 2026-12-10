@@ -148,13 +148,13 @@ Follow the run with `uv run elves watch <job-id>` instead. The report link at th
 
 ### Cause
 
-`export/repo.bundle` (previously `result/repo.bundle`) is written only after a successful integration (merge plus passing tests). These jobs have no bundle:
-- jobs that failed or were cancelled before integration finished;
+`export/repo.bundle` (previously `result/repo.bundle`) is written after integration, updated after QA repairs, and exported best-effort on failure when commits already exist in `/work`. These jobs have no bundle:
+- jobs that failed or were cancelled before `CONTRACT.md` was committed (or where Santa's sandbox could not be reached);
 - jobs from before `elves pull` existed. A yellow `Could not export git bundle` line during the run means the export itself failed.
 
 ### Fix
 
-Pull a job that got past integration, normally one that ended with `done`. Elves cannot export the code of a job that failed earlier. To see what such a job did, use `uv run elves report <job-id>`: it lists commits and tool calls.
+Pull a job that got past initial setup (or see the error output if it failed early). To see what an early failure did, use `uv run elves report <job-id>`: it lists commits and tool calls.
 
 ## Claude Code is not logged in
 

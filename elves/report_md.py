@@ -119,6 +119,13 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
             ]
         )
 
+    heal_rounds = int(summary.get("heal_rounds", 0) or 0)
+    if "integration_heal_rounds" in summary or "qa_heal_rounds" in summary:
+        int_repairs = int(summary.get("integration_heal_rounds", 0) or 0)
+        qa_repairs = int(summary.get("qa_heal_rounds", 0) or 0)
+        repairs_text: Any = f"{heal_rounds} (integration {int_repairs}/2 · QA {qa_repairs}/1)"
+    else:
+        repairs_text = summary.get("heal_rounds", 0)
     stats_rows: list[list[Any]] = [
         ["Status", status],
         ["Elves", elves],
@@ -127,7 +134,7 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
         ["Planning", planning_summary(summary) or "-"],
         ["Tests", tests_text],
         ["Merge conflicts", len(summary.get("merge_conflicts", []) or [])],
-        ["Repair rounds", summary.get("heal_rounds", 0)],
+        ["Repair rounds", repairs_text],
         ["Archil cost (estimate)", describe_cost(cost)],
     ]
     if "plan_s" in timings:

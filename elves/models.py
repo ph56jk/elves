@@ -111,6 +111,8 @@ class RunResult(BaseModel):
     step_timings: dict[str, float] = Field(default_factory=dict)
     merge_conflicts: list[str] = Field(default_factory=list)
     heal_rounds: int = 0
+    integration_heal_rounds: int = 0
+    qa_heal_rounds: int = 0
     sandboxes_used: int = 0
     spawn_mode: str = "create"
     bundle_key: str | None = None

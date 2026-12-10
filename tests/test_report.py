@@ -385,3 +385,34 @@ def test_qa_elf_in_chat_is_excluded_from_elves_worker_count():
     ]
     html = render_report_html(report)
     assert '<div class="k">Elves</div><div class="v">2</div>' in html
+
+
+def test_repair_rounds_split_and_no_duplicate_plan_card():
+    from elves.models import RunResult
+    from elves.report_md import render_report_markdown
+    from elves.run_summary import summary_rows
+
+    report = data(
+        summary={
+            **data().summary,
+            "heal_rounds": 2,
+            "integration_heal_rounds": 1,
+            "qa_heal_rounds": 1,
+            "qa_rounds": [{"round": 1, "passed": False, "checks_run": 3, "findings": [{"owner": "elf-2", "repaired": True}]}],
+        }
+    )
+    html = render_report_html(report)
+    assert "integration 1/2 &middot; QA 1/1" in html
+    assert '<div class="k">Plan</div>' not in html
+    md = render_report_markdown(report)
+    assert "| Repair rounds | 2 (integration 1/2 · QA 1/1) |" in md
+    rows = dict(
+        summary_rows(
+            RunResult(
+                job_id="j1",
+                status="done",
+                qa_rounds=[{"round": 1, "passed": True, "checks_run": 4, "findings": []}],
+            )
+        )
+    )
+    assert "QA" in rows and "round 1: passed (4 checks)" in rows["QA"]

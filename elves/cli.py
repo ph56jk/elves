@@ -205,7 +205,7 @@ def run(
     task_file: Optional[Path] = typer.Option(None, "--task-file", help="Read the coding task from a UTF-8 file."),
     elves: str = typer.Option("auto", "--elves", help="Number of elves (1-19) or 'auto' for Santa to decide."),
     team: Optional[str] = typer.Option(None, "--team", help="Comma-separated brain team spec, e.g. claude:2,codex:2."),
-    santa: str = typer.Option("claude", "--santa", help="Planner brain to use for Santa."),
+    santa: str = typer.Option("claude", "--santa", help="Planner brain to use for Santa.", hidden=True),
     allow_contained: bool = typer.Option(False, "--allow-contained", help="Allow brains classified as contained instead of isolated."),
     no_qa: bool = typer.Option(False, "--no-qa", help="Skip the post-showtime automated QA verification loop."),
     repo: Optional[str] = typer.Option(None, "--repo", help="Git URL to start from (default: a fresh repo)."),
