@@ -96,15 +96,16 @@ def test_clean_claude_env_strips_exact_credentials_without_mutating_the_input():
         "ANTHROPIC_API_KEY": "secret-a",
         "CLAUDE_CODE_OAUTH_TOKEN": "secret-b",
         "ANTHROPIC_AUTH_TOKEN": "secret-c",
-        "ANTHROPIC_API_KEY_EXTRA": "keep-me",
+        "ANTHROPIC_API_KEY_EXTRA": "drop-me",
         "PATH": "/bin",
+        "XDG_CONFIG_HOME": "/tmp/xdg",
     }
     cleaned = clean_claude_env(base)
     for var in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"):
         assert var not in cleaned
         assert base[var].startswith("secret-")
-    assert cleaned["ANTHROPIC_API_KEY_EXTRA"] == "keep-me"
-    assert cleaned["PATH"] == "/bin"
+    assert "ANTHROPIC_API_KEY_EXTRA" not in cleaned
+    assert cleaned == {"PATH": "/bin", "XDG_CONFIG_HOME": "/tmp/xdg"}
 
 
 def test_claude_login_method_returns_none_for_non_json_output(monkeypatch):
