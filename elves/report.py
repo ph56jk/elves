@@ -70,6 +70,16 @@ def _esc(value: Any) -> str:
     return html.escape(public_text(str(value)), quote=True)
 
 
+def _short_task(task: str, limit: int = 110) -> str:
+    """First non-empty task line, redacted, collapsed and clipped to at most ``limit`` characters."""
+    text = public_text(str(task))
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    first = re.sub(r"\s+", " ", first)
+    if len(first) <= limit:
+        return first
+    return first[: limit - 3].rstrip() + "..."
+
+
 def _hue(agent: str, agents: list[str]) -> int:
     if agent == "santa":
         return 2
@@ -118,7 +128,8 @@ def render_report_html(data: ReportData) -> str:
     duration = summary.get("duration_seconds")
     if duration is None and meta:
         duration = meta.duration_seconds
-    app_url = summary.get("app_url") or (meta.app_url if meta else None)
+    raw_app_url = summary.get("app_url") or (meta.app_url if meta else None)
+    app_url = public_text(str(raw_app_url)) if raw_app_url else ""
     status = summary.get("status") or (meta.status if meta else "unknown")
     timings = summary.get("step_timings") or {}
 
@@ -134,11 +145,23 @@ def render_report_html(data: ReportData) -> str:
         card("Merge conflicts", _esc(len(summary.get("merge_conflicts", [])))),
         card("Repair rounds", _esc(summary.get("heal_rounds", 0))),
     ]
+    if "plan_s" in timings:
+        cards.insert(4, card("Plan", _esc(f"{timings['plan_s']:.0f}s")))
     if app_url:
-        cards.append(card("App", _safe_link(app_url)))
+        if app_url.startswith(("http://", "https://")):
+            app_value = (
+                f'<a class="app-btn" href="{_esc(app_url)}" target="_blank" rel="noopener noreferrer">'
+                "Open live app &rarr;</a>"
+                f'<span class="app-url">{_esc(app_url)}</span>'
+            )
+        else:
+            app_value = _esc(app_url)
+        cards.append(card("App", app_value))
 
     out: list[str] = []
-    heading_title = _esc(data.task or (meta.task if meta else data.job_id))
+    full_task = data.task or (meta.task if meta else data.job_id)
+    short_task = _short_task(full_task) or data.job_id
+    heading_title = _esc(short_task)
     out.append(
         header_html(heading_title)
         + f'<p class="sub">Job <code>{_esc(data.job_id)}</code>'
@@ -154,6 +177,7 @@ def render_report_html(data: ReportData) -> str:
             + "</p>"
         )
 
+    out.append(f'<h2>Task</h2><p class="full-task">{_esc(full_task)}</p>')
     out.append("<h2>Board</h2><table><tr><th>Agent</th><th>Status</th><th>Summary</th><th>Owns</th></tr>")
     owns = {t.agent: ", ".join(t.owns) for t in plan.tasks} if plan else {}
     for b in data.board:
@@ -220,15 +244,12 @@ def render_report_html(data: ReportData) -> str:
     if summary.get("error"):
         out.append(f'<h2>Error</h2><pre class="fail">{_esc(summary["error"])}</pre>')
 
-    out.append(
-        "<footer>Built by Santa's elves. Everything on this page was read from a shared Archil disk "
-        "(chat, board, logs and plan), and every agent worked in its own Archil sandbox.</footer>"
-    )
-    title = _esc(data.task or data.job_id)
+    out.append("<footer>Built on Archil: sandboxes + shared disk + expose_port + share links</footer>")
+    title = _esc(_short_task(full_task, 80) or data.job_id)
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>Elves report: {title[:80]}</title><style>{CSS}</style></head>"
+        f"<title>Elves report: {title}</title><style>{CSS}</style></head>"
         f'<body><div class="wrap">{"".join(out)}</div></body></html>'
     )
 

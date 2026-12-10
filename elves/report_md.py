@@ -93,6 +93,8 @@ def render_report_markdown(data: ReportData) -> str:
         ["Merge conflicts", len(summary.get("merge_conflicts", []) or [])],
         ["Repair rounds", summary.get("heal_rounds", 0)],
     ]
+    if "plan_s" in timings:
+        stats_rows.insert(4, ["Plan", f"{timings['plan_s']:.0f}s"])
     if app_url and str(app_url).startswith("http"):
         stats_rows.append(["App URL", app_url])
     lines.extend(["## Stats", ""])

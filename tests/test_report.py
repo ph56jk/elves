@@ -64,8 +64,9 @@ def test_report_is_self_contained_and_themed():
     assert "@media (prefers-color-scheme: dark)" in html
     assert "@media print" in html
     assert "<style>" in html and "<link" not in html and "<script" not in html.replace("&lt;script", "")
-    assert not re.search(r"(src|href)=\"(https?:)?//", html)
-    assert "<a href=" not in html
+    assert re.findall(r'\bhref="([^"]+)"', html) == ["https://app.example"]
+    assert not re.search(r'\bsrc="(https?:)?//', html)
+    assert '<a class="app-btn" href="https://app.example" target="_blank" rel="noopener noreferrer">Open live app &rarr;</a>' in html
     assert "@import" not in html and "url(http" not in html and "cdn" not in html.lower()
 
 
@@ -75,7 +76,8 @@ def test_report_uses_enhanced_stylesheet_and_workshop_header():
     assert ENHANCED_CSS in html
     assert '<header class="report-header">' in html
     assert WORKSHOP_SVG in html
-    assert "Santa's workshop report" in html
+    assert "🧝 Elves" in html
+    assert "Santa's workshop for coding agents: brains on your laptop, hands in Archil sandboxes, one shared workbench." in html
     assert html.count("<h1>") == 1
 
 
@@ -87,7 +89,8 @@ def test_report_sections_and_numbers():
                    "POST /api/groups"):
         assert needle in html, needle
     assert "https://app.example" in html
-    assert '<a href="https://app.example"' not in html
+    assert '<a class="app-btn" href="https://app.example" target="_blank" rel="noopener noreferrer">Open live app &rarr;</a>' in html
+    assert '<span class="app-url">https://app.example</span>' in html
 
 
 def test_report_highlights_mentions_with_agent_colors():
@@ -107,7 +110,9 @@ def test_report_escapes_everything():
     assert "<i>done</i>" not in html
     evil = data(meta=JobMetadata(job_id="j", task="t", created_at="x", app_url="javascript:alert(1)"),
                 summary={"app_url": "javascript:alert(1)"})
-    assert 'href="javascript:' not in render_report_html(evil)
+    evil_html = render_report_html(evil)
+    assert 'href="javascript:' not in evil_html
+    assert '<a href=' not in evil_html
 
 
 def test_report_handles_a_nearly_empty_job():
@@ -123,6 +128,36 @@ def test_report_includes_error_for_failed_runs():
 def test_report_renders_zero_duration_as_zero_seconds():
     html = render_report_html(data(summary={"duration_seconds": 0}))
     assert '<div class="k">Time</div><div class="v">0s</div>' in html
+
+
+def test_report_header_clips_the_short_task_and_shows_the_full_task_below():
+    first_line = "Build a very long app " + "x" * 120
+    task = first_line + "\nSecond line with <b>markup</b>"
+    html = render_report_html(data(task=task))
+
+    heading = re.search(r"<h1>(.*?)</h1>", html).group(1)
+    assert len(heading) == 110
+    assert heading.endswith("...")
+    assert "Second line" not in heading
+    assert '<h2>Task</h2><p class="full-task">' in html
+    assert first_line in html
+    assert "Second line with &lt;b&gt;markup&lt;/b&gt;" in html
+    assert re.search(r"<title>Elves report: .{1,80}</title>", html)
+
+
+def test_report_adds_a_plan_card_without_removing_total_time_or_step_details():
+    report = data()
+    report.summary = dict(report.summary)
+    report.summary["step_timings"] = {"init_s": 5.0, "plan_s": 12.4, "work_s": 200.0}
+    html = render_report_html(report)
+
+    assert '<div class="k">Plan</div><div class="v">12s</div>' in html
+    assert '<div class="k">Time</div><div class="v">321s</div>' in html
+    assert "plan 12s" in html and "init 5s" in html and "work 200s" in html
+
+
+def test_report_uses_the_archil_footer():
+    assert "<footer>Built on Archil: sandboxes + shared disk + expose_port + share links</footer>" in render_report_html(data())
 
 
 def test_report_redacts_secrets_and_url_userinfo_in_every_free_text_field():
@@ -168,7 +203,8 @@ def test_report_redacts_secrets_and_url_userinfo_in_every_free_text_field():
     assert secret not in html
     assert password not in html
     assert "https://[REDACTED]@example.test/path" in html
-    assert '<div class="k">App</div><div class="v">https://[REDACTED]@example.test/path</div>' in html
+    assert 'href="https://[REDACTED]@example.test/path"' in html
+    assert '<span class="app-url">https://[REDACTED]@example.test/path</span>' in html
     assert html.count("[REDACTED]") >= 12
 
 
