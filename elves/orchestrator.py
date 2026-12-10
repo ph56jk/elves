@@ -23,12 +23,14 @@ from typing import Any
 from rich.console import Console
 
 from .archil_client import (
+    cleanup_job_sandboxes,
     create_client,
     create_elf_sandbox,
     exec_with_retry,
     expose_port_url,
     open_workshop_disk,
     redact_secrets,
+    redact_url_userinfo,
     safe_delete_sandbox,
 )
 from .bridge import BridgeCore
@@ -272,15 +274,29 @@ def _integrate(
     for t in plan.tasks:
         result.commits_by_agent[t.agent] = _git_commits(santa, f"origin/{shlex.quote(main_branch)}..origin/{shlex.quote(t.agent)}")
     for t in plan.tasks:
-        merged = exec_with_retry(
-            santa, f"git merge --no-ff -q -m 'Merge {t.agent} ({t.id})' origin/{shlex.quote(t.agent)}", cwd=WORK,
-            timeout_seconds=120,
+        branch_ref = f"origin/{t.agent}"
+        remote_ref = f"refs/remotes/{branch_ref}"
+        branch = exec_with_retry(
+            santa, f"git rev-parse --verify --quiet {shlex.quote(remote_ref)}", cwd=WORK, timeout_seconds=60
         )
+        if branch.exit_code != 0:
+            raise OrchestratorError(f"{t.agent} did not push {branch_ref}; nothing to merge")
+        message = f"Merge {t.agent} ({t.id})"
+        merge_cmd = f"git merge --no-ff -q -m {shlex.quote(message)} {shlex.quote(branch_ref)}"
+        merged = exec_with_retry(santa, merge_cmd, cwd=WORK, timeout_seconds=120)
         if merged.exit_code != 0:
             result.merge_conflicts.append(t.agent)
             detail = (merged.stdout + merged.stderr)[-1500:]
             if mock or result.heal_rounds >= MAX_HEAL_ROUNDS:
                 exec_with_retry(santa, "git merge --abort", cwd=WORK, timeout_seconds=60)
+                raise OrchestratorError(f"merge of {t.agent} failed: {detail}")
+            merge_in_progress = (
+                exec_with_retry(santa, "test -f .git/MERGE_HEAD", cwd=WORK, timeout_seconds=60).exit_code == 0
+            )
+            unmerged = exec_with_retry(
+                santa, "git diff --name-only --diff-filter=U", cwd=WORK, timeout_seconds=60
+            ).stdout.strip()
+            if not merge_in_progress and not unmerged:
                 raise OrchestratorError(f"merge of {t.agent} failed: {detail}")
             status = exec_with_retry(santa, "git status --short", cwd=WORK, timeout_seconds=60).stdout
             heal(f"merging origin/{t.agent} into {main_branch} produced conflicts", f"{detail}\n\n{status}")
@@ -291,6 +307,14 @@ def _integrate(
             if left:
                 exec_with_retry(santa, "git merge --abort", cwd=WORK, timeout_seconds=60)
                 raise OrchestratorError(f"Santa could not resolve the conflicts in: {left}")
+        clean = exec_with_retry(santa, 'test -z "$(git status --porcelain)"', cwd=WORK, timeout_seconds=60)
+        if clean.exit_code != 0:
+            raise OrchestratorError(f"merge of {t.agent} left Santa's worktree dirty")
+        ancestor = exec_with_retry(
+            santa, f"git merge-base --is-ancestor {shlex.quote(branch_ref)} HEAD", cwd=WORK, timeout_seconds=60
+        )
+        if ancestor.exit_code != 0:
+            raise OrchestratorError(f"merge of {t.agent} did not make {branch_ref} an ancestor of HEAD")
         result.merged_branches.append(t.agent)
 
     while True:
@@ -353,6 +377,7 @@ def run_job(
     result = RunResult(job_id=job_id, status="running")
     repo = repo_path_in_sandbox(job_id, MOUNT)
     keep_santa = False
+    remaining_sandbox_ids: list[str] = []
     brain_dir = tempfile.mkdtemp(prefix="elves-brains-")
     mark = {"t": time.monotonic()}
 
@@ -384,6 +409,7 @@ def run_job(
             "duration_seconds": round(time.monotonic() - started, 1),
             "keep_alive_minutes": keep_alive_minutes,
             "elf_results": result.elf_results,
+            "remaining_sandboxes": remaining_sandbox_ids,
         }
 
     previous_term = None
@@ -412,6 +438,13 @@ def run_job(
         )
         if repo_url:
             _sh(run.santa, f"git clone -q --bare {shlex.quote(repo_url)} {shlex.quote(repo)}", timeout=300, what="clone --repo")
+            scrubbed_url = redact_url_userinfo(repo_url)
+            if scrubbed_url != repo_url:
+                _sh(
+                    run.santa,
+                    f"git --git-dir={shlex.quote(repo)} remote set-url origin {shlex.quote(scrubbed_url)}",
+                    what="scrub --repo URL",
+                )
             main_branch = _sh(
                 run.santa, f"git --git-dir={shlex.quote(repo)} symbolic-ref --short HEAD", what="detect main branch"
             ).strip() or "main"
@@ -583,6 +616,18 @@ def run_job(
         deleted = run.delete_elves()
         if run.santa is not None and not keep_santa:
             safe_delete_sandbox(run.santa)
+        keep_ids = {run.santa.id} if keep_santa and run.santa is not None else set()
+        try:
+            _, remaining = cleanup_job_sandboxes(client, job_id, keep_ids=keep_ids)
+            remaining_sandbox_ids[:] = remaining
+        except Exception as exc:
+            console.print(f"[yellow]could not reconcile sandboxes for cleanup: {type(exc).__name__}: {exc}[/yellow]")
+        if remaining_sandbox_ids:
+            console.print(
+                "[yellow]Could not delete sandbox(es) "
+                + ", ".join(remaining_sandbox_ids)
+                + "; their Archil TTLs still apply.[/yellow]"
+            )
         result.duration_seconds = round(time.monotonic() - started, 1)
         result.step_timings["total_s"] = result.duration_seconds
         try:
