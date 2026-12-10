@@ -2,24 +2,31 @@
 
 `elves bench` runs every task in `examples/` through the same pipeline as `elves run`, one job after another. After each job it reads the job's `result/summary.json` from the workshop disk, runs the example's `acceptance` checks against the live app URL, and rewrites this file and `docs/RESULTS.json`.
 
-_No bench run has been recorded yet._ Record one with:
+Recorded 2026-12-10 16:39 UTC with `elves bench examples/secret-santa.md examples/todo-api.md examples/north-pole.md`.
 
-```bash
-uv run elves bench --mock   # real Archil sandboxes, no Claude: every task builds the fixed demo app
-uv run elves bench          # Claude elves build every example task
-```
+**3/3 jobs done** · tests 109 passed, 0 failed, 0 skipped · acceptance 51/51 checks · 0 conflicts · 0 heal rounds · 24m 20s in total · ~$0.406 Archil estimate
 
 ## Results
 
 | Task | Status | Team | Elves | Tests (pass / fail / skip) | Acceptance | Conflicts | Heal rounds | QA bugs | Time | Cost (est.) | App | Report |
 |---|---|---|---:|---|---|---:|---:|---|---:|---|---|---|
-| – | – | – | – | – | – | – | – | – | – | – | – | – |
+| [Secret Santa web app](../examples/secret-santa.md) | ✅ done | claude ×2, codex ×1 | 3 | 30 / 0 / 0 | ✅ 11/11 | 0 | 0 | 0 found, 0 left ✅ | 5m 00s | ~$0.054 (+≤~$0.006 keep-alive) | [app](https://3000-agrgbohs4r5uxhvknvcand55my.prod-aws-us-east-1-green.archil.app) | [report](https://control.green.us-east-1.aws.prod.archil.com/api/shared/eyJkIjoiZnMtMDAwMDAwMDAwMDI5MDc5ZiIsImsiOiJqb2JzLzIwMjYxMjEwLTE2MTFaLXNlY3JldC1zYW50YS13ZWItYXBwLWJ1aWxkLWEtcy9yZXN1bHQvcmVwb3J0Lmh0bWwiLCJlIjoxNzk3NTI0MTYxfQ.MIGHAkIB4QRZsYTW8RGUxmkXQX5dPq5t_fNpy4d6-9Shj03NWJgZNXfT8Q95_E6s9tSD5qpKcUqSwL9MhLGx8V7oSfO6ejsCQW2vbeb2H9Ha_-EFmRyLTgZ0qe6DKQ0vSFSPSj6gYGwuAS3qZ-cqTPQwMhDDVjtsHkjTvyehMoF-PArGP_zNQcJJ) |
+| [Todo REST API](../examples/todo-api.md) | ✅ done | claude ×3 | 3 | 28 / 0 / 0 | ✅ 16/16 | 0 | 0 | 0 found, 0 left ✅ | 3m 58s | ~$0.041 (+≤~$0.006 keep-alive) | [app](https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app) | [report](https://control.green.us-east-1.aws.prod.archil.com/api/shared/eyJkIjoiZnMtMDAwMDAwMDAwMDI5MDc5ZiIsImsiOiJqb2JzLzIwMjYxMjEwLTE2MTdaLXRvZG8tcmVzdC1hcGktYnVpbGQtYS1jb21wYWN0L3Jlc3VsdC9yZXBvcnQuaHRtbCIsImUiOjE3OTc1MjQ0Nzd9.MIGIAkIBurapaf28E78umqj2RnStoBQm3raBs_7nYvZa0MBYjaabIqDH4deth7BgIe441u9B7s57sGX3FpQrTwLu8ReBh8QCQgDOPVupy25eO25jyvryMcr8OKcSZvdjGDkXiigWzZwF3PqbLI4LFpr0HTouc2l8Pp6Nz5EhUPcitP2XaMM8-hIFfg) |
+| [North Pole workshop dashboard](../examples/north-pole.md) | ✅ done | claude ×3, codex ×3 | 6 | 51 / 0 / 0 | ✅ 24/24 | 0 | 0 | 0 found, 0 left ✅ | 15m 21s | ~$0.312 (+≤~$0.006 keep-alive) | [app](https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app) | [report](https://control.green.us-east-1.aws.prod.archil.com/api/shared/eyJkIjoiZnMtMDAwMDAwMDAwMDI5MDc5ZiIsImsiOiJqb2JzLzIwMjYxMjEwLTE2MjJaLW5vcnRoLXBvbGUtd29ya3Nob3AtZGFzaGJvYXJkL3Jlc3VsdC9yZXBvcnQuaHRtbCIsImUiOjE3OTc1MjU0Njd9.MIGIAkIBMVuFBE654FvUJwYnlrYUMbIZvJsR4KfpYMJSeH4d8M3I3CinPN_i6jzK_SlbKgFsyU6uyC72mQs-jXKJSmpBlmcCQgHwJHg8pq603JkSmwbwIKENvTvLS8VIDd1ZrRRGXkTXLT9cmnTuhnZda5OSna984sfrNNXiBekUw5gJtc_XL0lVdg) |
 
 ## Time per phase
 
 | Task | init | plan | spawn | work | integrate | showtime | report | total |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| – | – | – | – | – | – | – | – | – |
+| Secret Santa web app | 10s | 32s | 9.4s | 3m 08s | 8.7s | 32s | 9.3s | 5m 00s |
+| Todo REST API | 10s | 31s | 9.3s | 2m 13s | 8.2s | 31s | 9.4s | 3m 58s |
+| North Pole workshop dashboard | 10s | 57s | 10s | 11m 40s | 11s | 1m 43s | 14s | 15m 21s |
+
+## Acceptance checks
+
+- **Secret Santa web app** (job `20261210-1611Z-secret-santa-web-app-build-a-s`): 11/11 checks from the example passed.
+- **Todo REST API** (job `20261210-1617Z-todo-rest-api-build-a-compact`): 16/16 checks from the example passed.
+- **North Pole workshop dashboard** (job `20261210-1622Z-north-pole-workshop-dashboard`): 24/24 checks from the example passed.
 
 ## How to read the tables
 

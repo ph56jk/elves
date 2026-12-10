@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import re
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
@@ -139,8 +140,23 @@ def test_qa_summary_counts_first_round_bugs_and_what_was_left(rounds, expected):
 # ----------------------------------------------------------------------------- RESULTS.md and RESULTS.json
 
 
-def test_the_committed_results_template_is_what_the_renderer_writes_for_no_runs():
-    assert (ROOT / "docs" / "RESULTS.md").read_text(encoding="utf-8") == render_results_markdown([])
+def test_the_committed_results_file_matches_the_renderer():
+    empty = render_results_markdown([])
+    assert "## Results" in empty and "## Time per phase" in empty and "| – | – |" in empty
+    results_md = (ROOT / "docs" / "RESULTS.md").read_text(encoding="utf-8")
+    results_json = ROOT / "docs" / "RESULTS.json"
+    if results_json.is_file():
+        doc = json.loads(results_json.read_text(encoding="utf-8"))
+        valid = {f.name for f in fields(BenchRow)}
+        rows = [BenchRow(**{k: v for k, v in row.items() if k in valid}) for row in doc["rows"]]
+        assert results_md == render_results_markdown(
+            rows,
+            command=doc.get("command", ""),
+            generated_at=doc.get("generated_at", ""),
+            out_dir=ROOT / "docs",
+        )
+    else:
+        assert results_md == empty
 
 
 def _rows(tmp_path) -> list[BenchRow]:

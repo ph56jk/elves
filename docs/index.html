@@ -785,7 +785,7 @@
   <div class="wrap">
     <p class="kicker">Results</p>
     <h2 id="results-title">Measured runs</h2>
-    <p class="intro">Only measured numbers go here. Rows marked <span class="tag wait">pending</span> are placeholders until their runs are recorded.</p>
+    <p class="intro">Only measured numbers go here. Runs #8–#10 were recorded via <a href="RESULTS.md" data-gh><code>elves bench</code></a> with 109/109 tests and 51/51 live HTTP acceptance checks passing and zero conflicts; rows marked <span class="tag wait">pending</span> remain placeholders until run.</p>
     <!-- RESULTS TABLE: replace each pending row with measured numbers from a real run (summary.json or the report). Keep the verified row. -->
     <div class="table-wrap" role="region" aria-label="Results table, scrolls sideways on small screens" tabindex="0">
       <table class="results">
@@ -796,15 +796,15 @@
             <th scope="col" class="num">Sandboxes</th>
             <th scope="col" class="num">Wall time</th>
             <th scope="col" class="num">Parallel work</th>
-            <th scope="col">Tests</th>
+            <th scope="col">Tests &amp; HTTP checks</th>
             <th scope="col" class="num">Conflicts / repairs</th>
             <th scope="col">Status</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td>Secret Santa wish-list app</td>
-            <td>Santa + 3 Claude elves</td>
+            <td>Secret Santa wish-list app (baseline)</td>
+            <td>Santa + 3 Claude elves (<code>create</code>)</td>
             <td class="num">4</td>
             <td class="num">380 s</td>
             <td class="num">63 s</td>
@@ -812,38 +812,38 @@
             <td class="num">0 / 0</td>
             <td><span class="tag ok">verified</span><br><small>2026-12-10</small></td>
           </tr>
-          <tr class="pending">
+          <tr>
+            <td><a href="../examples/secret-santa.md" data-gh>examples/secret-santa.md</a></td>
+            <td>Claude ×2 + Codex ×1 (<code>fork</code> 8.8 s, <code>--allow&#8209;contained</code>)</td>
+            <td class="num">4</td>
+            <td class="num">301 s</td>
+            <td class="num">188 s (1 wave)</td>
+            <td>30 passed · 11/11 HTTP · 65/65 QA</td>
+            <td class="num">0 / 0</td>
+            <td><span class="tag ok">verified</span><br><small>2026-12-10 (~$0.054)</small></td>
+          </tr>
+          <tr>
             <td><a href="../examples/todo-api.md" data-gh>examples/todo-api.md</a></td>
-            <td>TBD</td>
-            <td class="num">—</td>
-            <td class="num">—</td>
-            <td class="num">—</td>
-            <td>—</td>
-            <td class="num">—</td>
-            <td><span class="tag wait">pending</span></td>
+            <td>Santa + 3 Claude elves (<code>fork</code> 8.8 s)</td>
+            <td class="num">4</td>
+            <td class="num">238 s</td>
+            <td class="num">133 s (1 wave)</td>
+            <td>28 passed · 16/16 HTTP · 92/92 QA</td>
+            <td class="num">0 / 0</td>
+            <td><span class="tag ok">verified</span><br><small>2026-12-10 (~$0.041)</small></td>
+          </tr>
+          <tr>
+            <td><a href="../examples/north-pole.md" data-gh>examples/north-pole.md</a> (8 packages)</td>
+            <td>Claude ×3 + Codex ×3 (<code>fork</code> 8.8 s, <code>--allow&#8209;contained</code>)</td>
+            <td class="num">7</td>
+            <td class="num">922 s</td>
+            <td class="num">701 s (3 waves)</td>
+            <td>51 passed · 24/24 HTTP · 138/138 QA</td>
+            <td class="num">0 / 0</td>
+            <td><span class="tag ok">verified</span><br><small>2026-12-10 (~$0.312)</small></td>
           </tr>
           <tr class="pending">
             <td><a href="../examples/url-shortener.md" data-gh>examples/url-shortener.md</a></td>
-            <td>TBD</td>
-            <td class="num">—</td>
-            <td class="num">—</td>
-            <td class="num">—</td>
-            <td>—</td>
-            <td class="num">—</td>
-            <td><span class="tag wait">pending</span></td>
-          </tr>
-          <tr class="pending">
-            <td><a href="../examples/north-pole.md" data-gh>examples/north-pole.md</a> (8 packages)</td>
-            <td>TBD</td>
-            <td class="num">—</td>
-            <td class="num">—</td>
-            <td class="num">—</td>
-            <td>—</td>
-            <td class="num">—</td>
-            <td><span class="tag wait">pending</span></td>
-          </tr>
-          <tr class="pending">
-            <td>Mixed team, Claude + Codex, <code>--allow&#8209;contained</code></td>
             <td>TBD</td>
             <td class="num">—</td>
             <td class="num">—</td>
@@ -858,7 +858,7 @@
     <p class="table-note"><span class="scroll-hint">Scroll the table sideways for every column. </span>Wall time is the whole <code>elves run</code> command, including report publishing and cleanup. Archil compute is estimated at about $0.19 per default sandbox-hour (2 vCPU, 4 GiB); Claude usage is not included.</p>
 
     <figure class="chart" aria-labelledby="chart-title">
-      <h3 id="chart-title">Where the verified run's 380 s went</h3>
+      <h3 id="chart-title">Baseline single-wave breakdown (380 s)</h3>
       <p class="sub">Three elves built the app in 63 s of parallel work; Santa's planning took most of the run. Planning was measured before the current <code>medium</code> effort default.</p>
       <div class="bars" role="list">
         <div class="bar-row" role="listitem" tabindex="0" data-tip="Planning: 287 s, 75.5% of 380 s" aria-label="Planning by Santa: 287 seconds, 75.5 percent">

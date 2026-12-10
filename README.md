@@ -1,12 +1,19 @@
-# 🧝 Elves
+# 🧝 Elves: one command, a team of AI elves, every line of their code runs in Archil
 
 > Santa's workshop for coding agents: brains on your laptop, hands in Archil sandboxes, one shared workbench.
 
-**Video:** VIDEO_URL_HERE · **Sample report:** [North Pole 6-elf Markdown report (Claude + Codex, 56 passed)](docs/demo-run/report.md)
+**Video:** `VIDEO_URL_HERE` ([recording script](docs/VIDEO.md)) · [Benchmark results (51/51 checks)](docs/RESULTS.md) · [Secret Santa report](docs/demo-run/report.md) · [North Pole 6-elf report](docs/demo-run/north-pole-report.md) · [Project page](docs/index.html) · [MIT](LICENSE)
 
-> **Verified live metrics (8 real Archil runs, Dec 2026):** 3–6 parallel elves (`claude` isolated + `codex` contained) · `sandbox.fork()` parallel spawn · 0 merge conflicts · 0 host files written across contained Codex runs · up to `56 passed · 0 failed · 0 skipped` (`node:test`) · all 8 `examples/north-pole.md` packages built, checked, and pulled via offline git bundle.
+> **Verified live on Archil (10/10 runs `done`, Dec 10 2026):** `sandbox.fork()` clones Santa into 3–6 parallel elf sandboxes in **8.8 s** · cross-elf soft handoffs execute distinct elves in **1 parallel wave** · **109/109 `node:test` passed** and **51/51 live HTTP acceptance checks** (`11/11` Secret Santa in `301s`, `16/16` Todo API in `238s`, `24/24` 8-package North Pole in `922s`) · **0 merge conflicts**, **0 repair rounds**, **0 host files written** across all `claude` (`isolated`) + `codex` (`contained`) runs.
 
-![Elves HTML report](docs/img/report.png)
+```bash
+uv sync && cp .env.example .env   # add ARCHIL_API_KEY
+uv run elves init
+./demo.sh --mock                  # real Archil sandboxes, scripted elves, no Claude quota
+./demo.sh                         # the real thing
+```
+
+![Elves Secret Santa HTML report](docs/img/report.png)
 
 ![Elves terminal watch dashboard](docs/img/watch.png)
 
@@ -19,12 +26,13 @@ Built for the Archil Holiday Hackathon (Dec 2026).
 - [Multi-brain support](docs/BRAINS.md)
 - [Security model](docs/SECURITY.md)
 - [Safe hands mode](docs/SAFE_HANDS.md) (`elves hands`: interactive Claude Code whose only tools run in one Archil sandbox)
+- [Live benchmark results](docs/RESULTS.md) (`elves bench`: recorded timings, tests, QA, and acceptance checks)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Demo guide](docs/DEMO.md)
 - [Video script and recording guide](docs/VIDEO.md)
 - [Archil and MCP notes](docs/ARCHIL_NOTES.md)
 - [Hardening log, pre-hardening review & fixes](docs/HARDENING_LOG.md) (with current status per finding)
-- [Example task files](examples/) (use them with `--task-file`, including [examples/north-pole.md](examples/north-pole.md))
+- [Example task files](examples/) (use them with `--task-file`, including [examples/secret-santa.md](examples/secret-santa.md), [examples/todo-api.md](examples/todo-api.md), and [examples/north-pole.md](examples/north-pole.md))
 
 ## Why Elves exists
 
@@ -124,20 +132,23 @@ Elves uses Archil as both the execution boundary and the shared control plane. T
 
 ## Verified live runs
 
-8 end-to-end live Archil runs (1 pre-hardening baseline plus 7 Phase 5 runs covering Secret Santa, Todo REST API, and the 8-package North Pole workshop dashboard) completed with **8/8 `done`**, **0 merge conflicts**, **0 repair rounds**, and **`contained_dir_clean=true`** across every Codex run. Honest telemetry issues caught during earlier runs are noted directly in the table alongside the commits that fixed them:
+10 end-to-end live Archil runs (1 pre-hardening baseline plus 9 Phase 5 runs, culminating in Runs `#8–#10` via `elves bench` after enabling parallel cross-elf soft handoffs in Wave 1) completed with **10/10 `done`**, **0 merge conflicts**, **0 repair rounds**, and **`contained_dir_clean=true`** across every Codex run. Honest telemetry fixes discovered along the way are noted directly alongside each run:
 
-| Run | Job ID | Task | Team & spawn | Outcome | Total / Plan / Work | Conflicts / Repairs | Tests | QA checks | Ownership / Security | Archil est. | Notes |
+| Run | Job ID | Task | Team & spawn | Outcome | Total / Plan / Work | Conflicts / Repairs | Tests & Acceptance | QA checks | Ownership / Security | Archil est. | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Baseline | `20261210-0844Z-build-a-tiny-secret-santa-web` | Secret Santa | `claude:3` (`create`) | done | `380s / 287s / 63s` | `0 / 0` | `PASS` | — | `isolated` | ~$0.072 | Pre-medium effort & pre-fork baseline |
 | Phase 5 #1 | `20261210-1158Z-secret-santa-web-app-build-a-s` | `examples/secret-santa.md` | `claude:3` (`create`) | done | `226.4s / 42.6s / 123.8s` | `0 / 0` | `PASS` | `52/52` (0 findings) | `isolated` | — | Pre-merge `opus-judge` baseline |
-| Phase 5 #2 | `20261210-1202Z-north-pole-gift-workshop-track` | North Pole DAG | `claude:3,codex:3` (`create`) | done | `678.0s` | `0 / 0` | `PASS` | `152/152` | `contained_dir_clean=true` (7 runs) | — | Caught HTTP 429 false-positive & premerged commit count bugs; fixed in `67189b7` |
-| Phase 5 #3 | `20261210-1218Z-north-pole-gift-workshop-track` | North Pole DAG | `claude:3,codex:3` (`create`) | done | `677.1s / 90.1s / 480.6s` | `0 / 0` | `PASS` | `134/134` (1 minor non-blocking) | `contained_dir_clean=true` | — | Clean verification after `67189b7` |
-| Phase 5 #4 | `20261210-1320Z-secret-santa-web-app-build-a-s` | `examples/secret-santa.md` | `claude:3` (`fork`) | done | `814.0s / 24.5s / 717.6s` | `0 / 0` | `PASS` | `68/68` (0 findings) | `elf-3` clean (4 files) | `~$0.164` (`51.7` min) | First `fork`+`pull`+SVG+QR live run; surfaced Node 24 `ℹ` count parsing, wave-1 pre-merge ownership, and 4m inter-wave waits (fixed in `df9b1c6`, `2e45941`) |
-| **Phase 5 #5** | `20261210-1340Z-north-pole-workshop-dashboard` | `examples/north-pole.md` | `claude:3,codex:3` (`fork`) | done | `1912.9s / 47.9s / 1754.7s` | `0 / 0` | `56 passed · 0 failed · 0 skipped` | `143/143` (0 findings) | `8/8` branches clean; `contained_dir_clean=true` (5 runs) | `~$0.682` (`215.4` min) | All 8 packages built & verified; showcase [Markdown report](docs/demo-run/report.md) |
-| Phase 5 #6 | `20261210-1413Z-todo-rest-api-build-a-compact` | `examples/todo-api.md` | `claude:3` (`fork`) | done | `724.0s / 25.6s / 629.2s` | `0 / 0` | `28 passed · 0 failed · 0 skipped` | `104/104` (0 findings) | `3/3` branches clean | `~$0.145` (`45.8` min) | Live `GET/POST/PATCH/DELETE /api/todos` CRUD verified |
-| **Phase 5 #7** | `20261210-1426Z-secret-santa-web-app-build-a-s` | `examples/secret-santa.md` | `claude:2,codex:1` (`fork`) | done | `364.7s / 24.5s / 260.7s` | `0 / 0` | `24 passed · 0 failed · 0 skipped` | `68/68` (0 findings) | `3/3` branches clean; `contained_dir_clean=true` | `~$0.069` (`21.9` min) | Post-`2e45941` speedup: work 2.75x faster and cost 58% lower than Run #4 |
+| Phase 5 #2 | `20261210-1202Z-north-pole-gift-workshop-track` | North Pole DAG | `claude:3,codex:3` (`create`) | done | `678.0s` | `0 / 0` | `PASS` | `152/152` | `contained_dir_clean=true` | — | Surfaced HTTP 429 false-positive & premerged commit count bugs (fixed `67189b7`) |
+| Phase 5 #3 | `20261210-1218Z-north-pole-gift-workshop-track` | North Pole DAG | `claude:3,codex:3` (`create`) | done | `677.1s / 90.1s / 480.6s` | `0 / 0` | `PASS` | `134/134` (1 minor) | `contained_dir_clean=true` | — | Clean verification after `67189b7` |
+| Phase 5 #4 | `20261210-1320Z-secret-santa-web-app-build-a-s` | `examples/secret-santa.md` | `claude:3` (`fork`) | done | `814.0s / 24.5s / 717.6s` | `0 / 0` | `PASS` | `68/68` | `elf-3` clean | `~$0.164` (`51.7` min) | First `fork`+`pull`+SVG+QR run; surfaced `2e45941` idle wait |
+| Phase 5 #5 | `20261210-1340Z-north-pole-workshop-dashboard` | `examples/north-pole.md` | `claude:3,codex:3` (`fork`) | done | `1912.9s / 47.9s / 1754.7s` | `0 / 0` | `56 passed · 0 failed · 0 skipped` | `143/143` | `8/8` clean; `contained_dir_clean=true` | `~$0.682` (`215.4` min) | Sequential-wave baseline (4 waves) |
+| Phase 5 #6 | `20261210-1413Z-todo-rest-api-build-a-compact` | `examples/todo-api.md` | `claude:3` (`fork`) | done | `724.0s / 25.6s / 629.2s` | `0 / 0` | `28 passed · 0 failed · 0 skipped` | `104/104` | `3/3` clean | `~$0.145` (`45.8` min) | Sequential-wave Todo API baseline |
+| Phase 5 #7 | `20261210-1426Z-secret-santa-web-app-build-a-s` | `examples/secret-santa.md` | `claude:2,codex:1` (`fork`) | done | `364.7s / 24.5s / 260.7s` | `0 / 0` | `24 passed · 0 failed · 0 skipped` | `68/68` | `3/3` clean; `contained_dir_clean=true` | `~$0.069` (`21.9` min) | Post-`2e45941` speedup (2.75x vs #4) |
+| **Phase 5 #8** | `20261210-1611Z-secret-santa-web-app-build-a-s` | `examples/secret-santa.md` | `claude:2,codex:1` (`fork` 8.8s) | done | `300.7s / 32.6s / 188.3s` | `0 / 0` | `30/0/0` · **`11/11` HTTP** | `65/65` | `3/3` clean; `contained_dir_clean=true` | **`~$0.054`** (`17.0` min) | Wave 1 parallel soft handoffs (`cdb253d`); [Markdown report](docs/demo-run/report.md) |
+| **Phase 5 #9** | `20261210-1617Z-todo-rest-api-build-a-compact` | `examples/todo-api.md` | `claude:3` (`fork` 8.8s) | done | `238.2s / 31.0s / 133.3s` | `0 / 0` | `28/0/0` · **`16/16` HTTP** | `92/92` | `3/3` clean | **`~$0.041`** (`12.9` min) | 3.04x faster & 3.5x cheaper than #6 |
+| **Phase 5 #10** | `20261210-1622Z-north-pole-workshop-dashboard` | `examples/north-pole.md` | `claude:3,codex:3` (`fork` 8.8s) | done | `921.7s / 57.7s / 700.5s` | `0 / 0` | `51/0/0` · **`24/24` HTTP** | `138/138` | `8/8` clean; `contained_dir_clean=true` | **`~$0.312`** (`98.5` min) | 2.07x faster & 2.2x cheaper than #5 (3 waves, 22 commits); [Markdown report](docs/demo-run/north-pole-report.md) |
 
-Every job's exposed HTTP app, live dashboard (`/live.html`), `elves pull` bundle, `elves disk` tree, and 7-day Archil share link were verified on real Archil sandboxes, followed by `elves cleanup` leaving zero leftover sandboxes. In the initial baseline run (`20261210-0844Z-build-a-tiny-secret-santa-web`, Santa + 3 elves = 4 Archil sandboxes), wall clock was 380s (`plan 287s, parallel work 63s, integrate 5.5s, showtime 3s, report 7.3s`) with 0 merge conflicts, 0 repair rounds before `medium` default effort tuning, `sandbox.fork()`, and the inter-wave prompt fix. Temporary URLs are omitted from `README.md` because sandboxes expire after `--keep-alive`; see [docs/demo-run/report.md](docs/demo-run/report.md) for a permanent offline-readable trace and [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md) for sandbox and MCP latency measurements.
+See [docs/RESULTS.md](docs/RESULTS.md) and [docs/RESULTS.json](docs/RESULTS.json) for full machine-generated bench telemetry across Runs `#8–#10`. Every job's exposed HTTP app, live dashboard (`/live.html`), `elves pull` bundle, `elves disk` tree, and 7-day Archil share link were verified on real Archil sandboxes, followed by `elves cleanup` leaving zero leftover sandboxes. In the initial baseline run (`20261210-0844Z-build-a-tiny-secret-santa-web`, Santa + 3 elves = 4 Archil sandboxes), wall clock was 380s (`plan 287s, parallel work 63s, integrate 5.5s, showtime 3s, report 7.3s`) with 0 merge conflicts, 0 repair rounds before `medium` default effort tuning, `sandbox.fork()`, and parallel cross-elf soft handoffs. Temporary URLs are omitted from `README.md` because sandboxes expire after `--keep-alive`; see [docs/demo-run/report.md](docs/demo-run/report.md) and [docs/demo-run/north-pole-report.md](docs/demo-run/north-pole-report.md) for permanent offline-readable reports and [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md) for live fork spike and MCP latency measurements.
 
 The opt-in live Archil check `tests/test_live_mock.py` exercises the same end-to-end pipeline with mock elves, real sandboxes, the real disk, HTTP verification, and cleanup. The per-job mount contract it exercises is `SandboxMountSpec(disk=..., path="/workshop", subdirectory=f"jobs/{job_id}")`; the exact mount object is also asserted directly in the offline test suite.
 
@@ -229,25 +240,26 @@ uv run elves run --task-file examples/secret-santa.md --elves 3
 uv run elves run "Build a multi-service workshop dashboard" --team claude:3,codex:3 --allow-contained
 ```
 
-The command prints a numbered header per phase (`2/6 PLAN · 14s`) with short progress lines (plan, each wave, merge and tests, app URL), and ends with a summary box (values illustrative; interactive terminals also get a QR code of the app):
+The command prints a numbered header per phase (`2/6 PLAN · 10s`) with short progress lines (plan, fork timing, each wave, merge and tests, app URL), and ends with a summary box (example from live Run `#8`; interactive terminals also print a black-on-white QR code of the live app):
 
 ```text
-──────────── Elves run summary: 20261210-0844Z-build-a-tiny-secret-santa-web ────────────
- Status     done, tests passed (12 passed, 0 failed, 0 skipped)
- QA         round 1: 1 finding (@elf-2), repaired by Santa; round 2: passed (6 checks)
+─────── Elves run summary: 20261210-1611Z-secret-santa-web-app-build-a-s ───────
+ Status     done, tests passed (30 passed, 0 failed, 0 skipped)
+ QA         round 1: passed (65 checks)
  App        https://<app hostname>
  Dashboard  https://<dashboard hostname>/live.html
  Report     https://<seven-day share link>
- Time       6m 20s (380s)
- Phases     init 9s, plan 1m 41s, spawn 12s, work 3m 02s, integrate 38s, showtime 14s, report 4s
- Cost       ~$0.072 Archil compute estimate (22.8 sandbox-min; keep-alive adds up to ~$0.095)
- Stays up   about 30 min (app and dashboard), then Archil deletes it
-─────────────────────────────────────────────────────────────────────────────────────────
+ Time       5m 00s (301s)
+ Phases     init 10s, plan 32s, spawn 9s, work 3m 08s, integrate 8s, showtime 32s, report 9s
+ Cost       ~$0.054 Archil compute estimate (17.0 sandbox-min; keep-alive adds up to ~$0.006)
+ Stays up   about 2 min (app and dashboard), then Archil deletes it
+ Pull       uv run elves pull 20261210-1611Z-secret-santa-web-app-build-a-s
+────────────────────────────────────────────────────────────────────────────────
 ```
 
 Useful `run` options are `--elves <auto|1-19>` (default `auto`), `--team <spec>` (e.g. `claude:2,codex:2`, refusing disabled brains like `devin`/`pi` or contained brains unless `--allow-contained` is passed), `--santa claude`, `--allow-contained`, `--no-qa`, `--task-file <path>`, `--repo <git-url>`, `--timeout <seconds>` (default `1200`), `--keep-alive <minutes>` (default `30`; controls how long Santa's sandbox, the demo app, and the live dashboard stay up), and `--env-file <path>`.
 
-### Inspect, report, and clean up
+### Inspect, benchmark, safe hands, report, and clean up
 
 ```bash
 uv run elves jobs                         # list jobs on the workshop disk
@@ -258,6 +270,8 @@ uv run elves watch <job-id> --once        # print one dashboard frame (includes 
 uv run elves watch <job-id> --until-done  # refresh until the job reaches a terminal state
 uv run elves report <job-id>              # publish HTML and print a fresh seven-day link
 uv run elves report <job-id> --markdown   # print the Markdown report instead
+uv run elves bench [examples...]          # run example tasks with live HTTP acceptance checks -> docs/RESULTS.md
+uv run elves hands [prompt]               # interactive Claude Code with 1 Archil sandbox as its only hands
 uv run elves cleanup --job <job-id>       # delete sandboxes for one job
 uv run elves cleanup --yes                # delete every Elves sandbox without confirmation
 ```
@@ -311,7 +325,7 @@ uv run pytest -q
 uvx ruff@0.9.0 check .
 ```
 
-CI runs both (`pytest` with `PYTHONPATH=.`) on Ubuntu. The suite assumes POSIX file modes, symlinks, and path separators, so a few tests fail on Windows.
+CI runs both (`pytest` with `PYTHONPATH=.`) on Ubuntu. POSIX-only file permission and symlink tests are skipped automatically on Windows via `skipif`.
 
 Live Archil tests are opt-in and not part of the normal offline suite:
 

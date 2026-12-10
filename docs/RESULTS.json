@@ -1,0 +1,612 @@
+{
+  "version": 1,
+  "generated_at": "2026-12-10 16:39 UTC",
+  "command": "elves bench examples/secret-santa.md examples/todo-api.md examples/north-pole.md",
+  "totals": {
+    "jobs": 3,
+    "done": 3,
+    "ok": 3,
+    "tests": {
+      "passed": 109,
+      "failed": 0,
+      "skipped": 0
+    },
+    "acceptance": {
+      "passed": 51,
+      "total": 51
+    },
+    "merge_conflicts": 0,
+    "heal_rounds": 0,
+    "qa_bugs_found": 0,
+    "duration_seconds": 1460.6,
+    "cost_usd": 0.406322,
+    "keep_alive_cost_usd": 0.018999
+  },
+  "rows": [
+    {
+      "example": "secret-santa.md",
+      "title": "Secret Santa web app",
+      "example_path": "examples/secret-santa.md",
+      "job_id": "20261210-1611Z-secret-santa-web-app-build-a-s",
+      "status": "done",
+      "mode": "claude",
+      "team": {
+        "elf-1": "claude",
+        "elf-2": "claude",
+        "elf-3": "codex"
+      },
+      "elves": 3,
+      "step_timings": {
+        "init_s": 10.6,
+        "plan_s": 32.6,
+        "spawn_s": 9.4,
+        "work_s": 188.3,
+        "integrate_s": 8.7,
+        "showtime_s": 32.5,
+        "report_s": 9.3,
+        "total_s": 300.7
+      },
+      "duration_seconds": 300.7,
+      "tests_passed": true,
+      "test_counts": {
+        "passed": 30,
+        "failed": 0,
+        "skipped": 0,
+        "total": 30
+      },
+      "merge_conflicts": 0,
+      "heal_rounds": 0,
+      "qa": {
+        "ran": true,
+        "rounds": 1,
+        "found": 0,
+        "left": 0,
+        "passed": true,
+        "checks_run": 65
+      },
+      "acceptance": {
+        "source": "example",
+        "passed": 11,
+        "failed": 0,
+        "total": 11,
+        "results": [
+          {
+            "line": "GET  /api/health -> 200 json .status == \"ok\"",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i https://3000-agrgbohs4r5uxhvknvcand55my.prod-aws-us-east-1-green.archil.app/api/health",
+            "seconds": 0.789
+          },
+          {
+            "line": "GET  / -> 200 html",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i https://3000-agrgbohs4r5uxhvknvcand55my.prod-aws-us-east-1-green.archil.app/",
+            "seconds": 0.905
+          },
+          {
+            "line": "POST /api/draw {\"names\": [\"Ada\", \"Grace\", \"Linus\"]} -> 200 json .pairs | length == 3 .pairs[0].giver != .pairs[0].recipient .pairs[1].giver != .pairs[1].recipient .pairs[2].giver != .pairs[2].recipient",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbohs4r5uxhvknvcand55my.prod-aws-us-east-1-green.archil.app/api/draw -H 'Content-Type: application/json' --data-raw '{\"names\": [\"Ada\", \"Grace\", \"Linus\"]}'",
+            "seconds": 0.765
+          },
+          {
+            "line": "POST /api/draw {\"names\": [\" Ada \", \"Grace\", \"Linus\", \"Margaret\"]} -> 200 json .pairs | length == 4 body contains \"\\\"Ada\\\"\" body contains \"\\\"Margaret\\\"\"",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbohs4r5uxhvknvcand55my.prod-aws-us-east-1-green.archil.app/api/draw -H 'Content-Type: application/json' --data-raw '{\"names\": [\" Ada \", \"Grace\", \"Linus\", \"Margaret\"]}'",
+            "seconds": 0.804
+          },
+          {
+            "line": "POST /api/draw {\"names\": [\"Ada\", \"Grace\"]} -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbohs4r5uxhvknvcand55my.prod-aws-us-east-1-green.archil.app/api/draw -H 'Content-Type: application/json' --data-raw '{\"names\": [\"Ada\", \"Grace\"]}'",
+            "seconds": 0.793
+          },
+          {
+            "line": "POST /api/draw {\"names\": [\"Ada\", \"ada\", \"Linus\"]} -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbohs4r5uxhvknvcand55my.prod-aws-us-east-1-green.archil.app/api/draw -H 'Content-Type: application/json' --data-raw '{\"names\": [\"Ada\", \"ada\", \"Linus\"]}'",
+            "seconds": 0.792
+          },
+          {
+            "line": "POST /api/draw {\"names\": [\"Ada\", \"   \", \"Linus\", \"Grace\"]} -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbohs4r5uxhvknvcand55my.prod-aws-us-east-1-green.archil.app/api/draw -H 'Content-Type: application/json' --data-raw '{\"names\": [\"Ada\", \"   \", \"Linus\", \"Grace\"]}'",
+            "seconds": 0.781
+          },
+          {
+            "line": "POST /api/draw {\"names\": [\"N1\", \"N2\", \"N3\", \"N4\", \"N5\", \"N6\", \"N7\", \"N8\", \"N9\", \"N10\", \"N11\", \"N12\", \"N13\", \"N14\", \"N15\", \"N16\", \"N17\", \"N18\", \"N19\", \"N20\", \"N21\"]} -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbohs4r5uxhvknvcand55my.prod-aws-us-east-1-green.archil.app/api/draw -H 'Content-Type: application/json' --data-raw '{\"names\": [\"N1\", \"N2\", \"N3\", \"N4\", \"N5\", \"N6\", \"N7\", \"N8\", \"N9\", \"N10\", \"N11\", \"N12\", \"N13\", \"N14\", \"N15\", \"N16\", \"N17\", \"N18\", \"N19\", \"N20\", \"N21\"]}'",
+            "seconds": 0.79
+          },
+          {
+            "line": "POST /api/draw {\"names\": \"Ada, Grace, Linus\"} -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbohs4r5uxhvknvcand55my.prod-aws-us-east-1-green.archil.app/api/draw -H 'Content-Type: application/json' --data-raw '{\"names\": \"Ada, Grace, Linus\"}'",
+            "seconds": 0.797
+          },
+          {
+            "line": "POST /api/draw {\"names\": -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbohs4r5uxhvknvcand55my.prod-aws-us-east-1-green.archil.app/api/draw -H 'Content-Type: application/json' --data-raw '{\"names\":'",
+            "seconds": 0.798
+          },
+          {
+            "line": "GET  /api/nope -> 404 json .error",
+            "ok": true,
+            "status": 404,
+            "detail": "",
+            "curl": "curl -sS -i https://3000-agrgbohs4r5uxhvknvcand55my.prod-aws-us-east-1-green.archil.app/api/nope",
+            "seconds": 0.794
+          }
+        ]
+      },
+      "app_url": "https://3000-agrgbohs4r5uxhvknvcand55my.prod-aws-us-east-1-green.archil.app",
+      "dashboard_url": "https://8080-agrgbohs4r5uxhvknvcand55my.prod-aws-us-east-1-green.archil.app/live.html",
+      "report_url": "https://control.green.us-east-1.aws.prod.archil.com/api/shared/eyJkIjoiZnMtMDAwMDAwMDAwMDI5MDc5ZiIsImsiOiJqb2JzLzIwMjYxMjEwLTE2MTFaLXNlY3JldC1zYW50YS13ZWItYXBwLWJ1aWxkLWEtcy9yZXN1bHQvcmVwb3J0Lmh0bWwiLCJlIjoxNzk3NTI0MTYxfQ.MIGHAkIB4QRZsYTW8RGUxmkXQX5dPq5t_fNpy4d6-9Shj03NWJgZNXfT8Q95_E6s9tSD5qpKcUqSwL9MhLGx8V7oSfO6ejsCQW2vbeb2H9Ha_-EFmRyLTgZ0qe6DKQ0vSFSPSj6gYGwuAS3qZ-cqTPQwMhDDVjtsHkjTvyehMoF-PArGP_zNQcJJ",
+      "cost_usd": 0.053713,
+      "keep_alive_cost_usd": 0.006333,
+      "sandbox_minutes": 16.96,
+      "error": null,
+      "ok": true
+    },
+    {
+      "example": "todo-api.md",
+      "title": "Todo REST API",
+      "example_path": "examples/todo-api.md",
+      "job_id": "20261210-1617Z-todo-rest-api-build-a-compact",
+      "status": "done",
+      "mode": "claude",
+      "team": {
+        "elf-1": "claude",
+        "elf-2": "claude",
+        "elf-3": "claude"
+      },
+      "elves": 3,
+      "step_timings": {
+        "init_s": 10.6,
+        "plan_s": 31.0,
+        "spawn_s": 9.3,
+        "work_s": 133.3,
+        "integrate_s": 8.2,
+        "showtime_s": 31.1,
+        "report_s": 9.4,
+        "total_s": 238.2
+      },
+      "duration_seconds": 238.2,
+      "tests_passed": true,
+      "test_counts": {
+        "passed": 28,
+        "failed": 0,
+        "skipped": 0,
+        "total": 28
+      },
+      "merge_conflicts": 0,
+      "heal_rounds": 0,
+      "qa": {
+        "ran": true,
+        "rounds": 1,
+        "found": 0,
+        "left": 0,
+        "passed": true,
+        "checks_run": 92
+      },
+      "acceptance": {
+        "source": "example",
+        "passed": 16,
+        "failed": 0,
+        "total": 16,
+        "results": [
+          {
+            "line": "GET    /api/health -> 200 header content-type == \"application/json; charset=utf-8\" .status == \"ok\"",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/health",
+            "seconds": 0.781
+          },
+          {
+            "line": "POST   /api/todos {\"title\": \"  buy wrapping paper $RUN  \"} -> 201 json .todo.title == \"buy wrapping paper $RUN\" .todo.done == false .todo.createdAt matches \"^[0-9]{4}-[0-9]{2}-[0-9]{2}T\" .todo.id as $id",
+            "ok": true,
+            "status": 201,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/todos -H 'Content-Type: application/json' --data-raw '{\"title\": \"  buy wrapping paper a75ea307  \"}'",
+            "seconds": 0.76
+          },
+          {
+            "line": "GET    /api/todos/$id -> 200 json .todo.id == $id .todo.title == \"buy wrapping paper $RUN\"",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/todos/10",
+            "seconds": 0.804
+          },
+          {
+            "line": "GET    /api/todos?done=false -> 200 json .todos | length >= 1",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i 'https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/todos?done=false'",
+            "seconds": 0.761
+          },
+          {
+            "line": "PATCH  /api/todos/$id {\"done\": true} -> 200 json .todo.done == true .todo.title == \"buy wrapping paper $RUN\"",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i -X PATCH https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/todos/10 -H 'Content-Type: application/json' --data-raw '{\"done\": true}'",
+            "seconds": 0.768
+          },
+          {
+            "line": "GET    /api/todos/$id -> 200 json .todo.done == true",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/todos/10",
+            "seconds": 0.802
+          },
+          {
+            "line": "GET    /api/todos?done=true -> 200 json .todos | length >= 1",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i 'https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/todos?done=true'",
+            "seconds": 0.801
+          },
+          {
+            "line": "GET    /api/todos?done=maybe -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i 'https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/todos?done=maybe'",
+            "seconds": 0.795
+          },
+          {
+            "line": "PATCH  /api/todos/$id {} -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i -X PATCH https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/todos/10 -H 'Content-Type: application/json' --data-raw '{}'",
+            "seconds": 0.827
+          },
+          {
+            "line": "PATCH  /api/todos/$id {\"done\": \"yes\"} -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i -X PATCH https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/todos/10 -H 'Content-Type: application/json' --data-raw '{\"done\": \"yes\"}'",
+            "seconds": 0.798
+          },
+          {
+            "line": "POST   /api/todos {\"title\": \"   \"} -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/todos -H 'Content-Type: application/json' --data-raw '{\"title\": \"   \"}'",
+            "seconds": 0.782
+          },
+          {
+            "line": "POST   /api/todos {\"title\": -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/todos -H 'Content-Type: application/json' --data-raw '{\"title\":'",
+            "seconds": 0.779
+          },
+          {
+            "line": "DELETE /api/todos/$id -> 204",
+            "ok": true,
+            "status": 204,
+            "detail": "",
+            "curl": "curl -sS -i -X DELETE https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/todos/10",
+            "seconds": 0.803
+          },
+          {
+            "line": "GET    /api/todos/$id -> 404 json .error",
+            "ok": true,
+            "status": 404,
+            "detail": "",
+            "curl": "curl -sS -i https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/todos/10",
+            "seconds": 0.763
+          },
+          {
+            "line": "DELETE /api/todos/$id -> 404 json .error",
+            "ok": true,
+            "status": 404,
+            "detail": "",
+            "curl": "curl -sS -i -X DELETE https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/todos/10",
+            "seconds": 0.77
+          },
+          {
+            "line": "GET    /api/nope -> 404 json .error",
+            "ok": true,
+            "status": 404,
+            "detail": "",
+            "curl": "curl -sS -i https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/api/nope",
+            "seconds": 0.759
+          }
+        ]
+      },
+      "app_url": "https://3000-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app",
+      "dashboard_url": "https://8080-agrgbpvxerzbtafg6qh3dpahne.prod-aws-us-east-1-green.archil.app/live.html",
+      "report_url": "https://control.green.us-east-1.aws.prod.archil.com/api/shared/eyJkIjoiZnMtMDAwMDAwMDAwMDI5MDc5ZiIsImsiOiJqb2JzLzIwMjYxMjEwLTE2MTdaLXRvZG8tcmVzdC1hcGktYnVpbGQtYS1jb21wYWN0L3Jlc3VsdC9yZXBvcnQuaHRtbCIsImUiOjE3OTc1MjQ0Nzd9.MIGIAkIBurapaf28E78umqj2RnStoBQm3raBs_7nYvZa0MBYjaabIqDH4deth7BgIe441u9B7s57sGX3FpQrTwLu8ReBh8QCQgDOPVupy25eO25jyvryMcr8OKcSZvdjGDkXiigWzZwF3PqbLI4LFpr0HTouc2l8Pp6Nz5EhUPcitP2XaMM8-hIFfg",
+      "cost_usd": 0.040782,
+      "keep_alive_cost_usd": 0.006333,
+      "sandbox_minutes": 12.88,
+      "error": null,
+      "ok": true
+    },
+    {
+      "example": "north-pole.md",
+      "title": "North Pole workshop dashboard",
+      "example_path": "examples/north-pole.md",
+      "job_id": "20261210-1622Z-north-pole-workshop-dashboard",
+      "status": "done",
+      "mode": "claude",
+      "team": {
+        "elf-1": "claude",
+        "elf-2": "claude",
+        "elf-3": "claude",
+        "elf-4": "codex",
+        "elf-5": "codex",
+        "elf-6": "codex"
+      },
+      "elves": 6,
+      "step_timings": {
+        "init_s": 10.8,
+        "plan_s": 57.7,
+        "spawn_s": 10.0,
+        "work_s": 700.5,
+        "integrate_s": 11.4,
+        "showtime_s": 103.9,
+        "report_s": 14.2,
+        "total_s": 921.7
+      },
+      "duration_seconds": 921.7,
+      "tests_passed": true,
+      "test_counts": {
+        "passed": 51,
+        "failed": 0,
+        "skipped": 0,
+        "total": 51
+      },
+      "merge_conflicts": 0,
+      "heal_rounds": 0,
+      "qa": {
+        "ran": true,
+        "rounds": 1,
+        "found": 0,
+        "left": 0,
+        "passed": true,
+        "checks_run": 138
+      },
+      "acceptance": {
+        "source": "example",
+        "passed": 24,
+        "failed": 0,
+        "total": 24,
+        "results": [
+          {
+            "line": "GET   /api/health -> 200 json .status == \"ok\"",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/health",
+            "seconds": 0.813
+          },
+          {
+            "line": "GET   / -> 200 html",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/",
+            "seconds": 0.772
+          },
+          {
+            "line": "GET   /api/children -> 200 json .children | length >= 10",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/children",
+            "seconds": 0.752
+          },
+          {
+            "line": "POST  /api/children {\"name\": \"  Ada $RUN \", \"country\": \"Japan\", \"utcOffset\": 9, \"niceScore\": 82} -> 201 json .child.name == \"Ada $RUN\" .child.niceScore == 82 .child.id as $child",
+            "ok": true,
+            "status": 201,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/children -H 'Content-Type: application/json' --data-raw '{\"name\": \"  Ada 502b891b \", \"country\": \"Japan\", \"utcOffset\": 9, \"niceScore\": 82}'",
+            "seconds": 0.751
+          },
+          {
+            "line": "GET   /api/children?nice=true -> 200 json .children | length >= 1",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i 'https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/children?nice=true'",
+            "seconds": 0.792
+          },
+          {
+            "line": "GET   /api/children?nice=maybe -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i 'https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/children?nice=maybe'",
+            "seconds": 0.775
+          },
+          {
+            "line": "POST  /api/children {\"name\": \"Bob\", \"country\": \"Peru\", \"utcOffset\": 15, \"niceScore\": 50} -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/children -H 'Content-Type: application/json' --data-raw '{\"name\": \"Bob\", \"country\": \"Peru\", \"utcOffset\": 15, \"niceScore\": 50}'",
+            "seconds": 0.797
+          },
+          {
+            "line": "PATCH /api/children/$child {\"niceScore\": 64} -> 200 json .child.id == $child .child.niceScore == 64",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i -X PATCH https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/children/c23 -H 'Content-Type: application/json' --data-raw '{\"niceScore\": 64}'",
+            "seconds": 0.764
+          },
+          {
+            "line": "PATCH /api/children/$child {\"niceScore\": 101} -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i -X PATCH https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/children/c23 -H 'Content-Type: application/json' --data-raw '{\"niceScore\": 101}'",
+            "seconds": 0.824
+          },
+          {
+            "line": "PATCH /api/children/no-such-child {\"niceScore\": 64} -> 404 json .error",
+            "ok": true,
+            "status": 404,
+            "detail": "",
+            "curl": "curl -sS -i -X PATCH https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/children/no-such-child -H 'Content-Type: application/json' --data-raw '{\"niceScore\": 64}'",
+            "seconds": 0.776
+          },
+          {
+            "line": "POST  /api/gifts {\"childId\": \"$child\", \"toy\": \"wooden train\", \"weightKg\": 2.5} -> 201 json .gift.childId == $child .gift.status == \"queued\" .gift.id as $gift",
+            "ok": true,
+            "status": 201,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/gifts -H 'Content-Type: application/json' --data-raw '{\"childId\": \"c23\", \"toy\": \"wooden train\", \"weightKg\": 2.5}'",
+            "seconds": 0.768
+          },
+          {
+            "line": "POST  /api/gifts {\"childId\": \"no-such-child\", \"toy\": \"kite\", \"weightKg\": 1} -> 404 json .error",
+            "ok": true,
+            "status": 404,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/gifts -H 'Content-Type: application/json' --data-raw '{\"childId\": \"no-such-child\", \"toy\": \"kite\", \"weightKg\": 1}'",
+            "seconds": 0.796
+          },
+          {
+            "line": "POST  /api/gifts {\"childId\": \"$child\", \"toy\": \"anvil\", \"weightKg\": 51} -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/gifts -H 'Content-Type: application/json' --data-raw '{\"childId\": \"c23\", \"toy\": \"anvil\", \"weightKg\": 51}'",
+            "seconds": 0.773
+          },
+          {
+            "line": "POST  /api/gifts/$gift/advance -> 200 json .gift.status == \"building\"",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/gifts/g25/advance",
+            "seconds": 0.77
+          },
+          {
+            "line": "POST  /api/gifts/$gift/advance -> 200 json .gift.status == \"wrapped\"",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/gifts/g25/advance",
+            "seconds": 0.758
+          },
+          {
+            "line": "GET   /api/sleigh?capacityKg=300 -> 200 json .capacityKg == 300 .trips | length >= 1 .trips[0].number == 1 .waiting.notWrapped .waiting.naughty body contains \"\\\"$gift\\\"\"",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i 'https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/sleigh?capacityKg=300'",
+            "seconds": 0.79
+          },
+          {
+            "line": "GET   /api/sleigh?capacityKg=10 -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i 'https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/sleigh?capacityKg=10'",
+            "seconds": 0.773
+          },
+          {
+            "line": "POST  /api/gifts/$gift/advance -> 200 json .gift.status == \"loaded\"",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/gifts/g25/advance",
+            "seconds": 0.788
+          },
+          {
+            "line": "POST  /api/gifts/$gift/advance -> 409 json .error",
+            "ok": true,
+            "status": 409,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/gifts/g25/advance",
+            "seconds": 0.767
+          },
+          {
+            "line": "POST  /api/gifts/no-such-gift/advance -> 404 json .error",
+            "ok": true,
+            "status": 404,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/gifts/no-such-gift/advance",
+            "seconds": 0.788
+          },
+          {
+            "line": "GET   /api/gifts?status=loaded -> 200 json .gifts | length >= 1",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i 'https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/gifts?status=loaded'",
+            "seconds": 0.785
+          },
+          {
+            "line": "GET   /api/stats -> 200 json .children >= 11 .gifts.loaded >= 1 .readyPercent >= 0 .readyPercent <= 100 .sleighTrips >= 0",
+            "ok": true,
+            "status": 200,
+            "detail": "",
+            "curl": "curl -sS -i https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/stats",
+            "seconds": 0.778
+          },
+          {
+            "line": "POST  /api/children {\"name\": -> 400 json .error",
+            "ok": true,
+            "status": 400,
+            "detail": "",
+            "curl": "curl -sS -i -X POST https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/children -H 'Content-Type: application/json' --data-raw '{\"name\":'",
+            "seconds": 0.749
+          },
+          {
+            "line": "GET   /api/nope -> 404 json .error",
+            "ok": true,
+            "status": 404,
+            "detail": "",
+            "curl": "curl -sS -i https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/api/nope",
+            "seconds": 0.772
+          }
+        ]
+      },
+      "app_url": "https://3000-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app",
+      "dashboard_url": "https://8080-agrgbq3eijzu3apkc3eonzu3o4.prod-aws-us-east-1-green.archil.app/live.html",
+      "report_url": "https://control.green.us-east-1.aws.prod.archil.com/api/shared/eyJkIjoiZnMtMDAwMDAwMDAwMDI5MDc5ZiIsImsiOiJqb2JzLzIwMjYxMjEwLTE2MjJaLW5vcnRoLXBvbGUtd29ya3Nob3AtZGFzaGJvYXJkL3Jlc3VsdC9yZXBvcnQuaHRtbCIsImUiOjE3OTc1MjU0Njd9.MIGIAkIBMVuFBE654FvUJwYnlrYUMbIZvJsR4KfpYMJSeH4d8M3I3CinPN_i6jzK_SlbKgFsyU6uyC72mQs-jXKJSmpBlmcCQgHwJHg8pq603JkSmwbwIKENvTvLS8VIDd1ZrRRGXkTXLT9cmnTuhnZda5OSna984sfrNNXiBekUw5gJtc_XL0lVdg",
+      "cost_usd": 0.311827,
+      "keep_alive_cost_usd": 0.006333,
+      "sandbox_minutes": 98.47,
+      "error": null,
+      "ok": true
+    }
+  ]
+}
