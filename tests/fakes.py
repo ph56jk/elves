@@ -2,7 +2,9 @@
 
 The second half of this module is the offline end-to-end harness used by ``tests/test_e2e_*.py``: ``FakeArchil``
 (stateful sandboxes with a small POSIX shell, an in-memory git, fork, background processes, ``expose_port`` and a
-shared disk with share links). Nothing there touches the network or the laptop's shell.
+shared disk with share links) and ``FakeClaude`` (the ``claude`` CLI, answering planning and QA calls and running
+scripted brains that drive the real MCP bridge tools). Nothing there touches the network, the laptop's shell or a
+real model.
 """
 
 from __future__ import annotations
@@ -16,9 +18,13 @@ import io
 import itertools
 import json
 import posixpath
+import queue
 import re
+import signal
+import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 from dataclasses import dataclass, field
@@ -2476,3 +2482,868 @@ class FakeArchil:
         if status >= 400:
             raise urllib.error.HTTPError(url, status, "error", {}, io.BytesIO(body))
         return _HTTPResponse(status, body, ctype)
+
+
+# =====================================================================================================================
+# Offline end-to-end harness, part 4: the `claude` CLI and its scripted brains
+# =====================================================================================================================
+
+
+class BrainKilled(BaseException):
+    """Raised inside a scripted brain once the runner terminated or killed its process."""
+
+
+class ScriptError(Exception):
+    """A scripted brain saw something it did not expect (recorded as a harness error)."""
+
+
+class _LinePipe:
+    """The stdout of a fake brain process: iterating yields lines until the brain closes it."""
+
+    def __init__(self) -> None:
+        self._q: queue.Queue[str | None] = queue.Queue()
+        self.reading = threading.Event()  # set once the runner reads (a real process starts slower than that)
+
+    def write(self, line: str) -> None:
+        self._q.put(line)
+
+    def close(self) -> None:
+        self._q.put(None)
+
+    def __iter__(self):
+        self.reading.set()
+        while True:
+            line = self._q.get()
+            if line is None:
+                return
+            yield line
+
+
+class FakeBrainProcess:
+    """What ``subprocess.Popen(["claude", ...])`` returns: a scripted brain running in a thread."""
+
+    def __init__(self, claude: FakeClaude, args: list[str], session: BrainSession, script) -> None:
+        self.claude = claude
+        self.args = args
+        self.session = session
+        self.script = script
+        self.stdout = _LinePipe()
+        self.returncode: int | None = None
+        self.killed = threading.Event()
+        self.signals: list[str] = []
+        self._done = threading.Event()
+        self.pid = 40000 + len(claude.processes)
+        self.thread = threading.Thread(target=self._main, name=f"fake-brain-{session.agent}", daemon=True)
+
+    def _main(self) -> None:
+        code = 1
+        try:
+            # A real brain boots for seconds; 10 ms keeps the in-process bridge's chat timestamps (wall clock)
+            # apart from the orchestrator's own Santa posts, as real process latencies always do.
+            booted = time.monotonic() + 0.01
+            while not self.stdout.reading.is_set() or time.monotonic() < booted:
+                if self.killed.wait(0.002):
+                    raise BrainKilled()
+            code = int(self.script(self.session) or 0)
+        except BrainKilled:
+            code = -15
+        except ScriptError as exc:
+            self.claude.world.harness_error(f"{self.session.agent}: {exc}")
+            self.session.emit({"type": "result", "subtype": "error", "is_error": True, "result": str(exc)})
+            code = 1
+        except BaseException as exc:  # a bug in the harness itself must fail the test, not hang it
+            self.claude.world.harness_error(f"{self.session.agent} brain script crashed: {type(exc).__name__}: {exc}")
+            code = 1
+        finally:
+            time.sleep(0.005)  # exiting takes a real process a few ms (its last chat line and Santa's next never
+            if self.killed.is_set():  # share a millisecond, and so a chat key)
+                code = -15
+            self.returncode = code
+            self.stdout.close()
+            self._done.set()
+
+    def poll(self) -> int | None:
+        return self.returncode if self._done.is_set() else None
+
+    def terminate(self) -> None:
+        self.signals.append("SIGTERM")
+        self.killed.set()
+
+    def kill(self) -> None:
+        self.signals.append("SIGKILL")
+        self.killed.set()
+
+    def wait(self, timeout: float | None = None) -> int | None:
+        if not self._done.wait(timeout):
+            raise subprocess.TimeoutExpired(self.args, timeout)
+        return self.returncode
+
+
+class BrainSession:
+    """One scripted brain's view of the world: the real ``BridgeCore`` (its MCP tools) plus stream-json output."""
+
+    def __init__(self, claude: FakeClaude, *, kind: str, prompt: str, bridge: dict[str, str], attempt: int) -> None:
+        from elves.bridge import BridgeCore
+
+        self.claude = claude
+        self.world = claude.world
+        self.kind = kind  # "elf", "santa", "qa"
+        self.prompt = prompt
+        self.attempt = attempt  # 1-based invocation count for this agent
+        self.agent = bridge["agent"]
+        self.job_id = bridge["job"]
+        self.bridge = bridge
+        self.box = self.world.find(bridge["sandbox"])
+        if self.box is None:
+            raise ScriptError(f"--sandbox {bridge['sandbox']} is not a sandbox of this account")
+        team = [m for m in bridge.get("team", "").split(",") if m] or None
+        self.core = BridgeCore(self.box, self.world.disk, self.job_id, self.agent, bridge["cwd"], team=team)
+        self.proc: FakeBrainProcess | None = None
+        self.transcript: list[tuple[str, dict, str]] = []
+        self.lines: list[str] = []
+        self.tool_calls = 0
+
+    @property
+    def killed(self) -> bool:
+        return self.proc is not None and self.proc.killed.is_set()
+
+    def check(self) -> None:
+        if self.killed:
+            raise BrainKilled()
+
+    def emit(self, event: dict) -> None:
+        line = json.dumps(event)
+        self.lines.append(line)
+        if self.proc is not None:
+            self.proc.stdout.write(line + "\n")
+
+    def say(self, text: str) -> None:
+        self.emit({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+
+    def tool(self, name: str, **args) -> str:
+        self.check()
+        self.tool_calls += 1
+        use_id = f"toolu_{self.agent}_{self.tool_calls}"
+        self.emit({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": use_id, "name": f"mcp__elves__{name}", "input": args}]}})
+        out = getattr(self.core, name)(**args)
+        self.transcript.append((name, args, out))
+        self.emit({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": use_id, "content": out[:4000]}]}})
+        self.check()
+        return out
+
+    def ok(self, name: str, **args) -> str:
+        out = self.tool(name, **args)
+        if out.startswith("ERROR:"):
+            raise ScriptError(f"{name}({_short(args)}) failed: {out[:400]}")
+        return out
+
+    def bash(self, command: str, *, expect: int | None = 0) -> tuple[int, str]:
+        out = self.tool("bash", command=command)
+        m = re.match(r"exit_code: (-?\d+)", out)
+        if not m:
+            raise ScriptError(f"bash({command[:80]!r}) returned no exit code: {out[:300]}")
+        code = int(m.group(1))
+        stdout = out.split("--- stdout ---\n", 1)[1].split("\n--- stderr ---\n", 1)[0] if "--- stdout ---\n" in out else ""
+        if expect is not None and code != expect:
+            raise ScriptError(f"bash({command[:120]!r}) exited {code}, expected {expect}: {out[-600:]}")
+        return code, stdout
+
+    def read(self, path: str) -> str:
+        out = self.ok("read_file", path=path)
+        if out.startswith("(empty:"):
+            return ""
+        return "".join(line.split("\t", 1)[1] + "\n" if "\t" in line else "\n" for line in out.split("\n"))
+
+    def idle(self, seconds: float) -> None:
+        """Think without calling tools (or wait to be killed)."""
+        if self.proc is not None and self.proc.killed.wait(seconds):
+            raise BrainKilled()
+
+    def finish(self, text: str, *, is_error: bool = False) -> int:
+        self.emit({"type": "result", "subtype": "error" if is_error else "success", "is_error": is_error,
+                   "result": text, "num_turns": self.tool_calls + 1})
+        return 1 if is_error else 0
+
+
+def _short(args: dict) -> str:
+    return ", ".join(f"{k}={str(v)[:40]!r}" for k, v in args.items())
+
+
+_SECRET_ENV = re.compile(r"^(ANTHROPIC_|ARCHIL_|CLAUDE_CODE_OAUTH|AWS_|OPENAI_)")
+
+
+def _flag(argv: list[str], name: str) -> str | None:
+    return argv[argv.index(name) + 1] if name in argv and argv.index(name) + 1 < len(argv) else None
+
+
+class FakeClaude:
+    """Stands in for the ``claude`` CLI: ``subprocess.run`` (auth, planner, QA) and ``subprocess.Popen`` (brains).
+
+    Install it with ``install(monkeypatch)``: it replaces ``subprocess`` inside ``elves.brain_runner``,
+    ``elves.santa`` and ``elves.orchestrator`` (the real module everywhere else), so the real planning,
+    brain-runner, heal and QA code runs. Every call is checked for the isolation flags Elves promises.
+    """
+
+    PIPE = subprocess.PIPE
+    STDOUT = subprocess.STDOUT
+    DEVNULL = subprocess.DEVNULL
+    TimeoutExpired = subprocess.TimeoutExpired
+    SubprocessError = subprocess.SubprocessError
+    CalledProcessError = subprocess.CalledProcessError
+    CompletedProcess = subprocess.CompletedProcess
+
+    def __init__(self, world: FakeArchil, scenario: WishListScenario) -> None:
+        self.world = world
+        self.scenario = scenario
+        self.calls: list[tuple[str, str]] = []  # (kind, agent)
+        self.processes: list[FakeBrainProcess] = []
+        self.sessions: list[BrainSession] = []
+        self.attempts: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def install(self, monkeypatch) -> FakeClaude:
+        import elves.bridge
+        import elves.brain_runner
+        import elves.orchestrator
+        import elves.santa
+
+        for module in (elves.brain_runner, elves.santa, elves.orchestrator):
+            monkeypatch.setattr(module, "subprocess", self)
+        monkeypatch.setattr(elves.bridge, "CHAT_POLL_SECONDS", 0.02)
+        return self
+
+    def _attempt(self, agent: str) -> int:
+        with self._lock:
+            self.attempts[agent] = self.attempts.get(agent, 0) + 1
+            return self.attempts[agent]
+
+    # ------------------------------------------------------------------------------------------ checks
+    def _check_common(self, argv: list[str], env: dict | None, what: str) -> None:
+        if argv[:1] != ["claude"]:
+            self.world.violation(f"{what}: unexpected program {argv[:1]}")
+        if "--bare" in argv:
+            self.world.violation(f"{what}: --bare drops the claude.ai login")
+        if _flag(argv, "--tools") != "":
+            self.world.violation(f"{what}: built-in tools are not disabled (--tools '')")
+        if "--strict-mcp-config" not in argv:
+            self.world.violation(f"{what}: missing --strict-mcp-config")
+        if env is None:
+            self.world.violation(f"{what}: inherits the full environment")
+        else:
+            leaked = sorted(k for k in env if _SECRET_ENV.match(k))
+            if leaked:
+                self.world.violation(f"{what}: environment leaks {leaked}")
+
+    def _bridge(self, argv: list[str], what: str) -> dict[str, str]:
+        path = _flag(argv, "--mcp-config")
+        try:
+            config = json.loads(Path(path).read_text(encoding="utf-8"))
+            server = config["mcpServers"]["elves"]
+            args = list(server["args"])
+        except (OSError, TypeError, ValueError, KeyError) as exc:
+            raise ScriptError(f"{what}: unreadable --mcp-config {path}: {exc}") from None
+        if set(config["mcpServers"]) != {"elves"} or args[:1] != ["bridge"]:
+            self.world.violation(f"{what}: MCP config is not just the elves bridge: {config}")
+        if _flag(argv, "--allowedTools") != "mcp__elves__*":
+            self.world.violation(f"{what}: --allowedTools is not limited to mcp__elves__*")
+        bridge = {k[2:]: v for k, v in zip(args[1::2], args[2::2]) if k.startswith("--")}
+        env_file = bridge.get("env-file")
+        if env_file and "ELVES_DISK_ID=" not in Path(env_file).read_text(encoding="utf-8"):
+            self.world.violation(f"{what}: the bridge env file {env_file} does not carry ELVES_DISK_ID")
+        return bridge
+
+    # ----------------------------------------------------------------------------------------- run()
+    def run(self, argv, **kwargs):
+        argv = list(argv)
+        if argv == ["claude", "auth", "status"]:
+            out = json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"})
+            return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+        schema = json.loads(_flag(argv, "--json-schema") or "{}").get("properties", {})
+        prompt = _flag(argv, "-p") or ""
+        if "tasks" in schema:
+            self._check_common(argv, kwargs.get("env"), "planner")
+            mcp = _flag(argv, "--mcp-config")
+            if "--allowedTools" in argv or not mcp or json.loads(Path(mcp).read_text("utf-8")) != {"mcpServers": {}}:
+                self.world.violation("planner: the planning call must get no MCP servers and no tools")
+            attempt = self._attempt("planner")
+            self.calls.append(("plan", "santa"))
+            out = self.scenario.plan(self, prompt, attempt)
+            return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+        if "passed" in schema:
+            self._check_common(argv, kwargs.get("env"), "qa")
+            bridge = self._bridge(argv, "qa")
+            attempt = self._attempt(bridge["agent"])
+            self.calls.append(("qa", bridge["agent"]))
+            session = BrainSession(self, kind="qa", prompt=prompt, bridge=bridge, attempt=attempt)
+            self.sessions.append(session)
+            out = self.scenario.qa(session)
+            return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+        self.world.violation(f"unexpected claude invocation: {argv[:4]}")
+        return subprocess.CompletedProcess(argv, 2, stdout="", stderr="error: unknown invocation")
+
+    # --------------------------------------------------------------------------------------- Popen()
+    def Popen(self, argv, **kwargs):  # noqa: N802 - mirrors subprocess.Popen
+        argv = list(argv)
+        prompt = _flag(argv, "-p") or ""
+        self._check_common(argv, kwargs.get("env"), "brain")
+        if _flag(argv, "--output-format") != "stream-json" or "--verbose" not in argv:
+            self.world.violation("brain: not started with --output-format stream-json --verbose")
+        bridge = self._bridge(argv, "brain")
+        kind = "santa" if bridge["agent"] == "santa" else "elf"
+        attempt = self._attempt(bridge["agent"])
+        self.calls.append((kind, bridge["agent"]))
+        session = BrainSession(self, kind=kind, prompt=prompt, bridge=bridge, attempt=attempt)
+        script = self.scenario.brain_script(session)
+        proc = FakeBrainProcess(self, argv, session, script)
+        session.proc = proc
+        with self._lock:
+            self.processes.append(proc)
+            self.sessions.append(session)
+        proc.thread.start()
+        if self.scenario.fault(bridge["agent"], attempt) == "ctrl_c_on_start":
+            ctrl_c_after_return()  # Ctrl+C just as the brain starts: delivered right after Popen returns
+        return proc
+
+    def running(self) -> list[FakeBrainProcess]:
+        return [p for p in self.processes if p.poll() is None]
+
+
+# ----------------------------------------------------------------------------------------------- the scenario
+_WISH_CONTRACT = """# CONTRACT: Holiday wish list
+
+Data: a wish is {"id": number, "text": string}.
+- src/store.js (elf-1) exports addWish(text) -> wish and listWishes() -> wish[] (in memory).
+- package.json (elf-1): "start": "node server.js", "test": "node --test tests/*.test.js".
+HTTP (server.js and src/api.js, elf-2; port process.env.PORT || 3000):
+- GET /health -> 200 "ok"
+- GET /api/wishes -> 200 JSON array of wishes
+- POST /api/wishes with JSON {"text"} -> 201 with the new wish; 400 {"error"} when text is missing or empty
+UI (public/, elf-3): GET / serves public/index.html, which loads public/app.js to list and add wishes.
+"""
+
+WISH_FILES = {
+    "package.json": json.dumps({
+        "name": "wish-list", "version": "1.0.0", "private": True,
+        "scripts": {"start": "node server.js", "test": "node --test tests/*.test.js"},
+    }, indent=2) + "\n",
+    "src/store.js": (
+        "const wishes = [];\nlet nextId = 1;\n\n"
+        "function addWish(text) {\n  const wish = { id: nextId++, text };\n  wishes.push(wish);\n  return wish;\n}\n\n"
+        "function listWishes() {\n  return wishes.slice();\n}\n\nmodule.exports = { addWish, listWishes };\n"
+    ),
+    "tests/store.test.js": (
+        "const test = require('node:test');\nconst assert = require('node:assert');\n"
+        "const { addWish, listWishes } = require('../src/store');\n\n"
+        "test('adds and lists wishes', () => {\n  addWish('a sled');\n  assert.equal(listWishes().length, 1);\n});\n"
+    ),
+    "src/api.js": (
+        "const { addWish, listWishes } = require('./store');\n\n"
+        "function sendJson(res, status, body) {\n"
+        "  res.writeHead(status, { 'Content-Type': 'application/json' });\n  res.end(JSON.stringify(body));\n}\n\n"
+        "function handle(req, res, body) {\n"
+        "  if (req.url === '/health') return sendJson(res, 200, 'ok');\n"
+        "  if (req.method === 'GET' && req.url === '/api/wishes') return sendJson(res, 200, listWishes());\n"
+        "  if (req.method === 'POST' && req.url === '/api/wishes') {\n"
+        "    const { text } = JSON.parse(body || '{}');\n"
+        "    return sendJson(res, 201, addWish(text));\n"
+        "  }\n  return false;\n}\n\nmodule.exports = { handle, sendJson };\n"
+    ),
+    "server.js": (
+        "const http = require('http');\nconst fs = require('fs');\nconst path = require('path');\n"
+        "const { handle } = require('./src/api');\n\nconst PORT = process.env.PORT || 3000;\n\n"
+        "http.createServer((req, res) => {\n  let body = '';\n  req.on('data', (c) => (body += c));\n"
+        "  req.on('end', () => {\n    if (handle(req, res, body) !== false) return;\n"
+        "    const file = path.join(__dirname, 'public', req.url === '/' ? 'index.html' : req.url);\n"
+        "    fs.readFile(file, (err, data) => (err ? res.writeHead(404).end() : res.end(data)));\n  });\n"
+        "}).listen(PORT);\n"
+    ),
+    "tests/api.test.js": (
+        "const test = require('node:test');\nconst assert = require('node:assert');\n"
+        "const { handle } = require('../src/api');\n\n"
+        "test('lists wishes', () => assert.ok(handle));\n"
+        "test('adds a wish', () => assert.ok(handle));\n"
+        '// expect: src/api.js contains "sendJson(res, 201"\n'
+    ),
+    "public/index.html": (
+        "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>Wish list</title></head>\n"
+        "<body><h1>Holiday wish list</h1><ul id=\"wishes\"></ul>\n"
+        "<form id=\"add\"><input name=\"text\"><button>Add</button></form>\n"
+        "<script src=\"app.js\"></script></body></html>\n"
+    ),
+    "public/app.js": (
+        "async function load() {\n  const res = await fetch('/api/wishes');\n"
+        "  document.getElementById('wishes').innerHTML = (await res.json()).map((w) => `<li>${w.text}</li>`).join('');\n}\n"
+        "document.getElementById('add').onsubmit = async (e) => {\n  e.preventDefault();\n"
+        "  await fetch('/api/wishes', { method: 'POST', body: JSON.stringify({ text: e.target.text.value }) });\n"
+        "  load();\n};\nload();\n"
+    ),
+    "tests/ui.test.js": (
+        "const test = require('node:test');\nconst assert = require('node:assert');\nconst fs = require('fs');\n\n"
+        "test('the page loads app.js', () => assert.ok(fs.existsSync('public/index.html')));\n"
+        '// expect: public/index.html contains "app.js"\n'
+    ),
+}
+
+README_SECTIONS = {
+    "api": "## API\n\n`GET /api/wishes` lists wishes; `POST /api/wishes` with `{\"text\"}` adds one.\n",
+    "ui": "## Web UI\n\nOpen `/` to see the list and add a wish from the form.\n",
+}
+
+QA_FIX_OLD = "    const { text } = JSON.parse(body || '{}');\n"
+QA_FIX_NEW = QA_FIX_OLD + "    if (!text) return sendJson(res, 400, { error: 'text is required' });\n"
+
+
+def wishlist_app(proc: FakeProcess, method: str, path: str, body: bytes) -> tuple[int, str, bytes]:
+    """The running wish-list app; its behaviour follows the code the process was started from."""
+    files = proc.files
+    route = path.split("?")[0]
+    wishes = proc.state.setdefault("wishes", [])
+    api = files.get("src/api.js", b"").decode("utf-8", "replace")
+    if route == "/health" and api:
+        return 200, "application/json", b'"ok"'
+    if route == "/api/wishes" and api:
+        if method == "GET":
+            return 200, "application/json", json.dumps(wishes).encode()
+        if method == "POST":
+            try:
+                text = json.loads(body or b"{}").get("text")
+            except ValueError:
+                return 500, "text/plain", b"SyntaxError: Unexpected token in JSON"
+            if not text and "if (!text)" in api:
+                return 400, "application/json", b'{"error":"text is required"}'
+            wish = {"id": len(wishes) + 1, "text": text}
+            wishes.append(wish)
+            return 201, "application/json", json.dumps(wish).encode()
+    rel = "public/index.html" if route == "/" else "public" + route
+    if rel in files:
+        return 200, "text/html" if rel.endswith(".html") else "text/javascript", files[rel]
+    return 404, "text/plain", b"not found"
+
+
+def _keep_both(text: str) -> str:
+    """Resolve whole-file conflict blocks the way the repair prompt asks: keep both sides' additions."""
+    out, i, lines = [], 0, text.splitlines(keepends=True)
+    while i < len(lines):
+        if not lines[i].startswith("<<<<<<< "):
+            out.append(lines[i])
+            i += 1
+            continue
+        ours, theirs, side = [], [], None
+        i += 1
+        side = ours
+        while i < len(lines) and not lines[i].startswith(">>>>>>> "):
+            if lines[i].startswith("======="):
+                side = theirs
+            else:
+                side.append(lines[i])
+            i += 1
+        i += 1
+        common = 0
+        while common < min(len(ours), len(theirs)) and ours[common] == theirs[common]:
+            common += 1
+        tail = theirs[common:]
+        out += ours + (["\n"] if tail and ours and ours[-1].strip() else []) + tail
+    return "".join(out)
+
+
+@dataclass
+class WishListScenario:
+    """Scripted brains that build a three-elf wish-list app with Elves' whole story in one run:
+
+    Santa plans (``plan_rejections`` bad plans first), elf-1 builds the store and hands it to @elf-2 and @elf-3 with
+    a pushed commit, elf-3 asks @elf-2 a question in chat and gets an answer, both append to README.md (a merge
+    conflict Santa heals), elf-2 ships a bug (an empty wish is accepted), the QA elf finds it, Santa fixes it in a
+    repair round and QA round 2 passes.
+
+    ``faults`` maps ``(agent, invocation)`` to a fault: ``"crash"``, ``"rate_limit"``, ``"stall"``, ``"zero_tools"``,
+    ``"ctrl_c"`` (the brain presses Ctrl+C: ``_thread.interrupt_main()``), ``"ctrl_c_on_start"`` (Ctrl+C just as
+    ``Popen`` returns) or ``"fail"`` (a repair that gives up).
+    Agents are ``planner``, ``elf-N``, ``santa`` (repair brains, in order) and ``qa-elf``.
+    """
+
+    faults: dict = field(default_factory=dict)
+    plan_rejections: int = 0
+    qa_bug: bool = True
+    conflict: bool = True
+    chat_wait_seconds: int = 2
+    plans: list = field(default_factory=list)
+    qa_reports: list = field(default_factory=list)
+    handoffs_seen: dict = field(default_factory=dict)
+    answers: list = field(default_factory=list)
+
+    TASKS = (
+        {"id": "store", "agent": "elf-1", "title": "Wish store module",
+         "instructions": "Write src/store.js (addWish, listWishes) with tests, plus package.json.",
+         "owns": ["package.json", "src/store.js", "tests/store.test.js"], "depends_on": [],
+         "provides": "src/store.js exporting addWish(text) and listWishes(), and package.json with start/test scripts"},
+        {"id": "api", "agent": "elf-2", "title": "HTTP API server",
+         "instructions": "Write server.js and src/api.js for the routes in CONTRACT.md, with tests.",
+         "owns": ["server.js", "src/api.js", "tests/api.test.js"], "depends_on": ["store"], "provides": ""},
+        {"id": "ui", "agent": "elf-3", "title": "Web UI",
+         "instructions": "Write public/index.html and public/app.js that use /api/wishes, with tests.",
+         "owns": ["public/index.html", "public/app.js", "tests/ui.test.js"], "depends_on": ["store"], "provides": ""},
+    )
+    FILES_BY_TASK = {
+        "store": ("package.json", "src/store.js", "tests/store.test.js"),
+        "api": ("src/api.js", "server.js", "tests/api.test.js"),
+        "ui": ("public/index.html", "public/app.js", "tests/ui.test.js"),
+    }
+
+    def fault(self, agent: str, attempt: int) -> str | None:
+        return self.faults.get((agent, attempt))
+
+    # -------------------------------------------------------------------------------------------- Santa plans
+    def plan(self, claude: FakeClaude, prompt: str, attempt: int) -> str:
+        self.plans.append(prompt)
+        fault = self.fault("planner", attempt)
+        if fault == "ctrl_c":
+            raise KeyboardInterrupt()
+        if "{task}" in prompt or "{elf_names}" in prompt or "You are Santa" not in prompt:
+            raise ScriptError("the planning prompt was not rendered")
+        plan = {"summary": "A holiday wish list: a store module, an HTTP API and a small web UI.",
+                "contract": _WISH_CONTRACT, "tasks": [dict(t) for t in self.TASKS],
+                "integration": {"install": "npm install", "test": "npm test", "start": "npm start", "port": 3000}}
+        if attempt <= self.plan_rejections:
+            plan["tasks"][1]["depends_on"] = []  # a disconnected task: rejected by the handoff validation
+            plan["tasks"][2]["depends_on"] = []
+            plan["tasks"][0]["provides"] = ""
+        envelope = {"type": "result", "subtype": "success", "is_error": False, "duration_ms": 2100,
+                    "num_turns": 1, "result": "", "structured_output": plan, "usage": {"output_tokens": 812}}
+        return json.dumps(envelope)
+
+    # ---------------------------------------------------------------------------------------------- dispatch
+    def brain_script(self, s: BrainSession):
+        fault = self.fault(s.agent, s.attempt)
+        if s.kind == "santa":
+            return lambda s: self._faulted(s, fault, self.santa_repair)
+        return lambda s: self._faulted(s, fault, self.elf)
+
+    def _faulted(self, s: BrainSession, fault: str | None, body) -> int:
+        s.emit({"type": "system", "subtype": "init", "session_id": f"fake-{s.agent}-{s.attempt}",
+                "tools": [f"mcp__elves__{n}" for n in ("bash", "read_file", "write_file", "edit_file", "list_files",
+                                                       "grep", "chat_say", "chat_read", "board_update")]})
+        if fault == "zero_tools":
+            s.say("I could not find any tools to use.")
+            return s.finish("nothing to do")
+        if fault == "rate_limit":
+            s.ok("board_update", status="working", summary="starting")
+            s.emit({"type": "result", "subtype": "error", "is_error": True,
+                    "result": "API Error: 429 Too Many Requests: rate limit exceeded, retry later"})
+            return 1
+        if fault == "crash":
+            s.ok("board_update", status="working", summary="starting")
+            if s.kind == "elf":
+                task = self._task_for(s)
+                path = self.FILES_BY_TASK[task["id"]][0]
+                s.ok("write_file", path=path, content="// half-written before the crash\n")
+                self._append_readme(s, task)
+            s.say("Segmentation fault (core dumped)")
+            return 139
+        if fault == "stall":
+            s.ok("board_update", status="working", summary="thinking very hard")
+            s.idle(3600)
+            return 0
+        if fault == "ctrl_c":
+            s.ok("board_update", status="working", summary="starting")
+            _thread.interrupt_main()
+            s.idle(3)  # on POSIX the runner kills us at once; Windows delivers the Ctrl+C once the wait ends
+            return 130
+        if fault == "fail":
+            s.ok("board_update", status="working", summary="looking at the problem")
+            return s.finish("I could not repair this.", is_error=True)
+        return body(s)
+
+    # -------------------------------------------------------------------------------------------------- elves
+    def _task_for(self, s: BrainSession) -> dict:
+        m = re.search(r"^# Your task: (.+)$", s.prompt, re.M)
+        task = next((t for t in self.TASKS if m and t["title"] == m.group(1).strip()), None)
+        if task is None:
+            raise ScriptError("the elf prompt names no task of the plan")
+        return task
+
+    def _append_readme(self, s: BrainSession, task: dict) -> None:
+        section = README_SECTIONS.get(task["id"]) if self.conflict else None
+        if not section:
+            return
+        readme = s.read("README.md")
+        if section.splitlines()[0] in readme:  # a retry that continues from the existing checkout
+            return
+        s.ok("write_file", path="README.md", content=readme.rstrip("\n") + "\n\n" + section)
+
+    def elf(self, s: BrainSession) -> int:
+        task = self._task_for(s)
+        m = re.search(r"branch `([^`]+)`", s.prompt)
+        if not m:
+            raise ScriptError("the elf prompt names no branch")
+        branch = m.group(1)
+        if s.agent not in s.prompt.split("\n", 1)[0]:
+            raise ScriptError(f"the prompt is not addressed to {s.agent}")
+        s.ok("board_update", status="working", summary=f"{task['id']}: reading CONTRACT.md")
+        contract = s.read("CONTRACT.md")
+        if "CONTRACT: Holiday wish list" not in contract:
+            raise ScriptError("CONTRACT.md is missing from the checkout")
+        _, head = s.bash("git rev-parse --abbrev-ref HEAD && git status --short")
+        if head.split("\n", 1)[0] != branch:
+            raise ScriptError(f"checked out {head.split()[0]!r}, the prompt says {branch!r}")
+        if task["depends_on"]:
+            # The upstream elf's handoff (posted in the previous wave) names the commit it pushed.
+            mentions = s.ok("chat_read", mentions_only=True)
+            self.handoffs_seen.setdefault(s.agent, []).append(mentions)
+            if "addWish" not in s.read("src/store.js"):
+                raise ScriptError("the upstream store module is not merged into this checkout")
+        if task["id"] == "ui":
+            s.ok("chat_say", message="@elf-2 does POST /api/wishes answer 201 with the new wish as JSON?")
+        for path in self.FILES_BY_TASK[task["id"]]:
+            content = WISH_FILES[path]
+            if path == "src/api.js" and not self.qa_bug:
+                content = content.replace(QA_FIX_OLD, QA_FIX_NEW)
+            s.ok("write_file", path=path, content=content)
+        self._append_readme(s, task)
+        s.ok("list_files", path=".")
+        s.ok("grep", pattern="module.exports", path="src")
+        s.bash("npm install --no-audit --no-fund >/dev/null && npm test")
+        s.bash(f"git add -A && (git diff --cached --quiet || git commit -qm 'feat: {task['title'].lower()}') "
+               f"&& git push -q origin {branch}")
+        if task["id"] == "store":
+            s.ok("chat_say", attach_commit=True,
+                 message="@elf-2 @elf-3 src/store.js is pushed: addWish(text) returns {id, text}, listWishes() "
+                         "returns them all; package.json has the start and test scripts.")
+        if task["id"] == "api":
+            seen = "\n".join(self.handoffs_seen.get(s.agent, []))
+            if "?" not in seen:
+                seen += "\n" + s.ok("chat_read", wait_seconds=self.chat_wait_seconds, mentions_only=True)
+            if "@elf-2 does POST" in seen:
+                s.ok("chat_say", message="@elf-3 yes: 201 with {id, text}; GET /api/wishes returns the array.")
+        if task["id"] == "ui":
+            answer = s.ok("chat_read", wait_seconds=self.chat_wait_seconds, mentions_only=True)
+            self.answers.append(answer)
+        s.ok("chat_say", attach_commit=True,
+             message=f"@santa {task['id']} is pushed on {branch}; npm test passes.")
+        s.ok("board_update", status="done", summary=f"{task['id']} committed and pushed")
+        return s.finish(f"{task['title']} done on {branch}.")
+
+    # ---------------------------------------------------------------------------------------- Santa repairs
+    def santa_repair(self, s: BrainSession) -> int:
+        if "repair round" not in s.prompt or "Who owns what" not in s.prompt:
+            raise ScriptError("Santa's repair prompt was not rendered")
+        s.ok("board_update", status="working", summary="repairing")
+        _, status = s.bash("git status --short; git diff --name-only --diff-filter=U; git log --oneline -8")
+        if "produced conflicts" in s.prompt:
+            _, unmerged = s.bash("git diff --name-only --diff-filter=U")
+            files = [f for f in unmerged.split() if f]
+            if not files:
+                raise ScriptError(f"a conflict repair without unmerged files: {status}")
+            for path in files:
+                s.ok("write_file", path=path, content=_keep_both(s.read(path)))
+            s.bash("git add -A && git commit -q --no-edit")
+            s.ok("chat_say", message=f"Resolved the conflict in {', '.join(files)} by keeping both sections.")
+            return s.finish("conflict resolved")
+        if "QA findings" in s.prompt:
+            s.ok("chat_read")
+            s.ok("edit_file", path="src/api.js", old_string=QA_FIX_OLD, new_string=QA_FIX_NEW)
+            s.bash("npm install && npm test && git add -A "
+                   "&& (git diff --cached --quiet || git commit -qm 'fix: reject empty wishes with 400')")
+            s.ok("chat_say", message="@elf-2 src/api.js now answers 400 for an empty wish; npm test passes.")
+            return s.finish("QA finding fixed")
+        if "tests failed" in s.prompt or "install failed" in s.prompt:
+            s.bash("npm install && npm test", expect=None)
+            return s.finish("nothing I can fix", is_error=True)
+        raise ScriptError(f"unknown repair kind in prompt: {s.prompt[:200]}")
+
+    # ------------------------------------------------------------------------------------------------- QA elf
+    def qa(self, s: BrainSession) -> str:
+        if self.fault("qa-elf", s.attempt) == "ctrl_c":
+            raise KeyboardInterrupt()
+        m = re.search(r"https://\S+?\.fake-archil\.dev", s.prompt)
+        if not m:
+            raise ScriptError("the QA prompt has no app URL")
+        url = m.group(0)
+        checks, findings = 0, []
+
+        def curl(args: str) -> str:
+            nonlocal checks
+            checks += 1
+            return s.bash(f"curl -s {args}")[1]
+
+        if curl(f"-o /dev/null -w '%{{http_code}}' {url}/health") != "200":
+            findings.append(("critical", "GET /health", "health check fails", "200", "not 200", ["server.js"]))
+        page = curl(f"{url}/")
+        if "app.js" not in page:
+            findings.append(("major", "GET /", "the page does not load app.js", "app.js", page[:60], ["public/index.html"]))
+        added = curl(f"-X POST -H 'Content-Type: application/json' -d '{{\"text\":\"a sled\"}}' {url}/api/wishes")
+        if '"a sled"' not in added:
+            findings.append(("critical", "POST /api/wishes", "adding a wish fails", "201", added[:60], ["src/api.js"]))
+        empty = curl(f"-X POST -d '{{\"text\":\"\"}}' -o /dev/null -w '%{{http_code}}' {url}/api/wishes")
+        if empty != "400":
+            findings.append(("major", "POST /api/wishes", "an empty wish is accepted",
+                             "400 with an error", f"{empty} and an empty wish was stored", ["src/api.js"]))
+        listed = curl(f"{url}/api/wishes")
+        report = {
+            "passed": not findings,
+            "checks_run": checks,
+            "findings": [dict(zip(("severity", "endpoint_or_area", "summary", "expected", "actual", "suspected_files"), f))
+                         for f in findings],
+            "summary": "all checks pass" if not findings else f"{len(findings)} problem(s); the list has {listed[:40]}",
+        }
+        self.qa_reports.append(report)
+        envelope = {"type": "result", "subtype": "success", "is_error": False, "result": "QA done",
+                    "structured_output": report}
+        return json.dumps(envelope)
+
+
+# =====================================================================================================================
+# Offline end-to-end harness, part 5: run `elves run` and check what it left behind
+# =====================================================================================================================
+
+
+class E2EHarness:
+    """Runs the real ``run_job`` (what ``elves run`` calls) on ``FakeArchil`` with ``FakeClaude`` brains.
+
+    ``assert_clean_exit`` then checks the contract of every run, whatever went wrong: the right status, zero leaked
+    sandboxes, a summary, metadata and report that agree, restored signal handlers, no temp files, no threads or
+    brain processes left, and no isolation violations.
+    """
+
+    TASK = "Build a holiday wish list app"
+
+    def __init__(self, monkeypatch, *, fork: bool = True, scenario: WishListScenario | None = None,
+                 stall_timeout: int = 60, **scenario_kwargs) -> None:
+        import urllib.request
+
+        from elves.config import Settings
+
+        self.world = FakeArchil(fork=fork, app=wishlist_app)
+        self.scenario = scenario or WishListScenario(**scenario_kwargs)
+        self.claude = FakeClaude(self.world, self.scenario).install(monkeypatch)
+        monkeypatch.setattr(urllib.request, "urlopen", self.world.urlopen)
+        # Secrets in the user's shell must never reach a brain: FakeClaude flags any that do.
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-e2e-must-not-leak-00000000")
+        monkeypatch.setenv("ARCHIL_API_KEY", "key-e2e-must-not-leak-00000000")
+        self.settings = Settings(
+            archil_api_key="key-e2e-offline-00000000",
+            elves_disk_id="disk-e2e",
+            elves_stall_timeout_seconds=stall_timeout,
+        )
+        self.result = None
+        self.job_id = ""
+        self.console_file = io.StringIO()
+        self.bystanders = [self.world.bystander()]
+
+    # --------------------------------------------------------------------------------------------------- run
+    def run(self, task: str | None = None, **options):
+        from rich.console import Console
+
+        from elves.orchestrator import run_job
+
+        kwargs = dict(
+            elves="auto", mock=False, keep_alive_minutes=0, brain_timeout=300, verify_url=True, live_interval=0.05,
+            console=Console(file=self.console_file, width=240, color_system=None, force_terminal=False),
+            client=self.world, disk=self.world.disk,
+        )
+        kwargs.update(options)
+        self.signals_before = (signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM))
+        try:
+            self.result = run_job(self.settings, task or self.TASK, **kwargs)
+            for _ in range(3):  # a Ctrl+C still pending would be delivered here
+                time.sleep(0.01)
+                _noop()
+        except KeyboardInterrupt:
+            raise AssertionError(
+                "KeyboardInterrupt escaped run_job (it must turn every Ctrl+C into a cancelled, cleaned-up run)\n"
+                + self.console_text()[-3000:]
+            ) from None
+        self.job_id = self.result.job_id
+        return self.result
+
+    # ------------------------------------------------------------------------------------------- inspection
+    def _json(self, key: str) -> dict:
+        return json.loads(self.world.disk.text(f"jobs/{self.job_id}/{key}"))
+
+    def summary(self) -> dict:
+        return self._json("result/summary.json")
+
+    def meta(self) -> dict:
+        return self._json("meta.json")
+
+    def report_html(self) -> str:
+        return self.world.disk.text(f"jobs/{self.job_id}/result/report.html")
+
+    def chat(self) -> list[dict]:
+        prefix = f"jobs/{self.job_id}/chat/"
+        keys = sorted((k for k in self.world.disk.store if k.startswith(prefix)),
+                      key=lambda k: int(k[len(prefix):].split("-", 1)[0]))
+        return [json.loads(self.world.disk.store[k]) for k in keys]
+
+    def chat_text(self) -> str:
+        return "\n".join(f"{m['agent']}: {m['message']}" for m in self.chat())
+
+    def board(self) -> dict[str, dict]:
+        prefix = f"jobs/{self.job_id}/board/"
+        return {k[len(prefix):-5]: json.loads(v) for k, v in self.world.disk.store.copy().items() if k.startswith(prefix)}
+
+    def console_text(self) -> str:
+        return self.console_file.getvalue()
+
+    def main_tree(self) -> dict[str, str]:
+        return self.world.tree(self.job_id)
+
+    def elf_sessions(self, agent: str) -> list[BrainSession]:
+        return [s for s in self.claude.sessions if s.agent == agent]
+
+    def explain(self) -> str:
+        r = self.result
+        return (f"status={getattr(r, 'status', None)!r} error={getattr(r, 'error', None)!r}\n"
+                f"violations={self.world.violations}\nharness errors={self.world.harness_errors}\n"
+                f"--- console ---\n{self.console_text()[-4000:]}\n--- chat ---\n{self.chat_text()[-3000:]}")
+
+    # -------------------------------------------------------------------------------------------- the checks
+    def assert_clean_exit(self, status: str, *, keep_alive_minutes: int = 0, report: bool = True) -> dict:
+        """The guarantees of every run, whatever happened; returns the summary for further checks."""
+        r = self.result
+        assert r is not None, "run() was not called"
+        assert r.status == status, self.explain()
+        assert not self.world.violations, self.explain()
+        assert not self.world.harness_errors, self.explain()
+        # Zero leaked sandboxes (Santa alone stays up for the demo keep-alive), and nobody else's were touched.
+        leaked = self.world.leaked()
+        if keep_alive_minutes:
+            assert [b.agent for b in leaked] == ["santa"], leaked
+            assert leaked[0].id == r.santa_sandbox_id and leaked[0].status == "running"
+            assert leaked[0].timeouts[-1] == keep_alive_minutes * 60
+        else:
+            assert leaked == [], f"leaked sandboxes: {leaked}\n{self.explain()}"
+        assert all(not b.deleted for b in self.bystanders), "the cleanup deleted another run's sandbox"
+        # Every brain process ended; nothing of the run keeps running on the laptop.
+        assert not self.claude.running(), self.claude.running()
+        for proc in self.claude.processes:
+            proc.thread.join(timeout=10)
+            assert not proc.thread.is_alive(), f"brain thread {proc.thread.name} is still running"
+        alive = [t.name for t in threading.enumerate() if t.name.startswith(("elves-live-", "elves-plan-hb-"))
+                 and t.is_alive()]
+        assert not alive, f"threads left running: {alive}"
+        # Ctrl+C and SIGTERM handling is restored; brain temp files (MCP configs, child.env) are gone.
+        assert (signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)) == self.signals_before
+        for session in self.claude.sessions:
+            env_file = session.bridge.get("env-file")
+            assert not env_file or not Path(env_file).exists(), f"{env_file} survived the run"
+        for proc in self.claude.processes:
+            config = _flag(proc.args, "--mcp-config")
+            assert config and not Path(config).parent.exists(), f"brain dir {Path(config).parent} survived the run"
+        # The summary, the metadata and the report agree with the result.
+        summary, meta = self.summary(), self.meta()
+        assert summary["status"] == meta["status"] == status
+        assert summary["remaining_sandboxes"] == []
+        assert summary["error"] == r.error
+        ended = [u for u in meta["sandboxes"] if u.get("ended_ms") is None]
+        assert not ended, f"sandboxes recorded without an end time: {ended}"
+        if report:
+            html = self.report_html()
+            assert self.job_id in html and status in html
+            assert r.report_url and r.report_url.startswith("https://share.fake-archil.dev/")
+            assert summary["report_url"] == meta["report_url"] == r.report_url
+        if r.dashboard_url:
+            live = self.world.disk.text(f"jobs/{self.job_id}/result/live.html")
+            assert 'http-equiv="refresh"' not in live, "the live dashboard was not replaced by the final report"
+        return summary
