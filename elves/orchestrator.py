@@ -99,6 +99,7 @@ from .santa import (  # noqa: F401
     run_claude_json,
 )
 from .scheduler import TaskQueue, next_branch_name
+from .term import safe_text
 from .workshop import (
     post_chat,
     read_result,
@@ -481,7 +482,7 @@ def _verify_contained_empty_dirs(
                 f"empty working directory contains {len(entries)} unexpected item(s): "
                 + ", ".join(entries[:10])
             )
-            run.console.print(f"[red]{warning}[/red]")
+            run.console.print(safe_text(warning, style="red"), soft_wrap=True)  # file names the brain created
             try:
                 post_chat(run.disk, run.job_id, "santa", f"WARNING: {warning}")
             except Exception:
@@ -1622,7 +1623,14 @@ def _run_qa_loop(
             )
             attributed = attribute_findings(report, plan)
         except Exception as exc:
-            console.print(f"[yellow]QA round {round_num} could not produce a report: {type(exc).__name__}: {exc}[/yellow]")
+            # QA output is shaped by the agent-built app: print it literally (no markup, no escape sequences).
+            console.print(
+                safe_text(
+                    f"QA round {round_num} could not produce a report: {type(exc).__name__}: {redact_secrets(str(exc))}",
+                    style="yellow",
+                ),
+                soft_wrap=True,
+            )
             break
 
         post_chat(run.disk, run.job_id, "qa-elf", format_qa_chat_message(attributed, round_num))
@@ -1683,7 +1691,7 @@ def _run_qa_loop(
                 effort=getattr(run.settings, "elves_santa_effort", None),
             )
             if not repair.ok:
-                console.print(f"[yellow]QA repair failed: {repair.error}[/yellow]")
+                console.print(safe_text(f"QA repair failed: {repair.error}", style="yellow"), soft_wrap=True)
                 break
             install = exec_with_retry(run.santa, plan.integration.install, cwd=WORK, timeout_seconds=300)
             tested = (
@@ -1720,12 +1728,18 @@ def _run_qa_loop(
                 status, body = http_check(url, tries=2, delay=0.5)
                 reachable = status is not None
                 if not reachable:
-                    console.print(f"[yellow]repaired app URL is not reachable: {body}[/yellow]")
+                    console.print(
+                        safe_text(f"repaired app URL is not reachable: {redact_secrets(body)}", style="yellow"),
+                        soft_wrap=True,
+                    )
             if reachable:
                 for finding in entry["findings"]:
                     finding["repaired"] = True
         except Exception as exc:
-            console.print(f"[yellow]QA repair round failed cleanly: {type(exc).__name__}: {exc}[/yellow]")
+            console.print(
+                safe_text(f"QA repair round failed cleanly: {type(exc).__name__}: {redact_secrets(str(exc))}", style="yellow"),
+                soft_wrap=True,
+            )
             break
     return app_proc
 
@@ -2089,7 +2103,7 @@ def run_job(
                 if isinstance(exc, KeyboardInterrupt) or run.cancel.is_set():
                     raise
                 console.print(
-                    Text(
+                    safe_text(
                         f"Fork spawn unavailable ({type(exc).__name__}: {redact_secrets(str(exc))[:160]}); "
                         "falling back to fresh sandboxes.",
                         style="yellow",
@@ -2187,10 +2201,10 @@ def run_job(
                 result.bundle_key = bundle_key(job_id)
             else:
                 detail = redact_secrets((bundle_res.stderr or bundle_res.stdout or "").strip())[:200]
-                console.print(Text(f"Could not export git bundle ({detail}); continuing.", style="yellow"), soft_wrap=True)
+                console.print(safe_text(f"Could not export git bundle ({detail}); continuing.", style="yellow"), soft_wrap=True)
         except Exception as exc:
             console.print(
-                Text(f"Could not export git bundle ({type(exc).__name__}: {exc}); continuing.", style="yellow"),
+                safe_text(f"Could not export git bundle ({type(exc).__name__}: {exc}); continuing.", style="yellow"),
                 soft_wrap=True,
             )
         lap("integrate_s")
@@ -2260,9 +2274,9 @@ def run_job(
         result.status = "failed"
         result.error = redact_secrets(f"{type(exc).__name__}: {exc}")
         message, hint = format_friendly_error(exc)
-        console.print(Text(f"Job {job_id} failed. {message}", style="red"), soft_wrap=True)
+        console.print(safe_text(f"Job {job_id} failed. {message}", style="red"), soft_wrap=True)  # may quote agent output
         if hint:
-            console.print(Text(f"Hint: {hint}", style="yellow"), soft_wrap=True)
+            console.print(safe_text(f"Hint: {hint}", style="yellow"), soft_wrap=True)
         return result
     finally:
         run.cancel.set()

@@ -14,6 +14,7 @@ from rich.text import Text
 
 from .cost import describe_cost, estimate_cost
 from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent
+from .term import terminal_safe, terminal_safe_data
 from .watch_format import (
     describe_activity,
     format_elapsed,
@@ -77,7 +78,29 @@ def _latest_activity(agent: str, events: list[LogEvent] | None) -> str:
     return f"{activity} · {ev.duration_ms}ms{mark}"
 
 
+def _clean_model(model: Any) -> Any:
+    return None if model is None else type(model).model_validate(terminal_safe_data(model.model_dump()))
+
+
+def terminal_safe_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """The snapshot with control characters removed from every string: all of it comes from the shared disk, which
+    any sandbox of the job can write, and an escape sequence must not reach the user's terminal."""
+    return {
+        **snapshot,
+        "job_id": terminal_safe(snapshot.get("job_id", "")),
+        "task": terminal_safe(snapshot.get("task") or ""),
+        "meta": _clean_model(snapshot.get("meta")),
+        "board": [_clean_model(entry) for entry in snapshot.get("board", [])],
+        "chat": [_clean_model(msg) for msg in snapshot.get("chat", [])],
+        "logs": {
+            terminal_safe(agent): [_clean_model(event) for event in events]
+            for agent, events in (snapshot.get("logs") or {}).items()
+        },
+    }
+
+
 def render_watch_view(snapshot: dict[str, Any], chat_lines: int = 12) -> Group:
+    snapshot = terminal_safe_snapshot(snapshot)
     meta: JobMetadata | None = snapshot.get("meta")
     board: list[BoardEntry] = snapshot.get("board", [])
     chat: list[ChatMessage] = snapshot.get("chat", [])

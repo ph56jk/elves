@@ -14,6 +14,7 @@ from .cost import approx_usd
 from .models import RunResult
 from .qr import render_terminal_qr
 from .report_visuals import format_test_counts
+from .term import terminal_safe
 from .watch_format import format_elapsed
 
 _LABEL_WIDTH = 10
@@ -87,7 +88,8 @@ def print_run_summary(console: Console, result: RunResult, *, show_qr: bool = Fa
     line_chars = _rule_characters(console)
     console.print()
     console.rule(Text(f"Elves run summary: {result.job_id}", style=f"bold {style}"), characters=line_chars, style=style)
-    for label, value in summary_rows(result):
+    for label, raw_value in summary_rows(result):
+        value = terminal_safe(raw_value)  # the error row carries agent output (brain tails, git messages)
         line = Text(f" {label:<{_LABEL_WIDTH}} ", style="bold")
         if value.startswith(("https://", "http://")):
             url = value.split(" ", 1)[0]
