@@ -17,7 +17,7 @@ Build a small dashboard that helps Santa's workshop get every wished-for gift bu
 
 ## HTTP API
 
-All responses are JSON (`application/json; charset=utf-8`). Errors are `{ "error": "..." }`: HTTP 400 for invalid input or malformed JSON, 404 for unknown ids or unknown `/api/` routes, 409 for an impossible status change.
+All API responses are JSON (`application/json; charset=utf-8`). Errors are `{ "error": "..." }`: HTTP 400 for invalid input or malformed JSON, 404 for unknown ids or unknown `/api/` routes, 409 for an impossible status change.
 
 - `GET /api/health` returns `{ "status": "ok" }`.
 - `GET /api/children` returns `{ "children": [...] }`; optional filter `?nice=true` or `?nice=false` (any other value is a 400).
@@ -27,7 +27,7 @@ All responses are JSON (`application/json; charset=utf-8`). Errors are `{ "error
 - `POST /api/gifts` with `{ "childId", "toy", "weightKg" }` returns 201 `{ "gift": ... }` with status `queued`; 404 when the child does not exist.
 - `POST /api/gifts/:id/advance` returns `{ "gift": ... }` one status later; 409 when the gift is already `loaded`.
 - `GET /api/sleigh?capacityKg=300` returns `{ "capacityKg": 300, "trips": [{ "number": 1, "totalKg": 12.5, "stops": [{ "country": "Japan", "utcOffset": 9, "giftIds": ["g1"] }] }], "waiting": { "notWrapped": 3, "naughty": 1 } }`. The default capacity is 300; allowed values are 50 to 1000.
-- `GET /api/stats` returns `{ "children": 12, "nice": 9, "naughty": 3, "gifts": { "queued": 4, "building": 3, "wrapped": 5, "loaded": 2 }, "readyPercent": 50, "sleighTrips": 1 }`, where `readyPercent` is `round(100 * (wrapped + loaded) / gifts)` and 0 when there are no gifts.
+- `GET /api/stats` returns `{ "children": 12, "nice": 9, "naughty": 3, "gifts": { "queued": 4, "building": 3, "wrapped": 5, "loaded": 3 }, "readyPercent": 53, "sleighTrips": 1 }`, where `readyPercent` is `round(100 * (wrapped + loaded) / gifts)` and 0 when there are no gifts.
 
 Sleigh rules: only `wrapped` gifts of nice children are planned. Stops go east to west: highest `utcOffset` first, because midnight arrives there first; ties are ordered by country name. Fill trips in that order; a gift is never split; start a new trip when the next gift would go over capacity (a country's stop may continue on the next trip). `waiting.notWrapped` counts `queued` and `building` gifts; `waiting.naughty` counts `wrapped` gifts of naughty children.
 
@@ -102,5 +102,38 @@ Write `node:test` tests for every package:
 - `server`: health, JSON 404 for unknown API routes, 400 for malformed JSON, and the UI being served (skip what needs missing teammate files).
 - `ui`: `index.html` loads `app.js` and `style.css` and contains the element ids from CONTRACT.md; `app.js` calls every API route the page needs.
 - `qa`: `tests/e2e.test.js` starts the full app on an ephemeral port (and skips when `server.js` or `src/store.js` is missing). It moves one gift from `queued` to `loaded`, and checks the sleigh plan and the stats against the announced seed counts. `docs/API.md` documents every route with one example each.
+
+## Acceptance checks
+
+The QA elf and `elves bench` run these checks, in order, against the live app URL. Copy this section into CONTRACT.md unchanged.
+
+Each line is a request and what must come back, like a `curl` call: `METHOD /path [JSON body] -> STATUS [assertions]`. `.a.b[0]` reads the JSON response as `jq` would and must exist (not null); `==`, `!=`, `>=`, `<=`, `>`, `<`, `contains` and `matches` (a regular expression) compare it with a JSON value; `| length` counts items; `json` and `html` check the `Content-Type`; `header <name>` and `body` read the raw response; `.x as $x` saves a value that later lines use as `$x`; `$RUN` is a fresh token for each run.
+
+```acceptance
+GET   /api/health -> 200 json .status == "ok"
+GET   / -> 200 html
+GET   /api/children -> 200 json .children | length >= 10
+POST  /api/children {"name": "  Ada $RUN ", "country": "Japan", "utcOffset": 9, "niceScore": 82} -> 201 json .child.name == "Ada $RUN" .child.niceScore == 82 .child.id as $child
+GET   /api/children?nice=true -> 200 json .children | length >= 1
+GET   /api/children?nice=maybe -> 400 json .error
+POST  /api/children {"name": "Bob", "country": "Peru", "utcOffset": 15, "niceScore": 50} -> 400 json .error
+PATCH /api/children/$child {"niceScore": 64} -> 200 json .child.id == $child .child.niceScore == 64
+PATCH /api/children/$child {"niceScore": 101} -> 400 json .error
+PATCH /api/children/no-such-child {"niceScore": 64} -> 404 json .error
+POST  /api/gifts {"childId": "$child", "toy": "wooden train", "weightKg": 2.5} -> 201 json .gift.childId == $child .gift.status == "queued" .gift.id as $gift
+POST  /api/gifts {"childId": "no-such-child", "toy": "kite", "weightKg": 1} -> 404 json .error
+POST  /api/gifts {"childId": "$child", "toy": "anvil", "weightKg": 51} -> 400 json .error
+POST  /api/gifts/$gift/advance -> 200 json .gift.status == "building"
+POST  /api/gifts/$gift/advance -> 200 json .gift.status == "wrapped"
+GET   /api/sleigh?capacityKg=300 -> 200 json .capacityKg == 300 .trips | length >= 1 .trips[0].number == 1 .waiting.notWrapped .waiting.naughty body contains "\"$gift\""
+GET   /api/sleigh?capacityKg=10 -> 400 json .error
+POST  /api/gifts/$gift/advance -> 200 json .gift.status == "loaded"
+POST  /api/gifts/$gift/advance -> 409 json .error
+POST  /api/gifts/no-such-gift/advance -> 404 json .error
+GET   /api/gifts?status=loaded -> 200 json .gifts | length >= 1
+GET   /api/stats -> 200 json .children >= 11 .gifts.loaded >= 1 .readyPercent >= 0 .readyPercent <= 100 .sleighTrips >= 0
+POST  /api/children {"name": -> 400 json .error
+GET   /api/nope -> 404 json .error
+```
 
 Must run with npm install && npm start on port 3000.
