@@ -82,6 +82,7 @@ from .preflight import (
 from .pull import BUNDLE_FILENAME, bundle_key
 from .qa import (
     MAX_QA_ROUNDS,
+    QA_FIX_UNVERIFIED,
     QA_REPORT_JSON_SCHEMA,
     QAReport,
     attribute_findings,
@@ -1524,6 +1525,28 @@ def _integrate(
     _sh(santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push main")
 
 
+def _export_bundle(run: _Run, result: RunResult, console: Console) -> None:
+    """Write every ref of Santa's checkout to ``result/repo.bundle`` for ``elves pull`` (best-effort)."""
+    bundle_path = f"{result_dir_in_sandbox(run.job_id, MOUNT)}/{BUNDLE_FILENAME}"
+    try:
+        bundle_res = exec_with_retry(
+            run.santa,
+            f"git bundle create {shlex.quote(bundle_path)} --all",
+            cwd=WORK,
+            timeout_seconds=60,
+        )
+        if bundle_res.exit_code == 0:
+            result.bundle_key = bundle_key(run.job_id)
+        else:
+            detail = redact_secrets((bundle_res.stderr or bundle_res.stdout or "").strip())[:200]
+            console.print(Text(f"Could not export git bundle ({detail}); continuing.", style="yellow"), soft_wrap=True)
+    except Exception as exc:
+        console.print(
+            Text(f"Could not export git bundle ({type(exc).__name__}: {exc}); continuing.", style="yellow"),
+            soft_wrap=True,
+        )
+
+
 def _wait_for_app(santa: Any, port: int) -> bool:
     probe = (
         "python3 -c \"import urllib.request,urllib.error\n"
@@ -1634,8 +1657,14 @@ def _run_qa_loop(
     verify_url: bool,
     console: Console,
 ) -> Any:
-    """Run structured QA rounds and best-effort Santa repairs without ever failing the completed job."""
-    elves_bin = str(Path(sys.executable).parent / "elves")
+    """Run structured QA rounds and best-effort Santa repairs without ever failing the completed job.
+
+    At most ``MAX_QA_ROUNDS`` QA runs and ``MAX_QA_ROUNDS - 1`` repairs (one between two QA runs), whatever
+    the reports say. A finding counts as ``repaired`` only once a later QA round passes; a fix that was
+    deployed but not re-verified is reported as such.
+    """
+    elves_bin = bridge_command() or str(Path(sys.executable).parent / "elves")
+    qa_repairs = 0
     for round_num in range(1, MAX_QA_ROUNDS + 1):
         run.stage(f"QA elf round {round_num}/{MAX_QA_ROUNDS}: verifying {result.app_url}")
         try:
@@ -1652,9 +1681,16 @@ def _run_qa_loop(
             )
             attributed = attribute_findings(report, plan)
         except Exception as exc:
-            console.print(f"[yellow]QA round {round_num} could not produce a report: {type(exc).__name__}: {exc}[/yellow]")
+            console.print(
+                f"[yellow]QA round {round_num} could not produce a report: {type(exc).__name__}: "
+                f"{escape(str(exc))}[/yellow]"
+            )
             break
 
+        if attributed.passed and qa_rounds_data:
+            for finding in qa_rounds_data[-1]["findings"]:  # the fix deployed after that round is now verified
+                if finding["repaired"] == QA_FIX_UNVERIFIED:
+                    finding["repaired"] = True
         post_chat(run.disk, run.job_id, "qa-elf", format_qa_chat_message(attributed, round_num))
         entry = {
             "round": round_num,
@@ -1679,7 +1715,8 @@ def _run_qa_loop(
 
         details = format_qa_chat_message(attributed, round_num)
         try:
-            result.heal_rounds += 1
+            result.heal_rounds += 1  # total Santa repair rounds; the prompt numbers the QA repairs on their own
+            qa_repairs += 1
             cfg = write_mcp_config(
                 Path(brain_dir),
                 elves_bin=elves_bin,
@@ -1692,8 +1729,8 @@ def _run_qa_loop(
             )
             prompt = render_prompt(
                 "santa_integrate.md",
-                round_num=result.heal_rounds,
-                max_rounds=MAX_HEAL_ROUNDS,
+                round_num=qa_repairs,
+                max_rounds=MAX_QA_ROUNDS - 1,
                 failure_kind="QA findings in the running app",
                 details=details[-3000:],
                 contract=plan.contract,
@@ -1713,7 +1750,7 @@ def _run_qa_loop(
                 effort=getattr(run.settings, "elves_santa_effort", None),
             )
             if not repair.ok:
-                console.print(f"[yellow]QA repair failed: {repair.error}[/yellow]")
+                console.print(f"[yellow]QA repair failed: {escape(str(repair.error))}[/yellow]")
                 break
             install = exec_with_retry(run.santa, plan.integration.install, cwd=WORK, timeout_seconds=300)
             tested = (
@@ -1725,6 +1762,7 @@ def _run_qa_loop(
                 console.print("[yellow]QA repair left the integration tests failing[/yellow]")
                 break
             _sh(run.santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push QA repair")
+            _export_bundle(run, result, console)  # `elves pull` must get the repaired code, not the pre-QA one
             try:
                 app_proc.kill()
             except Exception:
@@ -1750,12 +1788,14 @@ def _run_qa_loop(
                 status, body = http_check(url, tries=2, delay=0.5)
                 reachable = status is not None
                 if not reachable:
-                    console.print(f"[yellow]repaired app URL is not reachable: {body}[/yellow]")
+                    console.print(f"[yellow]repaired app URL is not reachable: {escape(str(body))}[/yellow]")
             if reachable:
                 for finding in entry["findings"]:
-                    finding["repaired"] = True
+                    finding["repaired"] = QA_FIX_UNVERIFIED  # True once the next QA round passes
         except Exception as exc:
-            console.print(f"[yellow]QA repair round failed cleanly: {type(exc).__name__}: {exc}[/yellow]")
+            console.print(
+                f"[yellow]QA repair round failed cleanly: {type(exc).__name__}: {escape(str(exc))}[/yellow]"
+            )
             break
     return app_proc
 
@@ -2203,24 +2243,7 @@ def run_job(
             + (f" (conflicts in {', '.join(result.merge_conflicts)}, repaired)" if result.merge_conflicts else "")
             + f". Tests {'PASSED' if result.tests_passed else 'FAILED'}.",
         )
-        bundle_path = f"{result_dir_in_sandbox(job_id, MOUNT)}/{BUNDLE_FILENAME}"
-        try:
-            bundle_res = exec_with_retry(
-                run.santa,
-                f"git bundle create {shlex.quote(bundle_path)} --all",
-                cwd=WORK,
-                timeout_seconds=60,
-            )
-            if bundle_res.exit_code == 0:
-                result.bundle_key = bundle_key(job_id)
-            else:
-                detail = redact_secrets((bundle_res.stderr or bundle_res.stdout or "").strip())[:200]
-                console.print(Text(f"Could not export git bundle ({detail}); continuing.", style="yellow"), soft_wrap=True)
-        except Exception as exc:
-            console.print(
-                Text(f"Could not export git bundle ({type(exc).__name__}: {exc}); continuing.", style="yellow"),
-                soft_wrap=True,
-            )
+        _export_bundle(run, result, console)
         lap("integrate_s")
 
         # 6. SHOWTIME
