@@ -20,6 +20,7 @@ from typer.testing import CliRunner
 from elves import archil_client, brain_runner, cli, mock_elf, orchestrator, santa, watch
 from elves.brain_runner import BrainSpec, run_brain
 from elves.config import Settings, load_settings
+from elves.mock_elf import build_mock_plan
 from elves.models import JobMetadata
 from elves.orchestrator import (
     MAX_HEAL_ROUNDS,
@@ -31,7 +32,7 @@ from elves.orchestrator import (
 from elves.watch import fetch_watch_snapshot, render_watch_view
 from elves.workshop import update_board, write_job_meta
 
-from fakes import FakeClient, MemDisk
+from fakes import FakeClient, MemDisk, ScriptedClient
 
 
 def quiet() -> Console:
@@ -322,3 +323,41 @@ def test_a_brain_without_the_tool_requirement_is_still_ok_without_tools(tmp_path
     spec = BrainSpec(agent="elf-1", command=[sys.executable, "-c", "print('mock output')"], cwd=str(tmp_path),
                      timeout_seconds=30, env=dict(os.environ))
     assert run_brain(spec, MemDisk(), "job").ok
+
+
+# ----------------------------------------------------------------------------- 9. conflict repair scope
+def _scripted_claude_run(monkeypatch, state, elves):
+    monkeypatch.setattr(orchestrator, "claude_login_method", lambda: "claude.ai")
+    monkeypatch.setattr(orchestrator, "plan_with_santa", lambda task, tree, n, model, **kw: build_mock_plan(task, n))
+    monkeypatch.setattr(
+        orchestrator, "run_brains_parallel",
+        lambda specs, disk, job_id, cancel=None: {
+            s.agent: brain_runner.BrainRunResult(agent=s.agent, exit_code=0, tool_calls=3) for s in specs
+        },
+    )
+
+    def fake_heal(*, prompt, **kwargs):
+        state["healed"] = True
+        state["heals"] = state.get("heals", 0) + 1
+        state.setdefault("prompts", []).append(prompt)
+        return brain_runner.BrainRunResult(agent="santa", exit_code=0, tool_calls=3)
+
+    monkeypatch.setattr(orchestrator, "heal_with_santa", fake_heal)
+    return run_job(Settings(), "Build a tiny app", elves=elves, client=ScriptedClient(state), disk=MemDisk(),
+                   console=quiet(), verify_url=False, keep_alive_minutes=0, mock=False)
+
+
+def test_a_conflict_repair_with_branches_still_pending_is_told_not_to_rebuild_them(monkeypatch):
+    state = {"conflict": True}  # merging origin/elf-2 conflicts; elf-3 is merged after it
+    result = _scripted_claude_run(monkeypatch, state, elves=3)
+    assert result.status == "done", result.error
+    prompt = state["prompts"][0]
+    assert "not merged yet" in prompt and "elf-3" in prompt
+    assert "elf-1," not in prompt.split("not merged yet")[1]  # only the pending branches are listed
+
+
+def test_a_conflict_repair_on_the_last_branch_has_no_pending_note(monkeypatch):
+    state = {"conflict": True}
+    result = _scripted_claude_run(monkeypatch, state, elves=2)
+    assert result.status == "done", result.error
+    assert "not merged yet" not in state["prompts"][0]

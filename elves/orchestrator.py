@@ -289,6 +289,18 @@ def _elf_specs(
     return specs
 
 
+def _pending_merge_scope(pending: list[str]) -> str:
+    """Tell a conflict-repair round that later branches are still unmerged, so it does not rebuild their work."""
+    if not pending:
+        return ""
+    return (
+        "Scope of this round: resolve and commit this merge only. These branches are not merged yet and are "
+        f"merged after you: {', '.join(pending)}. Their files are missing on purpose: do not write or stub their "
+        "code. If the install or the tests fail only because that work is missing, leave it; the orchestrator "
+        "installs and tests again once every branch is merged."
+    )
+
+
 def _integrate(
     run: _Run,
     plan: WorkshopPlan,
@@ -303,7 +315,7 @@ def _integrate(
     santa = run.santa
     elves_bin = str(Path(sys.executable).parent / "elves")
 
-    def heal(kind: str, details: str) -> None:
+    def heal(kind: str, details: str, scope: str = "") -> None:
         result.heal_rounds += 1
         run.stage(f"Santa repair round {result.heal_rounds}/{MAX_HEAL_ROUNDS}: {kind}")
         cfg = write_mcp_config(
@@ -315,7 +327,7 @@ def _integrate(
             round_num=result.heal_rounds,
             max_rounds=MAX_HEAL_ROUNDS,
             failure_kind=kind,
-            details=redact_secrets(details)[-3000:],
+            details=redact_secrets(details)[-3000:] + (f"\n\n{scope}" if scope else ""),
             contract=plan.contract,
             install_cmd=plan.integration.install,
             test_cmd=plan.integration.test,
@@ -337,7 +349,7 @@ def _integrate(
     _sh(santa, "git fetch -q origin", cwd=WORK, what="santa: fetch")
     for t in plan.tasks:
         result.commits_by_agent[t.agent] = _git_commits(santa, f"origin/{shlex.quote(main_branch)}..origin/{shlex.quote(t.agent)}")
-    for t in plan.tasks:
+    for index, t in enumerate(plan.tasks):
         branch_ref = f"origin/{t.agent}"
         remote_ref = f"refs/remotes/{branch_ref}"
         branch = exec_with_retry(
@@ -363,7 +375,11 @@ def _integrate(
             if not merge_in_progress and not unmerged:
                 raise OrchestratorError(f"merge of {t.agent} failed: {detail}")
             status = exec_with_retry(santa, "git status --short", cwd=WORK, timeout_seconds=60).stdout
-            heal(f"merging origin/{t.agent} into {main_branch} produced conflicts", f"{detail}\n\n{status}")
+            heal(
+                f"merging origin/{t.agent} into {main_branch} produced conflicts",
+                f"{detail}\n\n{status}",
+                _pending_merge_scope([o.agent for o in plan.tasks[index + 1:]]),
+            )
             left = exec_with_retry(santa, "git diff --name-only --diff-filter=U", cwd=WORK, timeout_seconds=60).stdout.strip()
             if not left:  # resolved but maybe not committed yet
                 exec_with_retry(santa, "test -f .git/MERGE_HEAD && git commit -q --no-edit || true", cwd=WORK, timeout_seconds=60)
