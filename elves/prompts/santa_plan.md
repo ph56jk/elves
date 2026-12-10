@@ -51,7 +51,8 @@ Split the work along real dependencies, so that elves hand finished code cleanly
   - `owns`: the files or directories this task alone may create or edit, including its tests (`tests/<name>.test.js`);
   - `depends_on`: array of task `id`s that must finish before this task runs (for example `["api"]`; `[]` for root tasks);
   - `provides`: one line naming the files, exports, or routes this task hands to downstream dependents (`""` if no task depends on it).
-- `integration`: `install` = `npm install`, `test` = `npm test`, `start` = `npm start`, `port` = `3000`.
+- `integration`: `install` = `npm install`, `test` = `npm test`, `start` = `npm start`, `port` = `3000` (port 8080 is
+  reserved for the live dashboard).
 
 # Rules (checked automatically; a violation costs a re-plan)
 

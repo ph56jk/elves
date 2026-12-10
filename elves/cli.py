@@ -265,12 +265,9 @@ def run(
     except Exception as exc:
         _fail_friendly(exc)
         return
-    console.print(
-        f"Job [bold]{result.job_id}[/bold]: {result.status} in {result.duration_seconds:.0f}s"
-        + (f" | app {result.app_url}" if result.app_url else "")
-        + (f" | report {result.report_url}" if result.report_url else ""),
-        soft_wrap=True,
-    )
+    from .run_summary import print_run_summary
+
+    print_run_summary(console, result)
     if result.status != "done":
         raise typer.Exit(1)
 

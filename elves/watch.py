@@ -12,6 +12,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from .cost import describe_cost, estimate_cost
 from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent
 from .watch_format import (
     describe_activity,
@@ -100,10 +101,15 @@ def render_watch_view(snapshot: dict[str, Any], chat_lines: int = 12) -> Group:
         done = sum(1 for entry in board if entry.status == "done")
         progress = f"{done}/{len(board)} done ({progress_ratio(board):.0%})"
         header.append(f"\nBoard:  {status_counts(board)}   progress {progress}")
+    if meta and meta.sandboxes:
+        cost = estimate_cost(meta.sandboxes, now_ms=snapshot.get("now_ms"))
+        header.append(f"\nCost:   {describe_cost(cost)} (Archil compute only)")
     if meta and meta.app_url:
         header.append(f"\nApp:    {meta.app_url}", style="bold green")
     if meta and meta.contained_brains:
         header.append(f"\nContained mode: {', '.join(meta.contained_brains)}", style="yellow dim")
+    if meta and meta.dashboard_url:
+        header.append(f"\nLive:   {meta.dashboard_url}", style="cyan")
 
     table = Table(expand=True, title="Board", title_justify="left")
     table.add_column("Agent", no_wrap=True)

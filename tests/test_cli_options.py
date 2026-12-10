@@ -11,6 +11,7 @@ import elves.orchestrator as orchestrator
 import elves.report as report_module
 from elves.cli import app
 from elves.config import Settings
+from elves.models import RunResult
 from elves.report import ReportData
 
 runner = CliRunner()
@@ -31,7 +32,7 @@ def run_job_capture(monkeypatch, offline_settings):
         captured["settings"] = settings
         captured["task"] = task
         captured["kwargs"] = kwargs
-        return SimpleNamespace(job_id="job-test", status="done", duration_seconds=0.0, app_url=None, report_url=None)
+        return RunResult(job_id="job-test", status="done", duration_seconds=0.0)
 
     monkeypatch.setattr(orchestrator, "run_job", fake_run_job)
     return captured

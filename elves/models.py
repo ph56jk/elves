@@ -59,6 +59,23 @@ class LogEvent(BaseModel):
     kind: str = "tool"
 
 
+class SandboxUsage(BaseModel):
+    """How long one Archil sandbox ran: the input of the cost estimate in ``elves.cost``.
+
+    ``ended_ms`` is ``None`` while the sandbox is still running. ``keep_alive_seconds`` is extra time the sandbox
+    may stay up after the run (Santa's demo keep-alive); it is estimated separately because it has not happened yet.
+    """
+
+    agent: str
+    sandbox_id: str = ""
+    vcpu: int = 2
+    mem_mib: int = 4096
+    started_ms: int
+    ended_ms: int | None = None
+    max_ttl_seconds: int | None = None
+    keep_alive_seconds: int = 0
+
+
 class JobMetadata(BaseModel):
     job_id: str
     task: str
@@ -73,6 +90,8 @@ class JobMetadata(BaseModel):
     report_url: str | None = None
     team: dict[str, str] = Field(default_factory=dict)
     contained_brains: list[str] = Field(default_factory=list)
+    dashboard_url: str | None = None
+    sandboxes: list[SandboxUsage] = Field(default_factory=list)
 
 
 class RunResult(BaseModel):
@@ -93,3 +112,9 @@ class RunResult(BaseModel):
     sandboxes_used: int = 0
     commits_by_agent: dict[str, list[str]] = Field(default_factory=dict)
     plan_attempts: list[dict[str, Any]] = Field(default_factory=list)  # one entry per planning call
+    dashboard_url: str | None = None
+    keep_alive_minutes: int = 0  # how long Santa's sandbox (app + dashboard) stays up after the run; 0 = deleted
+    sandbox_usage: list[SandboxUsage] = Field(default_factory=list)
+    cost_usd: float | None = None
+    keep_alive_cost_usd: float = 0.0
+    sandbox_minutes: float = 0.0

@@ -30,6 +30,8 @@ from rich.markup import escape
 from rich.text import Text
 
 from .archil_client import (
+    DEFAULT_MEM_MIB,
+    DEFAULT_VCPU,
     cleanup_job_sandboxes,
     create_client,
     create_elf_sandbox,
@@ -59,8 +61,17 @@ from .capacity import (
     check_sandbox_capacity,
 )
 from .config import Settings
+from .cost import GIB_HOUR_USD, VCPU_HOUR_USD, estimate_cost
+from .live import (
+    DASHBOARD_PORT,
+    WRITE_INTERVAL_SECONDS,
+    LiveDashboard,
+    dashboard_url,
+    result_dir_in_sandbox,
+    serve_command,
+)
 from .mock_elf import build_mock_plan
-from .models import BoardEntry, JobMetadata, RunResult, TaskSpec, WorkshopPlan
+from .models import BoardEntry, JobMetadata, RunResult, SandboxUsage, TaskSpec, WorkshopPlan
 from .preflight import (
     bridge_command,
     claude_auth_problem,
@@ -100,6 +111,7 @@ from .workshop import (
 MOUNT = "/workshop"
 WORK = "/work"
 MAX_HEAL_ROUNDS = 2
+ELF_TTL_SECONDS = 1800
 
 # Time budgets of the phases a sandbox must outlive (they mirror the timeouts used below and in santa.py).
 PLAN_BUDGET_S = 2 * 600  # plan_with_santa: two attempts of 600 s
@@ -211,14 +223,41 @@ class _Run:
         self.console = console
         self.santa: Any = None
         self.elves: dict[str, Any] = {}
+        self.usage: dict[str, SandboxUsage] = {}
         self._lock = threading.Lock()
         self.cancel = threading.Event()
         # Labels every sandbox of this process, so the final cleanup never touches another run's sandboxes.
         self.token = secrets.token_hex(4)
 
-    def track_elf(self, agent: str, sandbox: Any) -> None:
+    def record_start(self, agent: str, sandbox: Any, started_ms: int, max_ttl_seconds: int) -> None:
+        """Remember when a sandbox was requested (billing starts there) for the cost estimate."""
+        with self._lock:
+            self.usage[agent] = SandboxUsage(
+                agent=agent,
+                sandbox_id=str(getattr(sandbox, "id", "") or ""),
+                vcpu=DEFAULT_VCPU,
+                mem_mib=DEFAULT_MEM_MIB,
+                started_ms=started_ms,
+                max_ttl_seconds=max_ttl_seconds,
+            )
+
+    def record_end(self, agent: str, *, keep_alive_seconds: int = 0) -> None:
+        with self._lock:
+            usage = self.usage.get(agent)
+            if usage is not None and usage.ended_ms is None:
+                self.usage[agent] = usage.model_copy(
+                    update={"ended_ms": _now_ms(), "keep_alive_seconds": max(0, keep_alive_seconds)}
+                )
+
+    def usage_list(self) -> list[SandboxUsage]:
+        """Santa first, then the elves in name order."""
+        with self._lock:
+            return sorted(self.usage.values(), key=lambda u: (u.agent != "santa", u.agent))
+
+    def track_elf(self, agent: str, sandbox: Any, started_ms: int | None = None, max_ttl_seconds: int = 1800) -> None:
         with self._lock:
             self.elves[agent] = sandbox
+        self.record_start(agent, sandbox, _now_ms() if started_ms is None else started_ms, max_ttl_seconds)
 
     def stage(self, text: str) -> None:
         self.console.print(f"[bold cyan]>>[/bold cyan] {text}")
@@ -231,7 +270,14 @@ class _Run:
             return []
         with ThreadPoolExecutor(max_workers=len(boxes)) as pool:
             done = list(pool.map(lambda item: (item[0], safe_delete_sandbox(item[1])), boxes))
-        return [agent for agent, ok in done if ok]
+        deleted = [agent for agent, ok in done if ok]
+        for agent in deleted:
+            self.record_end(agent)
+        return deleted
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
 
 
 def _name_slug(value: str) -> str:
@@ -509,9 +555,10 @@ def _prepare_slot_for_branch(
     )
 
 
-def _make_elf(run: _Run, agent: str, main_branch: str, repo: str, ttl: int = 1800) -> None:
+def _make_elf(run: _Run, agent: str, main_branch: str, repo: str, ttl: int = ELF_TTL_SECONDS) -> None:
     if run.cancel.is_set():
         return
+    requested_ms = _now_ms()
     box = create_elf_sandbox(
         run.client,
         run.disk,
@@ -521,7 +568,7 @@ def _make_elf(run: _Run, agent: str, main_branch: str, repo: str, ttl: int = 180
         max_ttl_seconds=ttl,
         extra_labels={"run": run.token},
     )
-    run.track_elf(agent, box)
+    run.track_elf(agent, box, started_ms=requested_ms, max_ttl_seconds=ttl)
     if run.cancel.is_set():  # Ctrl+C while the sandbox was starting: leave it for the cleanup
         return
     _sh(
@@ -547,6 +594,33 @@ def _make_elf(run: _Run, agent: str, main_branch: str, repo: str, ttl: int = 180
         timeout=120,
         what=f"{agent}: clone",
     )
+
+
+def _start_dashboard(run: _Run, *, interval: float) -> tuple[LiveDashboard | None, str | None]:
+    """Start the live dashboard: keep ``live.html`` fresh on the disk and serve it from Santa's sandbox.
+
+    Best effort: if anything fails the job carries on without a dashboard.
+    """
+    live = LiveDashboard(run.disk, run.job_id, interval=interval)
+    try:
+        live.start()
+        server = run.santa.run(serve_command(run.job_id, mount=MOUNT), cwd=result_dir_in_sandbox(run.job_id, MOUNT))
+        try:
+            server.disconnect()  # keep serving after this process lets go (same as the app in SHOWTIME)
+        except Exception:
+            pass
+        return live, dashboard_url(expose_port_url(run.santa, DASHBOARD_PORT))
+    except Exception as exc:
+        live.stop()
+        run.console.print(
+            Text(
+                f"live dashboard unavailable ({type(exc).__name__}: {redact_secrets(str(exc))[:200]}); "
+                "the job continues without it",
+                style="yellow",
+            ),
+            soft_wrap=True,
+        )
+        return None, None
 
 
 def _git_commits(sandbox: Any, rev_range: str) -> list[str]:
@@ -1481,6 +1555,7 @@ def run_job(
     verify_url: bool = True,
     qa_runner: Any = None,
     sandbox_limit: int = ARCHIL_DEFAULT_SANDBOX_LIMIT,
+    live_interval: float = WRITE_INTERVAL_SECONDS,
 ) -> RunResult:
     console = console or Console()
     resolved_elves = _resolve_elves(elves)
@@ -1537,6 +1612,7 @@ def run_job(
     )
     result = RunResult(job_id=job_id, status="running")
     repo = repo_path_in_sandbox(job_id, MOUNT)
+    live: LiveDashboard | None = None
     keep_santa = False
     remaining_sandbox_ids: list[str] = []
     qa_rounds_data: list[dict[str, Any]] = []
@@ -1552,10 +1628,19 @@ def run_job(
     def set_status(status: str) -> None:
         meta.status = status
         meta.duration_seconds = round(time.monotonic() - started, 1)
+        meta.sandboxes = run.usage_list()
         try:
             write_job_meta(disk, meta)
         except Exception:
             pass
+
+    def record_cost() -> None:
+        result.sandbox_usage = run.usage_list()
+        estimate = estimate_cost(result.sandbox_usage)
+        if estimate is not None:
+            result.cost_usd = round(estimate.usd, 6)
+            result.keep_alive_cost_usd = round(estimate.keep_alive_usd, 6)
+            result.sandbox_minutes = round(estimate.sandbox_minutes, 2)
 
     def summary_dict() -> dict[str, Any]:
         return {
@@ -1581,6 +1666,14 @@ def run_job(
                 all(item["clean"] for item in contained_dir_checks) if contained_dir_checks else None
             ),
             "qa_rounds": qa_rounds_data,
+            "cost_estimate": {
+                "usd": result.cost_usd,
+                "keep_alive_usd": result.keep_alive_cost_usd,
+                "sandbox_minutes": result.sandbox_minutes,
+                "vcpu_hour_usd": VCPU_HOUR_USD,
+                "gib_hour_usd": GIB_HOUR_USD,
+                "note": "estimate: sandbox minutes x vCPU and GiB hourly rates, not a bill",
+            },
         }
 
     previous_term = None
@@ -1595,6 +1688,7 @@ def run_job(
         # The children (bridge, mock elf) read the settings this process resolved, not just the user's .env file.
         child_env_file = write_child_env_file(settings, brain_dir)
         ttl = santa_ttl_seconds(brain_timeout, keep_alive_minutes)
+        santa_requested_ms = _now_ms()
         run.santa = create_elf_sandbox(
             client,
             disk,
@@ -1604,6 +1698,7 @@ def run_job(
             max_ttl_seconds=ttl,
             extra_labels={"run": run.token},
         )
+        run.record_start("santa", run.santa, santa_requested_ms, ttl)
         meta.santa_sandbox_id = run.santa.id
         result.santa_sandbox_id = run.santa.id
         set_status("starting")
@@ -1612,9 +1707,14 @@ def run_job(
             run.santa,
             "git config --global --add safe.directory '*' && git config --global user.name santa "
             "&& git config --global user.email santa@elves.local && git config --global init.defaultBranch main "
-            f"&& mkdir -p {MOUNT}",
+            f"&& mkdir -p {shlex.quote(result_dir_in_sandbox(job_id, MOUNT))}",
             what="santa: git config",
         )
+        live, dashboard = _start_dashboard(run, interval=live_interval)
+        if dashboard:
+            result.dashboard_url = meta.dashboard_url = dashboard
+            set_status("starting")
+            console.print(f"[bold cyan]>>[/bold cyan] Live dashboard: [bold]{dashboard}[/bold]", soft_wrap=True)
         if repo_url:
             _sh(run.santa, f"git clone -q --bare {shlex.quote(repo_url)} {shlex.quote(repo)}", timeout=300, what="clone --repo")
             scrubbed_url = redact_url_userinfo(repo_url)
@@ -1898,19 +1998,9 @@ def run_job(
             else None
         )
         try:
-            try:
-                write_result(disk, job_id, summary_dict())
-                set_status(result.status)
-                report_started = time.monotonic()
-                result.report_url = publish_report(disk, job_id)
-                result.step_timings["report_s"] = round(time.monotonic() - report_started, 1)
-                meta.report_url = result.report_url
-            except KeyboardInterrupt:  # a second Ctrl+C / SIGTERM skips the report, never the sandbox cleanup
-                console.print("[yellow]Report skipped; deleting sandboxes...[/yellow]")
-            except Exception as exc:  # the report is a bonus: never block cleanup
-                console.print(
-                    Text(f"could not publish the report: {type(exc).__name__}: {exc}", style="yellow"), soft_wrap=True
-                )
+            if live is not None:
+                live.stop()  # no more live refreshes; the final page is written once everything is recorded
+            # Clean up before the report: sandboxes stop costing money sooner and the report shows true lifetimes.
             deleted: list[str] = []
             santa_deleted = False
             cleanup_command = f"uv run elves cleanup --job {job_id}"
@@ -1919,12 +2009,17 @@ def run_job(
                 deleted = run.delete_elves()
                 if run.santa is not None and not keep_santa:
                     santa_deleted = safe_delete_sandbox(run.santa)
+                    if santa_deleted:
+                        run.record_end("santa")
                 keep_ids = {run.santa.id} if keep_santa and run.santa is not None else set()
                 try:
                     _, remaining = cleanup_job_sandboxes(client, job_id, keep_ids=keep_ids, run_token=run.token)
                     remaining_sandbox_ids[:] = remaining
                     if run.santa is not None and not keep_santa:
                         santa_deleted = run.santa.id not in remaining_sandbox_ids
+                    for usage in run.usage_list():  # anything no longer listed for this job has been deleted
+                        if usage.sandbox_id not in remaining and not (keep_santa and usage.agent == "santa"):
+                            run.record_end(usage.agent)
                 except Exception as exc:
                     console.print(
                         Text(
@@ -1947,6 +2042,23 @@ def run_job(
                     ),
                     soft_wrap=True,
                 )
+            if keep_santa:
+                run.record_end("santa", keep_alive_seconds=keep_alive_minutes * 60)
+                result.keep_alive_minutes = keep_alive_minutes
+            record_cost()
+            try:
+                write_result(disk, job_id, summary_dict())
+                set_status(result.status)
+                report_started = time.monotonic()
+                result.report_url = publish_report(disk, job_id)
+                result.step_timings["report_s"] = round(time.monotonic() - report_started, 1)
+                meta.report_url = result.report_url
+            except KeyboardInterrupt:  # a second Ctrl+C / SIGTERM skips the report, never the sandbox cleanup
+                console.print("[yellow]Report skipped; sandboxes already cleaned up.[/yellow]")
+            except Exception as exc:  # the report is a bonus: never block cleanup
+                console.print(
+                    Text(f"could not publish the report: {type(exc).__name__}: {exc}", style="yellow"), soft_wrap=True
+                )
             result.duration_seconds = round(time.monotonic() - started, 1)
             result.step_timings["total_s"] = result.duration_seconds
             try:
@@ -1954,21 +2066,15 @@ def run_job(
                 set_status(result.status)
             except Exception:
                 pass
-            shutil.rmtree(brain_dir, ignore_errors=True)
-            if result.status == "done":
-                console.print("[bold green]Done.[/bold green]")
-                console.print(Text(f"App:    {result.app_url}", style="bold green"), soft_wrap=True)
-                if result.report_url:
-                    console.print(Text(f"Report: {result.report_url}", style="bold cyan"), soft_wrap=True)
+            if live is not None and not live.finish():  # the dashboard now shows the final report
                 console.print(
-                    f"Santa's sandbox stays up for about {keep_alive_minutes} min, then Archil deletes it."
-                    if keep_santa
-                    else "Santa's sandbox was deleted."
-                    if santa_deleted
-                    else f"Santa's sandbox could not be deleted; run `{cleanup_command}`."
+                    Text(f"could not write the final dashboard page: {live.last_error}", style="yellow"),
+                    soft_wrap=True,
                 )
-            elif result.report_url:
-                console.print(Text(f"Report: {result.report_url}"), soft_wrap=True)
+            shutil.rmtree(brain_dir, ignore_errors=True)
+            if result.status == "done" and not keep_santa and not santa_deleted:
+                console.print(f"Santa's sandbox could not be deleted; run `{cleanup_command}`.")
+            # App, dashboard and report links, time and cost are printed by `elves run` in its summary box.
             console.print(f"Cleaned up {len(deleted)} elf sandbox(es){' and Santa' if santa_deleted else ''}.")
         finally:
             if restore_sigint is not None:

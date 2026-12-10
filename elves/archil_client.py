@@ -15,6 +15,8 @@ from .preflight import WORKSHOP_DISK_NAME, region_error
 log = logging.getLogger(__name__)
 
 DEFAULT_IMAGE = "node:24-bookworm"
+DEFAULT_VCPU = 2
+DEFAULT_MEM_MIB = 4096
 
 
 def create_client(settings: Settings) -> archil.Archil:
@@ -54,8 +56,8 @@ def create_elf_sandbox(
     job_id: str,
     agent: str,
     base_image: str = DEFAULT_IMAGE,
-    vcpu_count: int = 2,
-    mem_size_mib: int = 4096,
+    vcpu_count: int = DEFAULT_VCPU,
+    mem_size_mib: int = DEFAULT_MEM_MIB,
     max_ttl_seconds: int = 1800,
     mount_path: str = "/workshop",
     subdirectory: str | None = None,

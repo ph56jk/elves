@@ -26,14 +26,15 @@ class MemDisk:
     def list_objects(self, prefix=None, *, recursive=False, **_):
         prefix = prefix or ""
         objects, prefixes = [], set()
-        for key in sorted(self.store):
+        snapshot = self.store.copy()  # the live dashboard thread may write while another thread lists
+        for key in sorted(snapshot):
             if not key.startswith(prefix):
                 continue
             rest = key[len(prefix):]
             if not recursive and "/" in rest:
                 prefixes.add(prefix + rest.split("/", 1)[0] + "/")
             else:
-                objects.append(SimpleNamespace(key=key, size=len(self.store[key])))
+                objects.append(SimpleNamespace(key=key, size=len(snapshot[key])))
         return SimpleNamespace(objects=objects, common_prefixes=sorted(prefixes), is_truncated=False)
 
 
@@ -112,8 +113,11 @@ class _Files:
 
 
 class _Proc:
+    def __init__(self) -> None:
+        self.disconnected = False
+
     def disconnect(self):
-        pass
+        self.disconnected = True
 
     def kill(self):
         pass
@@ -127,6 +131,8 @@ class ScriptedSandbox(FakeSandbox):
         self.state = state
         self.files = _Files()
         self.kwargs = kwargs
+        self.runs: list[tuple[str, dict, _Proc]] = []  # background processes started with run()
+        self.exposed: list[int] = []
 
     def exec(self, command, **kwargs):
         self.commands.append(command)
@@ -159,9 +165,12 @@ class ScriptedSandbox(FakeSandbox):
         return FakeResult(stdout="ok\n")
 
     def run(self, command, **kwargs):
-        return _Proc()
+        proc = _Proc()
+        self.runs.append((command, kwargs, proc))
+        return proc
 
     def expose_port(self, port):
+        self.exposed.append(port)
         return f"{port}-fake.example.app"
 
     def set_timeout(self, *a, **k):

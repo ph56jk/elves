@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any
 
 from .archil_client import redact_secrets
+from .cost import RATES_NOTE, CostEstimate, approx_usd, describe_cost, estimate_cost
 from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent, WorkshopPlan
 from .report_styles import ENHANCED_CSS, header_html
 from .workshop import (
@@ -351,9 +352,32 @@ def contained_notice_notes(data: ReportData) -> list[str]:
     return notes
 
 
-def render_report_html(data: ReportData) -> str:
+def job_cost(data: ReportData, now_ms: int | None = None) -> CostEstimate | None:
+    """The Archil cost estimate of a job, from the sandbox lifetimes recorded in its metadata."""
+    return estimate_cost(data.meta.sandboxes, now_ms=now_ms) if data.meta else None
+
+
+def cost_note(estimate: CostEstimate) -> str:
+    """Plain-text explanation of a cost estimate, shared by the HTML and Markdown reports."""
+    return f"Archil cost: {describe_cost(estimate)}. {RATES_NOTE}"
+
+
+def render_report_html(
+    data: ReportData,
+    *,
+    now_ms: int | None = None,
+    extra_head: str = "",
+    banner_html: str = "",
+    title_prefix: str = "Elves report",
+) -> str:
+    """Render the self-contained report page.
+
+    ``extra_head`` (trusted markup such as a refresh tag), ``banner_html`` (trusted markup shown above the heading)
+    and ``title_prefix`` let the live dashboard reuse exactly the same page; callers must escape any data in them.
+    """
     meta, plan, summary = data.meta, data.plan, data.summary
     elf_results = summary.get("elf_results") or {}
+    cost = job_cost(data, now_ms)
     agents = sorted(
         {b.agent for b in data.board} | {m.agent for m in data.chat} | set(data.tool_logs)
         | (set(elf_results) if isinstance(elf_results, dict) else set())
@@ -390,6 +414,7 @@ def render_report_html(data: ReportData) -> str:
         card("Tests", tests_html),
         card("Merge conflicts", _esc(len(summary.get("merge_conflicts", [])))),
         card("Repair rounds", _esc(summary.get("heal_rounds", 0))),
+        card("Archil cost (est.)", _esc(approx_usd(cost.usd)) if cost else "-"),
     ]
     if "plan_s" in timings:
         cards.insert(4, card("Plan", _esc(f"{timings['plan_s']:.0f}s")))
@@ -428,6 +453,8 @@ def render_report_html(data: ReportData) -> str:
         )
     if planning:
         out.append(f'<p class="sub">Planning: {_esc(planning)}</p>')
+    if cost:
+        out.append(f'<p class="sub">{_esc(cost_note(cost))}</p>')
 
     out.append(f'<h2>Task</h2><p class="full-task">{_esc(full_task)}</p>')
     if brain_rows:
@@ -535,8 +562,8 @@ def render_report_html(data: ReportData) -> str:
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>Elves report: {title}</title><style>{CSS}</style></head>"
-        f'<body><div class="wrap">{"".join(out)}</div></body></html>'
+        f"{extra_head}<title>{_esc(title_prefix)}: {title}</title><style>{CSS}</style></head>"
+        f'<body><div class="wrap">{banner_html}{"".join(out)}</div></body></html>'
     )
 
 
