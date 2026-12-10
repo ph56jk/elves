@@ -32,6 +32,19 @@ Everything below was read from the installed packages with `inspect` or measured
 - `fork_sandbox` is sent with `retry="connect"`: it is never resent once it may have been applied. A timeout can therefore leave a child that exists but was never returned. With `wait=True`, a child that never reaches `running` raises `archil.errors.SandboxStartError`, whose `latest` attribute is the child. Elves tracks `latest` and, before falling back to fresh sandboxes, deletes every sandbox labelled with this run's token except Santa.
 - `start`, `stop`, `pause` and `resume` return a **new** `Sandbox` object. The old handle keeps working for `exec` and `run` (`_moved()` drops its process connection, and the next call reconnects by id), but its `status` is stale. `start`/`stop` are retried on transient errors, so a `start` failure that still surfaces is real: Elves then fails the job (`SantaRestartError`) instead of letting elves work for a Santa that cannot merge.
 
+### Measured live fork spike (2026-12-10)
+
+Measured directly against Archil in `aws-us-east-1` with a sandbox holding a `/workshop` per-job mount and an `http.server` on exposed port `8080`:
+
+| Mode | Wall time | Result | Notes |
+|---|---|---|---|
+| **(A) Fresh `create_elf_sandbox`** | `0.73 s` (`0.86 s` Santa) | PASS (`running`, `on_timeout="delete"`) | `/workshop` mounted; `set_timeout(1800)` returned without error |
+| **(B) `santa.fork()` while `running` (x3 parallel)** | `2.36 s` | **FAIL (`ArchilApiError`)** | `"sandbox has mounted disks: disk ... is mounted at /workshop; stop the sandbox before forking it"` |
+| **(C) `santa.pause()` -> `fork()` (x3 parallel)** | `1.55 s` | **FAIL (`ArchilApiError`)** | Same mounted-disk error (`stop the sandbox before forking it`) |
+| **(D) `santa.stop()` -> `fork()` (x3 parallel) -> `start()`** | `12.39 s` total (`stop` `3.30 s`, 3x `fork` `1.49 s`, `start` `4.99 s`) | **PASS** | All 3 forks came back `running`; after restarting `http.server 8080`, the already-exposed port `8080` URL returned HTTP `200` without re-calling `expose_port(8080)` |
+
+Therefore `_spawn_elves_via_fork()` **must** keep its `stop -> fork -> start` sequence (plus restarting the dashboard HTTP server) whenever the `/workshop` disk is mounted; running or paused forks cannot be used with a mounted disk.
+
 ## MCP SDK (mcp 2.x)
 
 - `FastMCP` was renamed: `from mcp.server.mcpserver import MCPServer`. `MCPServer("elves").add_tool(fn, name=..., description=...)`, `.run(transport="stdio")`, `await server.list_tools()`.
