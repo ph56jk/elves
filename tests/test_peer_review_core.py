@@ -1,10 +1,10 @@
 """Peer review of core planning, best-of, and orchestration edge cases.
 
-Real bugs found (left unfixed because this review may only add tests):
+Bug found by this review, since fixed:
 
-- ``validate_plan`` normalizes leading ``./`` and trailing slashes, but not nested ``/./`` or repeated
-  slashes. Ownership written as ``src/./api`` or ``src//api`` can therefore evade the overlap check even
-  though it denotes the same directory as ``src/api``.
+- ``validate_plan`` normalized leading ``./`` and trailing slashes, but not nested ``/./`` or repeated
+  slashes, so ownership written as ``src/./api`` or ``src//api`` evaded the overlap check. ``_norm_path``
+  now collapses empty and ``.`` segments; the tests below pin that.
 """
 
 import io
@@ -55,10 +55,6 @@ def test_validate_plan_catches_trailing_slash_and_leading_dot_slash_overlap():
     assert any("overlapping ownership" in problem for problem in problems)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="nested dot segments and repeated slashes are not normalized before ownership overlap checks",
-)
 @pytest.mark.parametrize(
     ("first", "second"),
     [

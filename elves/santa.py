@@ -107,10 +107,14 @@ def extract_structured_json(raw_stdout: str) -> dict[str, Any]:
 
 
 def _norm_path(path: str) -> str:
+    """Canonical spelling of an owned path: no empty or ``.`` segments, no trailing slash.
+
+    ``..`` segments are kept (not resolved) so ``validate_plan`` can still reject them, and a leading ``/``
+    is kept so absolute paths are still rejected.
+    """
     p = path.strip().replace("\\", "/")
-    while p.startswith("./"):
-        p = p[2:]
-    return p.rstrip("/")
+    parts = [part for part in p.split("/") if part not in ("", ".")]
+    return ("/" if p.startswith("/") else "") + "/".join(parts)
 
 
 def _looks_like_root_node_package(plan: WorkshopPlan, owned: list[tuple[str, str]]) -> bool:

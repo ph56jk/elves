@@ -316,15 +316,18 @@ def test_validate_plan_normalizes_dot_slash_and_trailing_slash_before_overlap_ch
     assert any("overlapping ownership" in problem for problem in validate_plan(plan, 2))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="_norm_path does not collapse duplicate slashes, so src//x and src/x escape ownership overlap detection",
-)
 def test_validate_plan_treats_duplicate_slashes_as_the_same_path():
     plan = plain_plan(2)
     plan.tasks[0].owns = ["src//x"]
     plan.tasks[1].owns = ["src/x"]
     assert any("overlapping ownership" in problem for problem in validate_plan(plan, 2))
+
+
+@pytest.mark.parametrize("owned", ["/etc/x", "//etc/x", "src/../../x", "src/./../x", "./", ".//.", "//"])
+def test_path_normalization_never_turns_an_invalid_owned_path_into_a_valid_one(owned):
+    plan = plain_plan(2)
+    plan.tasks[0].owns = [owned]
+    assert any("owns an invalid path" in problem for problem in validate_plan(plan, 2))
 
 
 @pytest.mark.parametrize("other", ["src2", "src2/app.js", "src-other/file.js"])
