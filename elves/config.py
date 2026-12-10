@@ -9,7 +9,7 @@ import os
 import re
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 from pydantic import BaseModel
 
 
@@ -43,9 +43,12 @@ def _clean(value: str | None) -> str | None:
 
 
 def load_settings(env_path: Path | None = None) -> Settings:
-    """Load settings from ``env_path`` (default ``./.env``) and the process environment."""
-    load_dotenv(dotenv_path=env_path if env_path is not None else Path.cwd() / ".env", override=False)
-    env = os.environ
+    """Load settings from ``env_path`` (default ``./.env``) and the process environment.
+
+    File values are merged explicitly instead of mutating ``os.environ``; process environment variables win.
+    """
+    file_values = dotenv_values(dotenv_path=env_path if env_path is not None else Path.cwd() / ".env")
+    env = {**file_values, **os.environ}
     kwargs: dict[str, object] = {
         "archil_api_key": _clean(env.get("ARCHIL_API_KEY")),
         "elves_disk_id": _clean(env.get("ELVES_DISK_ID")),

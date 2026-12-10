@@ -20,15 +20,33 @@ from .archil_client import redact_secrets
 from .models import LogEvent
 from .workshop import append_log_event
 
-_STRIP_ENV = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN")
+_KEEP_ENV_EXACT = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "TERM",
+        "SHELL",
+        "TMPDIR",
+        "CLAUDE_CONFIG_DIR",
+    }
+)
+_KEEP_ENV_PREFIXES = ("LC_", "XDG_", "ELVES_")
+
+
+def _keep_env_var(name: str) -> bool:
+    return name in _KEEP_ENV_EXACT or name.startswith(_KEEP_ENV_PREFIXES)
 
 
 def clean_claude_env(base: dict[str, str] | None = None) -> dict[str, str]:
-    """Process environment without any Anthropic credentials (Claude Code must use its own login)."""
-    env = dict(os.environ if base is None else base)
-    for var in _STRIP_ENV:
-        env.pop(var, None)
-    return env
+    """Minimal environment for a Claude brain; unrelated user secrets are not inherited.
+
+    The small Elves namespace is kept for non-secret orchestration settings needed by bridge/mock children.
+    """
+    src = os.environ if base is None else base
+    return {key: value for key, value in src.items() if _keep_env_var(key)}
 
 
 def claude_login_method() -> str | None:
