@@ -31,6 +31,16 @@ _KEEP_ENV_EXACT = frozenset(
         "SHELL",
         "TMPDIR",
         "CLAUDE_CONFIG_DIR",
+        # Network plumbing, not Claude or Archil credentials: without it brains fail behind a proxy or TLS inspection.
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "NO_PROXY",
+        "https_proxy",
+        "http_proxy",
+        "no_proxy",
+        "NODE_EXTRA_CA_CERTS",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
     }
 )
 _KEEP_ENV_PREFIXES = ("LC_", "XDG_", "ELVES_")
@@ -221,6 +231,13 @@ def run_brain(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
         retry = _run_once(spec, disk, job_id, cancel_event)
         retry.retries = 1
         retry.duration_seconds = round(retry.duration_seconds + result.duration_seconds, 2)
+        if retry.tool_calls == 0 and retry.ok:
+            # Twice without a single tool call: the MCP bridge never came up, so nothing was done in the sandbox.
+            retry.exit_code = 1
+            retry.error = (
+                "called no tools in two attempts: Claude could not use the `elves` MCP bridge "
+                "(check `uv run elves bridge --help` and the .env the bridge reads)"
+            )
         return retry
     return result
 

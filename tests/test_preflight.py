@@ -287,3 +287,40 @@ def test_cleanup_guard_warns_once_then_quits_and_restores_the_handler():
     finally:
         restore()
     assert signal.getsignal(signal.SIGINT) is before
+
+
+# ----------------------------------------------------------------------------- brain runner (bridge never came up)
+
+
+def test_brain_that_never_calls_a_tool_fails_with_the_real_cause(tmp_path):
+    from fakes import MemDisk
+
+    from elves.brain_runner import BrainSpec, run_brain
+
+    spec = BrainSpec(
+        agent="elf-1",
+        command=[sys.executable, "-c", "print('I would have done it')"],
+        cwd=str(tmp_path),
+        timeout_seconds=30,
+        retry_on_zero_tools=True,
+    )
+    result = run_brain(spec, MemDisk(), "job-1")
+    assert result.retries == 1
+    assert not result.ok
+    assert "MCP bridge" in result.error
+
+
+def test_proxy_and_ca_settings_reach_the_brains_but_credentials_do_not():
+    from elves.brain_runner import clean_claude_env
+
+    base = {
+        "PATH": "/bin",
+        "HTTPS_PROXY": "http://proxy.local:3128",
+        "NODE_EXTRA_CA_CERTS": "/etc/ssl/corp.pem",
+        "ANTHROPIC_API_KEY": "sk-ant-secret",
+        "ARCHIL_API_KEY": "key-secret-123456",
+    }
+    env = clean_claude_env(base)
+    assert env["HTTPS_PROXY"] == "http://proxy.local:3128"
+    assert env["NODE_EXTRA_CA_CERTS"] == "/etc/ssl/corp.pem"
+    assert "ANTHROPIC_API_KEY" not in env and "ARCHIL_API_KEY" not in env
