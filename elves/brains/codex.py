@@ -22,7 +22,7 @@ from .base import (
 
 
 class CodexAdapter(BrainAdapter):
-    """Contained Codex integration with invocation-scoped MCP config overrides."""
+    """Hardened Codex integration using invocation-scoped feature disables and MCP overrides."""
 
     name = "codex"
     default_model = ""
@@ -30,6 +30,22 @@ class CodexAdapter(BrainAdapter):
     isolation = "contained"
     requires_allow_contained = True
     supports_json_schema = True
+    enabled = True
+    disabled_reason = None
+
+    DISABLED_FEATURES: tuple[str, ...] = (
+        "shell_tool",
+        "unified_exec",
+        "unified_exec_tty",
+        "shell_snapshot",
+        "apps",
+        "browser_use",
+        "computer_use",
+        "view_image",
+        "plugins",
+        "hooks",
+        "code_mode_host",
+    )
 
     def env_allowlist(self, base: dict[str, str] | None = None) -> dict[str, str]:
         return filter_env(base, extra_exact=("CODEX_HOME",))
@@ -77,8 +93,8 @@ class CodexAdapter(BrainAdapter):
             "--ephemeral",
             "--skip-git-repo-check",
             "--ignore-user-config",
-            "--disable",
-            "shell_tool",
+            "--ignore-rules",
+            *[arg for feature in self.DISABLED_FEATURES for arg in ("--disable", feature)],
             "-s",
             "read-only",
             "-C",
@@ -125,6 +141,8 @@ class CodexAdapter(BrainAdapter):
         item = event.get("item") if isinstance(event.get("item"), dict) else event
         item_type = item.get("item_type", item.get("type"))
         if item_type == "mcp_tool_call" or event_type == "mcp_tool_call":
+            if event_type == "item.started":
+                return []
             error = item.get("error")
             status = str(item.get("status", "")).lower()
             ok = not error and status not in {"failed", "error"}
@@ -135,6 +153,23 @@ class CodexAdapter(BrainAdapter):
                     args=self._arguments(item.get("arguments", item.get("input"))),
                     ok=ok,
                     text=str(error or ""),
+                )
+            ]
+        if event_type != "item.started" and item_type in {
+            "command_execution",
+            "file_change",
+            "web_search",
+            "local_shell_call",
+            "function_call",
+            "custom_tool_call",
+        }:
+            return [
+                BrainEvent(
+                    kind="tool_use",
+                    tool=str(item.get("name", item_type)),
+                    args=self._arguments(item.get("arguments", item.get("input", item.get("command")))),
+                    ok=not bool(item.get("error")),
+                    text=str(item.get("error", "")),
                 )
             ]
         if event_type == "item.completed" and item_type in {"agent_message", "message", "text"}:

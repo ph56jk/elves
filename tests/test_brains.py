@@ -9,6 +9,7 @@ from elves.brains import (
     assign_team_brains,
     get_adapter,
     list_adapters,
+    list_enabled_adapters,
     parse_team_spec,
 )
 from elves.brains.base import BrainAdapter, detect_rate_limit, filter_env
@@ -123,6 +124,7 @@ def test_shared_rate_limit_detector_matches_clear_phrases():
 def test_adapter_registry_metadata():
     assert set(ADAPTERS) == {"claude", "codex", "devin", "pi"}
     assert [adapter.name for adapter in list_adapters()] == ["claude", "codex", "devin", "pi"]
+    assert [adapter.name for adapter in list_enabled_adapters()] == ["claude", "codex"]
     assert get_adapter("CLAUDE") is ADAPTERS["claude"]
     assert isinstance(get_adapter("pi"), BrainAdapter)
     with pytest.raises(ValueError, match="unknown brain"):
@@ -133,29 +135,48 @@ def test_adapter_registry_metadata():
     assert claude.requires_allow_contained is False
     assert claude.supports_json_schema is True
     assert claude.default_model == "sonnet"
-    for name in ("codex", "devin"):
-        assert get_adapter(name).isolation == "contained"
-        assert get_adapter(name).requires_allow_contained is True
-    assert get_adapter("pi").isolation == "isolated"
+    assert claude.enabled is True
+    assert claude.disabled_reason is None
+
+    codex = get_adapter("codex")
+    assert codex.isolation == "contained"
+    assert codex.requires_allow_contained is True
+    assert codex.enabled is True
+    assert codex.disabled_reason is None
+
+    devin = get_adapter("devin")
+    assert devin.isolation == "contained"
+    assert devin.enabled is False
+    assert devin.disabled_reason
+
+    pi = get_adapter("pi")
+    assert pi.isolation == "isolated"
+    assert pi.enabled is False
+    assert pi.disabled_reason
 
 
 def test_parse_and_assign_team_specs():
     assert parse_team_spec("claude:2,codex:2") == ["claude", "claude", "codex", "codex"]
     assert parse_team_spec("claude,codex") == ["claude", "codex"]
     assert assign_team_brains(2) == {"elf-1": "claude", "elf-2": "claude"}
-    assert assign_team_brains(3, "claude:2,pi:1") == {"elf-1": "claude", "elf-2": "claude", "elf-3": "pi"}
+    assert assign_team_brains(2, "claude:1,codex:1") == {"elf-1": "claude", "elf-2": "codex"}
 
-    for spec in ["", "unknown", "claude:0", "claude:-1", "claude:nope", "claude,,pi"]:
+    for spec in ["", "unknown", "claude:0", "claude:-1", "claude:nope", "claude,,codex"]:
         with pytest.raises(ValueError):
             parse_team_spec(spec)
+    for disabled in ("devin", "pi", "claude:1,devin:1", "claude:1,pi:1"):
+        with pytest.raises(ValueError, match="not enabled"):
+            parse_team_spec(disabled)
     with pytest.raises(ValueError, match="maximum"):
         parse_team_spec("claude:20")
     with pytest.raises(ValueError, match="implies 3 elves"):
-        assign_team_brains(2, "claude:2,pi:1")
+        assign_team_brains(2, "claude:2,codex:1")
     with pytest.raises(ValueError):
         assign_team_brains(0)
     with pytest.raises(ValueError, match="unknown brain"):
         assign_team_brains(1, default_brain="unknown")
+    with pytest.raises(ValueError, match="not enabled"):
+        assign_team_brains(1, default_brain="pi")
 
 
 def test_claude_invocation_writes_mcp_config_and_uses_strict_flags(tmp_path):
@@ -223,8 +244,21 @@ def test_codex_invocation_uses_ephemeral_empty_dir_and_inline_toml(tmp_path):
     assert empty_dir.exists()
     assert invocation.cleanup_paths == [empty_dir]
     command = invocation.command
-    assert command[:6] == ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config"]
-    assert command[command.index("--disable") + 1] == "shell_tool"
+    assert command[:7] == [
+        "codex",
+        "exec",
+        "--json",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "--ignore-user-config",
+        "--ignore-rules",
+    ]
+    disabled = [command[index + 1] for index, value in enumerate(command[:-1]) if value == "--disable"]
+    assert disabled == list(CodexAdapter.DISABLED_FEATURES)
+    assert "shell_tool" in disabled
+    assert "unified_exec" in disabled
+    assert "plugins" in disabled
+    assert "hooks" in disabled
     assert command[command.index("-s") + 1] == "read-only"
     assert command[command.index("-C") + 1] == str(empty_dir)
     overrides = [command[index + 1] for index, value in enumerate(command[:-1]) if value == "-c"]

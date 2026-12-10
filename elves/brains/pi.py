@@ -31,6 +31,8 @@ class PiAdapter(BrainAdapter):
     isolation = "isolated"
     requires_allow_contained = False
     supports_json_schema = False
+    enabled = False
+    disabled_reason = "not enabled: uses Anthropic API-key billing or unsupported local quota policy"
 
     def env_allowlist(self, base: dict[str, str] | None = None) -> dict[str, str]:
         return filter_env(base, extra_exact=("PI_CODING_AGENT_DIR",))

@@ -30,6 +30,8 @@ class ClaudeAdapter(BrainAdapter):
     isolation = "isolated"
     requires_allow_contained = False
     supports_json_schema = True
+    enabled = True
+    disabled_reason = None
 
     def env_allowlist(self, base: dict[str, str] | None = None) -> dict[str, str]:
         return filter_env(base, extra_exact=("CLAUDE_CONFIG_DIR",))

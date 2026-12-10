@@ -31,6 +31,8 @@ class DevinAdapter(BrainAdapter):
     isolation = "contained"
     requires_allow_contained = True
     supports_json_schema = False
+    enabled = False
+    disabled_reason = "not enabled: contained only with commercial Max plan billing risk"
 
     def check_auth(self, runner: Any = None) -> AuthStatus:
         run = runner or default_auth_runner

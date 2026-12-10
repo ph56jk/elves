@@ -174,6 +174,8 @@ class BrainAdapter(ABC):
     isolation: Literal["isolated", "contained", "unsupported"]
     requires_allow_contained: bool
     supports_json_schema: bool = False
+    enabled: bool = True
+    disabled_reason: str | None = None
 
     def env_allowlist(self, base: dict[str, str] | None = None) -> dict[str, str]:
         """Return the minimal environment needed by this CLI."""

@@ -26,9 +26,23 @@ def get_adapter(name: str) -> BrainAdapter:
         raise ValueError(f"unknown brain {name!r}; expected one of: {known}") from exc
 
 
-def list_adapters() -> list[BrainAdapter]:
-    """Return every registered adapter in registry order."""
-    return list(ADAPTERS.values())
+def list_adapters(*, include_disabled: bool = True) -> list[BrainAdapter]:
+    """Return registered adapters in registry order, optionally filtering to enabled ones."""
+    adapters = list(ADAPTERS.values())
+    return adapters if include_disabled else [adapter for adapter in adapters if adapter.enabled]
+
+
+def list_enabled_adapters() -> list[BrainAdapter]:
+    """Return only adapters enabled by project policy."""
+    return list_adapters(include_disabled=False)
+
+
+def _require_enabled_adapter(name: str) -> BrainAdapter:
+    adapter = get_adapter(name)
+    if not adapter.enabled:
+        reason = adapter.disabled_reason or "disabled by policy"
+        raise ValueError(f"brain {adapter.name!r} is not enabled: {reason}")
+    return adapter
 
 
 def parse_team_spec(spec: str, *, max_elves: int = 19) -> list[str]:
@@ -44,7 +58,7 @@ def parse_team_spec(spec: str, *, max_elves: int = 19) -> list[str]:
             raise ValueError("team specification contains an empty entry")
         name, separator, count_text = part.partition(":")
         name = name.strip().lower()
-        get_adapter(name)  # validate before counting
+        _require_enabled_adapter(name)  # validate existence and enabled policy before counting
         if not separator:
             count = 1
         else:
@@ -82,7 +96,7 @@ def assign_team_brains(
             )
     else:
         default = default_brain.strip().lower()
-        get_adapter(default)
+        _require_enabled_adapter(default)
         team = [default] * elves_count
     return {f"elf-{index}": brain for index, brain in enumerate(team, start=1)}
 
@@ -101,5 +115,6 @@ __all__ = [
     "filter_env",
     "get_adapter",
     "list_adapters",
+    "list_enabled_adapters",
     "parse_team_spec",
 ]
