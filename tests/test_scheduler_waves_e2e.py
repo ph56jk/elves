@@ -1,11 +1,24 @@
-"""Tests of the real wave loop (``run_job`` -> ``_execute_task_waves``) on fake sandboxes and brains."""
+"""Property-style tests of the real wave loop (``run_job`` -> ``_execute_task_waves`` -> ``_integrate``).
+
+Random DAG plans run end to end on fake sandboxes with brains that fail at random (offline: no Archil, no
+Claude). Each run is checked against what the fake brains actually did, read back from the prompts:
+
+- dependencies: a task's brain starts only after every dependency succeeded *and was merged* into main;
+- failover: a retry never reuses the brain kind that failed, when the team has another kind;
+- no lost work: preparing a reused sandbox never deletes a completed branch, and a run is ``done`` exactly
+  when every task succeeded (else it fails and names the task);
+- no double merges: every completed branch is merged into main exactly once, failed attempts never;
+- accounting: ``elf_results[slot]["tasks"]`` lists every attempt with its real outcome; sandboxes are reused.
+"""
 
 from __future__ import annotations
 
 import io
+import random
 import re
 import shlex
 
+import pytest
 from rich.console import Console
 
 from elves import orchestrator
@@ -17,6 +30,7 @@ from elves.models import TaskSpec, WorkshopPlan
 from elves.orchestrator import run_job
 
 from fakes import MemDisk, ScriptedClient
+from test_scheduler_properties import random_dag
 
 TITLE_RE = re.compile(r"# Your task: title (\S+)")
 BRANCH_RE = re.compile(r"branch `([^`]+)`")
@@ -95,6 +109,173 @@ def merge_count(santa_commands: list[str], branch: str, upto: int | None = None)
     return sum(
         1 for command in santa_commands[:upto] if command.startswith("git merge --no-ff") and command.endswith(" " + ref)
     )
+
+
+def check_run(tasks, n_slots, kinds, result, client, attempts, batches):
+    by_id = {task.id: task for task in tasks}
+    team_kinds = {kinds[index % len(kinds)] for index in range(n_slots)}  # failover stays inside the team
+    santa, elves = client.created[0], client.created[1:]
+    ok_branch = {run["task"]: run["branch"] for run in attempts if run["ok"]}
+    all_done = set(ok_branch) == set(by_id)
+
+    assert len(elves) == n_slots, "sandboxes must be reused, never re-created"
+    assert all(len({run["slot"] for run in batch}) == len(batch) <= n_slots for batch in batches)
+    assert len({run["branch"] for run in attempts}) == len(attempts), "a branch was reused"
+    for run in attempts:
+        assert run["attempt"] <= 2
+        for dep in by_id[run["task"]].depends_on:
+            dep_run = next(a for a in attempts if a["task"] == dep and a["ok"])
+            assert dep_run["batch"] < run["batch"], f"{run['task']} ran before {dep}"
+            # The dependency's branch was merged into main before this brain started.
+            assert merge_count(santa.commands, dep_run["branch"], run["santa_commands"]) == 1
+        assert run["brain"] in team_kinds
+        if run["attempt"] == 2 and len(team_kinds) > 1:
+            first = next(a for a in attempts if a["task"] == run["task"] and a["attempt"] == 1)
+            assert run["brain"] != first["brain"], f"{run['task']} retried on the brain that failed it"
+
+    # Preparing a reused sandbox never deletes a completed branch.
+    for box in elves:
+        for command in box.commands:
+            for deleted in re.findall(r"git push -q origin --delete (\S+)", command):
+                assert deleted not in ok_branch.values(), f"deleted completed branch {deleted}"
+
+    if all_done:
+        assert result.status == "done", result.error
+        assert sorted(result.merged_branches) == sorted(ok_branch.values())
+        for task_id, branch in ok_branch.items():
+            assert merge_count(santa.commands, branch) == 1, f"{branch} merged {merge_count(santa.commands, branch)}x"
+    else:
+        assert result.status == "failed"
+        failed_twice = {run["task"] for run in attempts if run["attempt"] == 2 and not run["ok"]}
+        assert failed_twice and "elves failed" in (result.error or "")
+        assert any(task_id in result.error for task_id in failed_twice)
+    for run in attempts:
+        if not run["ok"]:
+            assert merge_count(santa.commands, run["branch"]) == 0, "a failed attempt was merged"
+
+    # Accounting: per-slot attempt history matches what really ran.
+    recorded = [
+        (slot, item["task"], item["attempt"], item["branch"], item["brain"], item["ok"])
+        for slot, entry in result.elf_results.items()
+        for item in entry["tasks"]
+    ]
+    expected = [(r["slot"], r["task"], r["attempt"], r["branch"], r["brain"], r["ok"]) for r in attempts]
+    assert sorted(recorded) == sorted(expected)
+    for slot, entry in result.elf_results.items():
+        assert entry["attempts"] == len(entry["tasks"])
+
+
+@pytest.mark.parametrize("seed", range(30), ids=lambda seed: f"seed-{seed}")
+def test_random_plans_with_random_brain_failures(monkeypatch, seed):
+    rng = random.Random(500 + seed)
+    tasks, n_slots = random_dag(rng, max_tasks=8, flat=rng.random() < 0.3)
+    kinds = rng.choice([["claude"], ["claude", "codex"], ["codex", "claude"]])
+    fail_rate = rng.choice([0.0, 0.25, 0.5])
+    decisions: dict[tuple[str, int], bool] = {}
+
+    def decide(task_id, attempt, brain):
+        return decisions.setdefault((task_id, attempt), rng.random() >= fail_rate)
+
+    outcome = run_plan(monkeypatch, tasks, n_slots, kinds, decide)
+    check_run(tasks, n_slots, kinds, *outcome)
+
+
+def test_failover_lands_on_the_planned_slot_with_the_other_brain_and_keeps_finished_work(monkeypatch):
+    """claude:2,codex:1 with two tasks planned on elf-1: the original code retried on claude and deleted elf-1."""
+    tasks = [
+        TaskSpec(id="t1", agent="elf-1", title="title t1", instructions="t1", owns=["t1.js"]),
+        TaskSpec(id="a", agent="elf-1", title="title a", instructions="a", owns=["a.js"]),
+        TaskSpec(id="t3", agent="elf-2", title="title t3", instructions="t3", owns=["t3.js"]),
+    ]
+    result, client, attempts, batches = run_plan(
+        monkeypatch, tasks, 3, ["claude", "claude", "codex"], lambda task_id, attempt, brain: (task_id, attempt) != ("a", 1)
+    )
+    check_run(tasks, 3, ["claude", "claude", "codex"], result, client, attempts, batches)
+    assert result.status == "done", result.error
+    retry = [run for run in attempts if run["attempt"] == 2]
+    assert [(r["task"], r["slot"], r["brain"], r["branch"]) for r in retry] == [("a", "elf-1", "codex", "elf-1-a-r2")]
+    assert sorted(result.merged_branches) == ["elf-1", "elf-1-a-r2", "elf-3"]
+    assert result.elf_results["elf-2"]["ok"] is False  # elf-2 really failed its one attempt
+    assert result.elf_results["elf-1"]["tasks"][-1]["ok"] is True
+
+
+def test_retry_prompt_explains_the_failure_and_the_fresh_checkout(monkeypatch):
+    tasks = [TaskSpec(id="api", agent="elf-1", title="title api", instructions="api", owns=["api.js"])]
+    prompts = []
+
+    def decide(task_id, attempt, brain):
+        return attempt == 2
+
+    real_build = orchestrator._build_task_spec
+
+    def spy(*args, **kwargs):
+        spec, cleanup = real_build(*args, **kwargs)
+        prompts.append(_prompt_of(spec))
+        return spec, cleanup
+
+    monkeypatch.setattr(orchestrator, "_build_task_spec", spy)
+    result, *_ = run_plan(monkeypatch, tasks, 1, ["claude"], decide)
+    assert result.status == "done", result.error
+    assert "retry attempt" not in prompts[0]
+    assert "retry attempt 2 for task api" in prompts[1]
+    assert "previous attempt failed: rate limited: 429" in prompts[1]
+    assert "fresh branch from the current main" in prompts[1]
+
+
+def test_santa_keeps_the_merge_commits_of_earlier_waves(monkeypatch):
+    """Wave merges are pushed before integration; integration used to overwrite them in commits_by_agent."""
+    from fakes import FakeResult, ScriptedSandbox
+
+    premerges = iter(["p1 Merge elf-1/api (api)", "p2 Merge elf-2/ui (ui)"])
+
+    class SantaBox(ScriptedSandbox):
+        def exec(self, command, **kwargs):
+            if command == "git log --format='%h %s' HEAD~1..HEAD":
+                self.commands.append(command)
+                return FakeResult(stdout=next(premerges) + "\n")
+            if command.startswith("git log --format='%h %s' --committer=santa"):
+                self.commands.append(command)
+                return FakeResult(stdout="f2 fix: repair\nf1 Merge elf-1/docs (docs)\n")
+            return super().exec(command, **kwargs)
+
+    class Client(ScriptedClient):
+        def __init__(self):
+            super().__init__({})
+            outer, boxes = self, self.sandboxes
+
+            class _Boxes:
+                def create(self, **kwargs):
+                    if outer.created:
+                        return boxes.create(**kwargs)
+                    box = SantaBox(outer.state, **kwargs)
+                    outer.created.append(box)
+                    return box
+
+            self.sandboxes = _Boxes()
+
+    tasks = [
+        TaskSpec(id="api", agent="elf-1", title="title api", instructions="api", owns=["server.js"]),
+        TaskSpec(id="ui", agent="elf-2", title="title ui", instructions="ui", owns=["app.js"], depends_on=["api"]),
+        TaskSpec(id="docs", agent="elf-1", title="title docs", instructions="docs", owns=["README.md"], depends_on=["ui"]),
+    ]
+    monkeypatch.setattr(orchestrator, "claude_login_method", lambda: "claude.ai")
+    monkeypatch.setattr(orchestrator, "plan_with_santa", lambda *a, **kw: _plan(tasks))
+    monkeypatch.setattr(
+        orchestrator,
+        "run_brains_parallel",
+        lambda specs, *a, **kw: {s.agent: BrainRunResult(agent=s.agent, exit_code=0, tool_calls=1) for s in specs},
+    )
+    result = run_job(
+        Settings(), "waves", elves=2, mock=False, client=Client(), disk=MemDisk(),
+        console=Console(file=io.StringIO(), width=200), verify_url=False, keep_alive_minutes=0,
+    )
+    assert result.status == "done", result.error
+    assert result.commits_by_agent["santa"] == [
+        "p1 Merge elf-1/api (api)",
+        "p2 Merge elf-2/ui (ui)",
+        "f1 Merge elf-1/docs (docs)",
+        "f2 fix: repair",
+    ]
 
 
 def test_a_final_failure_stops_the_run_before_merging_that_wave(monkeypatch):

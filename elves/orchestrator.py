@@ -490,27 +490,58 @@ def _verify_contained_empty_dirs(
                 pass
 
 
-def _record_brain_result(result: RunResult, agent: str, brain: BrainRunResult, brain_kind: str) -> None:
-    """Accumulate repeated task attempts on one elf slot while keeping report-required keys."""
+def _record_brain_result(
+    result: RunResult,
+    agent: str,
+    brain: BrainRunResult,
+    brain_kind: str,
+    *,
+    task_id: str | None = None,
+    attempt: int | None = None,
+    branch: str | None = None,
+    failure: str | None = None,
+) -> None:
+    """Accumulate repeated task attempts on one elf slot while keeping report-required keys.
+
+    The top-level keys describe the slot's latest attempt; ``tasks`` keeps every attempt (task, attempt,
+    branch, brain, outcome), so a slot whose attempt failed and was retried elsewhere is not misread.
+    ``failure`` is the attempt's failure reason when the orchestrator rejected it although the brain itself
+    exited cleanly (it did not push its branch, for example).
+    """
     previous = result.elf_results.get(agent) or {}
+    attempt_ok = brain.ok and failure is None
+    error = brain.error if not brain.ok else failure
+    tasks = [dict(item) for item in previous.get("tasks") or [] if isinstance(item, dict)]
+    if task_id is not None:
+        tasks.append(
+            {
+                "task": task_id,
+                "attempt": attempt or 1,
+                "branch": branch,
+                "brain": brain_kind,
+                "ok": attempt_ok,
+                "error": error,
+            }
+        )
 
     def number(key: str) -> float:
         value = previous.get(key, 0)
         return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
 
     result.elf_results[agent] = {
-        "ok": brain.ok,
+        "ok": attempt_ok,
         "exit_code": brain.exit_code,
         "seconds": round(number("seconds") + brain.duration_seconds, 2),
         "tool_calls": int(number("tool_calls")) + brain.tool_calls,
         "retries": int(number("retries")) + brain.retries,
-        "error": brain.error,
+        "error": error,
         "brain": brain_kind,
         "brain_kind": brain_kind,
         "stalled": bool(previous.get("stalled")) or brain.stalled,
         "rate_limited": bool(previous.get("rate_limited")) or brain.rate_limited,
         "rate_limit_reason": brain.rate_limit_reason or previous.get("rate_limit_reason"),
         "attempts": int(number("attempts")) + 1,
+        "tasks": tasks,
     }
 
 
@@ -1253,7 +1284,6 @@ def _execute_task_waves(
             branch = item["branch"]
             brain_kind = item["brain"]
             brain = brain_results.get(slot) or BrainRunResult(agent=slot, exit_code=-1, error="brain result missing")
-            _record_brain_result(result, slot, brain, brain_kind)
 
             failure_reason = None
             if not brain.ok:
@@ -1262,6 +1292,16 @@ def _execute_task_waves(
                 )
             elif not _remote_branch_exists(run.santa, branch):
                 failure_reason = f"{slot} did not push origin/{branch}; nothing to merge"
+            _record_brain_result(
+                result,
+                slot,
+                brain,
+                brain_kind,
+                task_id=task_spec.id,
+                attempt=item["attempt"],
+                branch=branch,
+                failure=failure_reason,
+            )
 
             if failure_reason is None:
                 queue.mark_done(task_spec.id)
@@ -1518,9 +1558,12 @@ def _integrate(
             raise OrchestratorError("integration tests failed:\n" + output[-800:])
         what = "install failed" if install.exit_code != 0 else "tests failed"
         heal(f"{what} after merging all branches", output)
-    result.commits_by_agent["santa"] = _git_commits(
-        santa, f"--committer=santa origin/{shlex.quote(main_branch)}..HEAD"
-    )  # Santa's merges and repairs only (the elves' own commits are listed under their names)
+    # Santa's merges and repairs only (the elves' own commits are listed under their names). Merges of
+    # earlier waves were already pushed, so they are not in this range: keep them, oldest first.
+    santa_commits = result.commits_by_agent.setdefault("santa", [])
+    for commit in reversed(_git_commits(santa, f"--committer=santa origin/{shlex.quote(main_branch)}..HEAD")):
+        if commit not in santa_commits:
+            santa_commits.append(commit)
     graph_res = exec_with_retry(
         santa, "git log --graph --oneline --decorate -n 30", cwd=WORK, timeout_seconds=60
     )
