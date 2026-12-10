@@ -439,6 +439,7 @@ def run_job(
             "duration_seconds": round(time.monotonic() - started, 1),
             "keep_alive_minutes": keep_alive_minutes,
             "elf_results": result.elf_results,
+            "plan_attempts": result.plan_attempts,
             "remaining_sandboxes": remaining_sandbox_ids,
         }
 
@@ -505,8 +506,19 @@ def run_job(
             run.stage(
                 f"Santa is planning with Claude ({settings.elves_santa_model}, effort {settings.elves_santa_effort})"
             )
+
+            def record_attempt(stats: dict[str, Any]) -> None:
+                result.plan_attempts.append(stats)
+                tokens = stats.get("output_tokens")
+                run.stage(
+                    f"Plan attempt {stats['attempt']}: {stats['seconds']:.0f}s"
+                    + (f", {tokens} output tokens" if tokens is not None else "")
+                    + (" (rejected, asking again)" if stats["problems"] else "")
+                )
+
             plan = plan_with_santa(
-                task, repo_tree, elves, settings.elves_santa_model, effort=settings.elves_santa_effort
+                task, repo_tree, elves, settings.elves_santa_model, effort=settings.elves_santa_effort,
+                on_attempt=record_attempt,
             )
         result.sandboxes_used = 1 + len(plan.tasks)
         write_plan(disk, job_id, plan)

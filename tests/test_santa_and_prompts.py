@@ -190,6 +190,28 @@ def test_plan_with_santa_replans_when_elves_are_not_connected():
     assert "neither depends on nor provides" in prompts[1]
 
 
+def test_plan_with_santa_reports_every_attempt():
+    flat = plan()
+    flat.tasks[1].depends_on = []
+    raw_ok = json.dumps({"structured_output": plan().model_dump(), "duration_ms": 61234, "duration_api_ms": 60000,
+                         "num_turns": 1, "usage": {"output_tokens": 2345}})
+    answers = [envelope(flat), raw_ok]
+    stats = []
+    plan_with_santa("Build X", "", 2, "opus", runner=lambda *a: answers.pop(0), on_attempt=stats.append)
+    assert [s["attempt"] for s in stats] == [1, 2]
+    assert stats[0]["problems"] and "output_tokens" not in stats[0]
+    assert stats[1]["problems"] == [] and stats[1]["output_tokens"] == 2345 and stats[1]["num_turns"] == 1
+    assert stats[1]["duration_ms"] == 61234 and isinstance(stats[1]["seconds"], float)
+
+
+def test_attempt_stats_tolerates_non_json_and_odd_envelopes():
+    from elves.santa import attempt_stats
+
+    assert attempt_stats(1, "garbage", 2.04, ["bad"]) == {"attempt": 1, "seconds": 2.0, "problems": ["bad"]}
+    odd = attempt_stats(2, json.dumps({"usage": "x", "num_turns": "2"}), 1, [])
+    assert "output_tokens" not in odd and "num_turns" not in odd
+
+
 def test_plan_schema_requires_depends_on_and_provides():
     task_schema = PLAN_JSON_SCHEMA["properties"]["tasks"]["items"]
     assert task_schema["properties"]["provides"] == {"type": "string"}

@@ -55,6 +55,21 @@ def go(state, **kwargs):
     return result, client, disk
 
 
+def test_planning_attempts_are_recorded_in_the_result(wiring, monkeypatch):
+    def fake_plan(task, tree, n, model, **kw):
+        kw["on_attempt"]({"attempt": 1, "seconds": 42.0, "output_tokens": 1500, "num_turns": 1, "problems": []})
+        assert kw["effort"] == "medium"  # ELVES_SANTA_EFFORT default reaches the planning call
+        return build_mock_plan(task, n)
+
+    monkeypatch.setattr(orchestrator, "plan_with_santa", fake_plan)
+    result, client, disk = go(wiring)
+    assert result.status == "done", result.error
+    assert result.plan_attempts == [{"attempt": 1, "seconds": 42.0, "output_tokens": 1500, "num_turns": 1,
+                                     "problems": []}]
+    summary = json.loads(disk.store[f"jobs/{result.job_id}/result/summary.json"])
+    assert summary["plan_attempts"][0]["output_tokens"] == 1500 and "plan_s" in summary["step_timings"]
+
+
 def test_clean_claude_run_builds_prompts_and_publishes_a_report(wiring):
     result, client, disk = go(wiring)
     assert result.status == "done", result.error

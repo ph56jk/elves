@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from .models import LogEvent
-from .report import ReportData, public_text
+from .report import ReportData, planning_summary, public_text
 
 _NOTABLE_MARKDOWN_TOOLS = {"bash", "write_file", "edit_file", "read_file", "grep"}
 _MAX_TOOL_EVENTS_PER_AGENT = 40
@@ -89,6 +89,7 @@ def render_report_markdown(data: ReportData) -> str:
         ["Elves", elves],
         ["Sandboxes", summary.get("sandboxes_used", elves + 1)],
         ["Time", f"{duration:.0f}s" if duration else "-"],
+        ["Planning", planning_summary(summary) or "-"],
         ["Tests", tests_text],
         ["Merge conflicts", len(summary.get("merge_conflicts", []) or [])],
         ["Repair rounds", summary.get("heal_rounds", 0)],

@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -248,6 +249,23 @@ def validate_plan(
 Runner = Callable[[str, str, str, int], str]
 
 
+def attempt_stats(attempt: int, raw: str, seconds: float, problems: list[str]) -> dict[str, Any]:
+    """What one planning call cost: wall time, plus Claude Code's own numbers from its JSON result envelope."""
+    stats: dict[str, Any] = {"attempt": attempt, "seconds": round(seconds, 1), "problems": problems[:5]}
+    try:
+        envelope = json.loads(raw)
+    except ValueError:
+        return stats
+    if isinstance(envelope, dict):
+        for key in ("duration_ms", "duration_api_ms", "num_turns"):
+            if isinstance(envelope.get(key), (int, float)):
+                stats[key] = envelope[key]
+        usage = envelope.get("usage")
+        if isinstance(usage, dict) and isinstance(usage.get("output_tokens"), int):
+            stats["output_tokens"] = usage["output_tokens"]
+    return stats
+
+
 def run_claude_json(
     prompt: str, schema_json: str, model: str, timeout_seconds: int, effort: str | None = None
 ) -> str:
@@ -284,8 +302,12 @@ def plan_with_santa(
     runner: Runner | None = None,
     timeout_seconds: int = 600,
     effort: str | None = None,
+    on_attempt: Callable[[dict[str, Any]], None] | None = None,
 ) -> WorkshopPlan:
-    """Ask Santa for a plan; if it is invalid, ask once more with the problems listed."""
+    """Ask Santa for a plan; if it is invalid, ask once more with the problems listed.
+
+    ``on_attempt`` receives :func:`attempt_stats` for every planning call, accepted or rejected.
+    """
     runner = runner or functools.partial(run_claude_json, effort=effort)
     names = ", ".join(f"elf-{i}" for i in range(1, elves_count + 1))
     base = render_prompt("santa_plan.md", task=task, repo_tree=repo_tree, elves_count=elves_count, elf_names=names)
@@ -293,16 +315,19 @@ def plan_with_santa(
     prompt = base
     problems: list[str] = []
     for attempt in range(2):
+        started = time.monotonic()
+        raw = ""
         try:
-            data = extract_structured_json(runner(prompt, schema, model, timeout_seconds))
-            plan = WorkshopPlan.model_validate(data)
+            raw = runner(prompt, schema, model, timeout_seconds)
+            plan = WorkshopPlan.model_validate(extract_structured_json(raw))
             normalize_depends_on(plan)
             problems = validate_plan(plan, elves_count, require_package_json=True, require_handoff=True)
         except (PlanningError, ValidationError) as exc:
             problems = [str(exc)[:500]]
-        else:
-            if not problems:
-                return plan
+        if on_attempt is not None:
+            on_attempt(attempt_stats(attempt + 1, raw, time.monotonic() - started, problems))
+        if not problems:
+            return plan
         prompt = (
             base
             + "\n\n# Your previous plan was rejected\n\nFix these problems and answer again:\n"

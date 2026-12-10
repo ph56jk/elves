@@ -99,6 +99,20 @@ def test_report_highlights_mentions_with_agent_colors():
     assert len({santa_hue, elf1_hue, elf2_hue}) == 3
 
 
+def test_report_records_plan_duration_and_attempts():
+    summary = {
+        "status": "done", "step_timings": {"init_s": 5.0, "plan_s": 92.4, "work_s": 140.0},
+        "plan_attempts": [
+            {"attempt": 1, "seconds": 40.2, "problems": ["elf-3 neither depends on nor provides"]},
+            {"attempt": 2, "seconds": 48.9, "output_tokens": 2345, "num_turns": 1, "problems": []},
+        ],
+    }
+    html = render_report_html(data(summary=summary))
+    assert '<div class="k">Planning</div><div class="v">92s</div>' in html
+    assert "Planning: 92s; 2 attempts: 40s, rejected; 49s, 2,345 output tokens, 1 turn" in html
+    assert '<div class="k">Planning</div><div class="v">-</div>' in render_report_html(data(summary={}))
+
+
 def test_report_escapes_everything():
     html = render_report_html(data(task="<script>alert(1)</script>"))
     assert "<script>alert" not in html
