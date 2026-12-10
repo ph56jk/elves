@@ -746,18 +746,7 @@ def run_job(
         if live is not None and not live.finish():  # the dashboard now shows the final report
             console.print(f"[yellow]could not write the final dashboard page: {live.last_error}[/yellow]")
         shutil.rmtree(brain_dir, ignore_errors=True)
-        if result.status == "done":
-            console.print("[bold green]Done.[/bold green]")
-            console.print(f"[bold green]App:[/bold green]    {result.app_url}", soft_wrap=True)
-            if result.report_url:
-                console.print(f"[bold cyan]Report:[/bold cyan] {result.report_url}", soft_wrap=True)
-            console.print(
-                f"Santa's sandbox stays up for about {keep_alive_minutes} min, then Archil deletes it."
-                if keep_santa
-                else "Santa's sandbox was deleted."
-            )
-        elif result.report_url:
-            console.print(f"Report: {result.report_url}", soft_wrap=True)
+        # App, dashboard and report links, time and cost are printed by `elves run` in its summary box.
         console.print(f"Cleaned up {len(deleted)} elf sandbox(es){'' if keep_santa else ' and Santa'}.")
         if in_main and previous_term is not None:
             signal.signal(signal.SIGTERM, previous_term)

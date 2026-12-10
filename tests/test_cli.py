@@ -347,8 +347,14 @@ def test_run_success_passes_options_and_prints_the_result(runner, tmp_path, monk
             job_id="job-1",
             status="done",
             duration_seconds=12.3,
+            tests_passed=True,
             app_url="https://app.invalid",
+            dashboard_url="https://dash.invalid/live.html",
             report_url="https://report.invalid",
+            keep_alive_minutes=5,
+            cost_usd=0.076,
+            sandbox_minutes=24.0,
+            keep_alive_cost_usd=0.0158,
         )
 
     monkeypatch.setattr(orchestrator, "run_job", fake_run_job)
@@ -373,7 +379,19 @@ def test_run_success_passes_options_and_prints_the_result(runner, tmp_path, monk
     )
 
     assert result.exit_code == 0
-    assert result.output == "Job job-1: done in 12s | app https://app.invalid | report https://report.invalid\n"
+    lines = result.output.splitlines()
+    assert "Elves run summary · job-1" in lines[1] and lines[-1].strip("─") == ""
+    for row in (
+        " Status     done · tests passed",
+        " App        https://app.invalid",
+        " Dashboard  https://dash.invalid/live.html",
+        " Report     https://report.invalid",
+        " Time       12s",
+        " Cost       ~$0.076 Archil compute estimate (24.0 sandbox-min; keep-alive adds up to ~$0.016)",
+        " Stays up   about 5 min (app and dashboard), then Archil deletes it",
+    ):
+        assert row in lines, row
+    assert "offline" not in result.output and "Traceback" not in result.output
     assert len(calls) == 1
     settings, task, kwargs = calls[0]
     assert settings.archil_api_key == API_KEY
@@ -432,7 +450,9 @@ def test_run_non_done_result_exits_one(runner, tmp_path, monkeypatch):
     result = runner.invoke(app, ["run", "Build thing", "--env-file", str(env_file)])
 
     assert result.exit_code == 1
-    assert "Job job-1: failed in 1s" in result.output
+    assert "Elves run summary · job-1" in result.output
+    assert " Status     failed" in result.output and " Time       1s" in result.output
+    assert " Error      integration failed" in result.output
     assert "Traceback" not in result.output
 
 

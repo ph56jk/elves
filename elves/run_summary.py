@@ -1,0 +1,71 @@
+"""The summary box printed at the end of ``elves run``: app, dashboard, report, time and cost in one place.
+
+The box is framed by horizontal rules only and every line is printed with soft wrapping, so long share URLs are
+never broken up by box borders and can be copied straight from the terminal.
+"""
+
+from __future__ import annotations
+
+from rich.console import Console
+from rich.text import Text
+
+from .cost import format_usd
+from .models import RunResult
+from .watch_format import format_elapsed
+
+_LABEL_WIDTH = 10
+
+
+def _time_text(seconds: float) -> str:
+    text = format_elapsed(seconds)
+    return text if seconds < 60 else f"{text} ({seconds:.0f}s)"
+
+
+def _offline(url: str, kept: bool) -> str:
+    return url if kept else f"{url} (offline now: Santa's sandbox was deleted)"
+
+
+def summary_rows(result: RunResult) -> list[tuple[str, str]]:
+    """``(label, value)`` rows of the summary box, in display order."""
+    kept = result.keep_alive_minutes > 0
+    status = result.status
+    if result.tests_passed is True:
+        status += " · tests passed"
+    elif result.tests_passed is False:
+        status += " · tests FAILED"
+    rows = [
+        ("Status", status),
+        ("App", _offline(result.app_url, kept) if result.app_url else "-"),
+        ("Dashboard", _offline(result.dashboard_url, kept) if result.dashboard_url else "-"),
+        ("Report", result.report_url or "-"),
+        ("Time", _time_text(result.duration_seconds)),
+    ]
+    if result.cost_usd is None:
+        rows.append(("Cost", "-"))
+    else:
+        cost = f"~{format_usd(result.cost_usd)} Archil compute estimate ({result.sandbox_minutes:.1f} sandbox-min"
+        if result.keep_alive_cost_usd > 0:
+            cost += f"; keep-alive adds up to ~{format_usd(result.keep_alive_cost_usd)}"
+        rows.append(("Cost", cost + ")"))
+    if kept:
+        rows.append(("Stays up", f"about {result.keep_alive_minutes} min (app and dashboard), then Archil deletes it"))
+    if result.error:
+        rows.append(("Error", result.error))
+    return rows
+
+
+def print_run_summary(console: Console, result: RunResult) -> None:
+    """Print the summary box for a finished run."""
+    style = "green" if result.status == "done" else "red"
+    console.print()
+    console.rule(Text(f"Elves run summary · {result.job_id}", style=f"bold {style}"), style=style)
+    for label, value in summary_rows(result):
+        line = Text(f" {label:<{_LABEL_WIDTH}} ", style="bold")
+        if value.startswith(("https://", "http://")):
+            url = value.split(" ", 1)[0]
+            line.append(url, style=f"link {url}")
+            line.append(value[len(url):])
+        else:
+            line.append(value, style="red" if label == "Error" else "")
+        console.print(line, soft_wrap=True)
+    console.rule(style=style)
