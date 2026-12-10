@@ -400,11 +400,26 @@ def _remote_branch_exists(santa: Any, branch: str) -> bool:
     return res.exit_code == 0
 
 
-def _prepare_slot_for_branch(run: _Run, slot: str, branch: str, main_branch: str, *, already_used: bool) -> None:
+def _prepare_slot_for_branch(
+    run: _Run,
+    slot: str,
+    branch: str,
+    main_branch: str,
+    *,
+    already_used: bool,
+    expected_main_sha: str = "",
+) -> None:
     """Reset a reused or task-branch sandbox checkout; initial legacy ``elf-N`` checkouts are untouched."""
     if not already_used and branch == slot:
         return
     box = run.elves[slot]
+    if expected_main_sha:
+        sync = (
+            f"for i in $(seq 1 30); do git fetch -q origin && "
+            f"git merge-base --is-ancestor {shlex.quote(expected_main_sha)} origin/{shlex.quote(main_branch)} "
+            f">/dev/null 2>&1 && exit 0; sleep 1; done; exit 1"
+        )
+        _sh(box, sync, cwd=WORK, timeout=90, what=f"{slot}: wait for wave merge")
     _sh(
         box,
         f"git fetch -q origin && git checkout -q -B {shlex.quote(branch)} origin/{shlex.quote(main_branch)} "
@@ -608,7 +623,7 @@ def _merge_intermediate_branches(
     main_branch: str,
     branches: list[tuple[str, str, str]],
     already_merged: set[str],
-) -> None:
+) -> str:
     """Merge completed wave branches needed by downstream tasks, then push main."""
     merged_any = False
     for slot, branch, task_id in branches:
@@ -636,8 +651,12 @@ def _merge_intermediate_branches(
             raise OrchestratorError(f"merge of {branch} did not leave a clean ancestry-verified main branch")
         already_merged.add(branch)
         merged_any = True
-    if merged_any:
-        _sh(run.santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push merged wave")
+    if not merged_any:
+        return ""
+    _sh(run.santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push merged wave")
+    head = exec_with_retry(run.santa, "git rev-parse HEAD", cwd=WORK, timeout_seconds=30)
+    sha = head.stdout.strip()
+    return sha if head.exit_code == 0 and re.fullmatch(r"[0-9a-f]{7,40}", sha) else ""
 
 
 def _execute_task_waves(
@@ -668,6 +687,7 @@ def _execute_task_waves(
     completed: list[tuple[str, str, str]] = []
     premerged: set[str] = set()
     used_slots: set[str] = set()
+    expected_main_sha = ""
     task_by_id = {task.id: task for task in plan.tasks}
 
     while not queue.is_finished():
@@ -694,7 +714,14 @@ def _execute_task_waves(
             )
             queue.mark_running(task_spec.id, agent=slot, brain_kind=brain_kind, branch=branch)
             wave_slots.add(slot)
-            _prepare_slot_for_branch(run, slot, branch, main_branch, already_used=slot in used_slots)
+            _prepare_slot_for_branch(
+                run,
+                slot,
+                branch,
+                main_branch,
+                already_used=slot in used_slots,
+                expected_main_sha=expected_main_sha,
+            )
             used_slots.add(slot)
             spec, cleanup = _build_task_spec(
                 run,
@@ -818,7 +845,9 @@ def _execute_task_waves(
             for dependency in task_by_id[task_id].depends_on
         )
         if wave_completed and queue.pending and feeds_pending:
-            _merge_intermediate_branches(run, main_branch, wave_completed, premerged)
+            pushed_sha = _merge_intermediate_branches(run, main_branch, wave_completed, premerged)
+            if pushed_sha:
+                expected_main_sha = pushed_sha
 
         if final_failures:
             # Continue no further: dependencies of final failures have already been blocked by the queue.
@@ -990,6 +1019,7 @@ def _run_live_qa(
 ) -> QAReport:
     """Run the real Claude QA elf with structured output (only used for live, non-mock runs)."""
     elves_bin = str(Path(sys.executable).parent / "elves")
+    resolved_env_file = str(Path(env_file).resolve()) if env_file else None
     cfg = write_mcp_config(
         Path(brain_dir),
         elves_bin=elves_bin,
@@ -997,7 +1027,7 @@ def _run_live_qa(
         agent="qa-elf",
         sandbox_id=run.santa.id,
         cwd=WORK,
-        env_file=str(env_file) if env_file else None,
+        env_file=resolved_env_file,
     )
     command = [
         "claude",
@@ -1017,6 +1047,9 @@ def _run_live_qa(
         "--model",
         run.settings.elves_model,
     ]
+    effort = getattr(run.settings, "elves_elf_effort", None)
+    if effort:
+        command += ["--effort", effort]
     try:
         done = subprocess.run(
             command,
@@ -1025,7 +1058,7 @@ def _run_live_qa(
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=900,
+            timeout=300,
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -1075,6 +1108,7 @@ def _run_qa_loop(
     """Run structured QA rounds and best-effort Santa repairs without ever failing the completed job."""
     elves_bin = str(Path(sys.executable).parent / "elves")
     for round_num in range(1, MAX_QA_ROUNDS + 1):
+        run.stage(f"QA elf round {round_num}/{MAX_QA_ROUNDS}: verifying {result.app_url}")
         try:
             qa_prompt = render_qa_prompt(result.app_url or "", plan, round_num, MAX_QA_ROUNDS)
             report = _qa_report(
@@ -1162,6 +1196,15 @@ def _run_qa_loop(
             _sh(run.santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push QA repair")
             try:
                 app_proc.kill()
+            except Exception:
+                pass
+            try:
+                exec_with_retry(
+                    run.santa,
+                    f"fuser -k {port}/tcp 2>/dev/null || pkill -f 'node' 2>/dev/null || true",
+                    cwd=WORK,
+                    timeout_seconds=30,
+                )
             except Exception:
                 pass
             app_proc = run.santa.run(plan.integration.start, cwd=WORK)
@@ -1448,7 +1491,17 @@ def run_job(
 
         # 4. WORK (dependency-aware waves)
         set_status("working")
-        run.stage("Elves are working" + ("" if mock else f" (Claude {settings.elves_model})"))
+        counts: dict[str, int] = {}
+        for brain_name in agent_brains.values():
+            counts[brain_name] = counts.get(brain_name, 0) + 1
+        team_label = ", ".join(f"{name}:{count}" for name, count in counts.items())
+        if mock:
+            detail = ""
+        elif set(counts) == {"claude"}:
+            detail = f" (Claude {settings.elves_model})"
+        else:
+            detail = f" ({team_label})"
+        run.stage("Elves are working" + detail)
         completed_branches, premerged_branches = _execute_task_waves(
             run,
             plan,
@@ -1498,15 +1551,6 @@ def run_job(
         port = plan.integration.port
         if not _wait_for_app(run.santa, port):
             raise OrchestratorError("the app did not start listening on its port")
-        if keep_alive_minutes > 0:
-            try:
-                run.santa.set_timeout(keep_alive_minutes * 60)
-            except Exception as exc:
-                console.print(f"[yellow]could not shorten Santa's timeout: {exc}[/yellow]")
-            try:
-                app_proc.disconnect()
-            except Exception:
-                pass
         url = expose_port_url(run.santa, port)
         result.app_url = url
         meta.app_url = url
@@ -1532,6 +1576,15 @@ def run_job(
                 verify_url=verify_url,
                 console=console,
             )
+        if keep_alive_minutes > 0:
+            try:
+                run.santa.set_timeout(keep_alive_minutes * 60)
+            except Exception as exc:
+                console.print(f"[yellow]could not shorten Santa's timeout: {exc}[/yellow]")
+            try:
+                app_proc.disconnect()
+            except Exception:
+                pass
         result.status = "done"
         set_status("done")
         keep_santa = keep_alive_minutes > 0
