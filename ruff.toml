@@ -1,0 +1,15 @@
+target-version = "py312"
+line-length = 100
+
+[lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]
+
+[lint.per-file-ignores]
+# Test imports are grouped for readability around fixtures and fakes rather than isort sections.
+"tests/**/*.py" = ["I001"]
+# A few tests intentionally unpack or bind values only for their side effects.
+"tests/test_integration_flow.py" = ["F841", "I001"]
+"tests/test_orchestrator_and_watch.py" = ["F401", "F841", "I001"]
+# Live diagnostic scripts intentionally use compact imports and adjust sys.path before importing elves.
+"scripts/**/*.py" = ["E401", "E402", "F401", "I001"]
