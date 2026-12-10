@@ -389,6 +389,18 @@ def _emit(obj: dict) -> None:
     print(json.dumps(obj, ensure_ascii=False), flush=True)
 
 
+def push_command(task_id: str, agent: str) -> str:
+    """Commit the work (only if something is staged) and push it.
+
+    Safe to retry: after a failed push the work is already committed, and a plain ``git commit`` would then exit 1
+    with "nothing to commit" and never reach the push again.
+    """
+    return (
+        f"git add -A && (git diff --cached --quiet || git commit -q -m 'feat({task_id}): {agent} work') "
+        f"&& git push -q origin {agent}"
+    )
+
+
 class MockElf:
     """Drives one agent's tools; prints Claude-style stream-json lines so the brain runner can capture them."""
 
@@ -431,10 +443,7 @@ class MockElf:
             "chat_say",
             message=f"{self.agent}: '{self.task_id}' done, own tests pass. {mention} @santa ready to merge.",
         )
-        push = (
-            f"git add -A && git commit -q -m 'feat({self.task_id}): {self.agent} work' && "
-            f"git push -q origin {self.agent}"
-        )
+        push = push_command(self.task_id, self.agent)
         last = ""
         for attempt in range(3):
             last = self.call("bash", command=push, timeout_seconds=120)

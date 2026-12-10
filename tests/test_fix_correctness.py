@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
 import signal
 import stat
 import subprocess
@@ -11,11 +12,12 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
 from dotenv import dotenv_values
 from rich.console import Console
 from typer.testing import CliRunner
 
-from elves import archil_client, brain_runner, cli, orchestrator, santa, watch
+from elves import archil_client, brain_runner, cli, mock_elf, orchestrator, santa, watch
 from elves.brain_runner import BrainSpec, run_brain
 from elves.config import Settings, load_settings
 from elves.models import JobMetadata
@@ -253,3 +255,30 @@ def test_a_job_error_that_looks_like_markup_is_reported_not_raised(monkeypatch):
                      console=console, verify_url=False)
     assert result.status == "failed"
     assert MARKUP in console.file.getvalue()
+
+
+# ----------------------------------------------------------------------------- 10. mock elf push retry
+@pytest.mark.skipif(not (shutil.which("sh") and shutil.which("git")), reason="needs sh and git")
+def test_mock_push_retry_pushes_the_work_a_failed_attempt_committed(tmp_path):
+    env = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "elf", "GIT_AUTHOR_EMAIL": "elf@elves.local",
+        "GIT_COMMITTER_NAME": "elf", "GIT_COMMITTER_EMAIL": "elf@elves.local",
+    }
+    work = tmp_path / "work"
+    work.mkdir()
+
+    def sh(cmd, cwd=work):
+        return subprocess.run(["sh", "-c", cmd], cwd=cwd, env=env, capture_output=True, text=True)
+
+    assert sh("git init -q -b elf-1 && git commit -q --allow-empty -m init && git remote add origin ../remote.git")\
+        .returncode == 0
+    (work / "app.js").write_text("module.exports = 1;\n", encoding="utf-8")
+    push = mock_elf.push_command("t1", "elf-1")
+    assert sh(push).returncode != 0  # no remote yet: the commit lands, the push fails
+    assert sh("git init -q --bare remote.git", cwd=tmp_path).returncode == 0
+    retry = sh(push)
+    assert retry.returncode == 0, retry.stderr
+    assert "feat(t1)" in sh("git log --format=%s elf-1", cwd=tmp_path / "remote.git").stdout
