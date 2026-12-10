@@ -224,16 +224,16 @@ def test_watch_renders_agent_text_that_looks_like_markup():
 def test_watch_keeps_running_when_one_fetch_fails(monkeypatch):
     disk = MemDisk()
     write_job_meta(disk, JobMetadata(job_id="j1", task="t", created_at="2026-12-10T10:00:00+00:00", status="running"))
-    real_fetch = watch.fetch_watch_snapshot
+    real_fetch = watch.WatchReader.fetch
     calls = {"n": 0}
 
-    def flaky_fetch(d, job_id):
+    def flaky_fetch(reader):
         calls["n"] += 1
         if calls["n"] == 2:
             raise ConnectionError("blip")
-        return real_fetch(d, job_id)
+        return real_fetch(reader)
 
-    monkeypatch.setattr(watch, "fetch_watch_snapshot", flaky_fetch)
+    monkeypatch.setattr(watch.WatchReader, "fetch", flaky_fetch)
     watch.watch_job(disk, "j1", interval=0.01, max_seconds=0.2, console=quiet())
     assert calls["n"] > 2
 

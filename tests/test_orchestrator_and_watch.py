@@ -194,7 +194,7 @@ def test_watch_view_shows_board_chat_mentions_and_latest_tool():
     }
     out = render_text(snapshot)
     for expected in ("20261210-1000-demo", "Build a tiny Node app", "working", "elf-1", "elf-2", "@elf-2",
-                     "bash(node --test) 812ms", "https://app.example", "tests=pass"):
+                     "$ node --test", "https://app.example", "tests=pass"):
         assert expected in out, expected
 
 
