@@ -164,6 +164,10 @@ class OrchestratorError(RuntimeError):
     """A step of the job failed; the message says which and why."""
 
 
+class SantaRestartError(OrchestratorError):
+    """Santa's sandbox did not come back after the fork spawn; the job cannot continue without it."""
+
+
 def _dotenv_quote(value: str) -> str:
     """Single-quote ``value`` for python-dotenv (inside single quotes it only unescapes ``\\\\`` and ``\\'``)."""
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
@@ -633,21 +637,36 @@ def _fork_one_elf(run: _Run, slot: str, elf_ttl: int) -> None:
     if run.cancel.is_set():
         return
     requested_ms = _now_ms()
-    box = run.santa.fork(
-        name=sandbox_name(run.job_id, slot),
-        labels={"app": "elves", "job": run.job_id, "agent": slot, "run": run.token},
-        wait=True,
-    )
+    try:
+        box = run.santa.fork(
+            name=sandbox_name(run.job_id, slot),
+            # Explicit labels replace Santa's (a fork keeps its parent's labels otherwise).
+            labels={"app": "elves", "job": run.job_id, "agent": slot, "run": run.token},
+            wait=True,
+        )
+    except Exception as exc:
+        # SandboxStartError: the child exists but never reached "running"; it carries the child as ``latest``.
+        child = getattr(exc, "latest", None)
+        if getattr(child, "id", None):
+            run.track_elf(slot, child, started_ms=requested_ms, max_ttl_seconds=elf_ttl)
+        raise
     run.track_elf(slot, box, started_ms=requested_ms, max_ttl_seconds=elf_ttl)
     if run.cancel.is_set():
         return
     if getattr(box, "status", "running") == "stopped" and callable(getattr(box, "start", None)):
         box.start(wait=True)
     if callable(getattr(box, "set_timeout", None)):
-        try:
+        try:  # a fork inherits Santa's whole-pipeline TTL; bring it down to an elf's
             box.set_timeout(elf_ttl)
-        except Exception:
-            pass
+        except Exception as exc:
+            run.console.print(
+                Text(
+                    f"{slot}: could not shorten the forked sandbox's TTL ({type(exc).__name__}: "
+                    f"{redact_secrets(str(exc))[:120]}); it keeps Santa's longer TTL until the cleanup deletes it.",
+                    style="yellow",
+                ),
+                soft_wrap=True,
+            )
     _sh(
         box,
         "git config --global --add safe.directory '*' "
@@ -696,6 +715,43 @@ def _start_dashboard_server(run: _Run) -> None:
         pass
 
 
+def _restart_santa(run: _Run, *, restart_dashboard: bool) -> None:
+    try:
+        run.santa.start(wait=True)
+    except Exception as exc:
+        raise SantaRestartError(
+            f"Santa's sandbox did not restart after forking the elves ({type(exc).__name__}: "
+            f"{redact_secrets(str(exc))[:200]}); stopping before the elves start work"
+        ) from exc
+    if restart_dashboard:
+        try:
+            _start_dashboard_server(run)
+        except Exception:
+            pass
+
+
+def _sweep_unreported_forks(run: _Run) -> None:
+    """Before the fallback: delete this run's sandboxes other than Santa that ``run.elves`` never saw.
+
+    A fork request is never resent once it may have been applied, so a timeout can leave a child that exists on Archil
+    but was never returned. Left alone it holds capacity and the elf's sandbox name until the final cleanup.
+    """
+    try:
+        _, remaining = cleanup_job_sandboxes(
+            run.client, run.job_id, keep_ids={run.santa.id}, rounds=2, backoff_seconds=0.5, run_token=run.token
+        )
+    except Exception as exc:
+        remaining = [f"(could not list them: {type(exc).__name__})"]
+    if remaining:
+        run.console.print(
+            Text(
+                "Could not delete leftover forked sandbox(es) " + ", ".join(remaining) + "; the final cleanup retries.",
+                style="yellow",
+            ),
+            soft_wrap=True,
+        )
+
+
 def _spawn_elves_via_fork(
     run: _Run,
     slot_names: list[str],
@@ -703,9 +759,13 @@ def _spawn_elves_via_fork(
     *,
     restart_dashboard: bool,
 ) -> float:
-    """Stop Santa once, fork all elves in parallel from Santa's workspace, then restart Santa."""
+    """Stop Santa once, fork all elves in parallel from Santa's workspace, then restart Santa.
+
+    Raises ``SantaRestartError`` (no fallback possible) when Santa does not come back, and anything else when a fork
+    failed (the caller deletes the forks and falls back to fresh sandboxes).
+    """
     started = time.monotonic()
-    run.santa.stop(wait=True)
+    run.santa.stop(wait=True)  # if this raises, Santa was never stopped and the caller can fall back
     try:
         with ThreadPoolExecutor(max_workers=len(slot_names)) as pool:
             futures = [pool.submit(_fork_one_elf, run, slot, elf_ttl) for slot in slot_names]
@@ -725,13 +785,8 @@ def _spawn_elves_via_fork(
         if errors:
             raise OrchestratorError("fork spawn failed: " + " | ".join(errors))
     finally:
-        if not run.cancel.is_set():
-            run.santa.start(wait=True)
-            if restart_dashboard:
-                try:
-                    _start_dashboard_server(run)
-                except Exception:
-                    pass
+        if not run.cancel.is_set():  # on Ctrl+C Santa stays stopped: the cleanup deletes it
+            _restart_santa(run, restart_dashboard=restart_dashboard)
     return time.monotonic() - started
 
 
@@ -2101,8 +2156,8 @@ def run_job(
                     "santa",
                     f"Forked myself into {' '.join('@' + s for s in slot_names)} in {fork_s:.1f}s",
                 )
-            except BaseException as exc:
-                if isinstance(exc, KeyboardInterrupt) or run.cancel.is_set():
+            except Exception as exc:
+                if isinstance(exc, SantaRestartError) or run.cancel.is_set():
                     raise
                 console.print(
                     Text(
@@ -2113,6 +2168,7 @@ def run_job(
                     soft_wrap=True,
                 )
                 run.delete_elves()
+                _sweep_unreported_forks(run)
         if not spawned_via_fork:
             result.spawn_mode = "create"
             run.stage(f"Spawning {len(slot_names)} elf sandbox(es) in parallel")

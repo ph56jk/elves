@@ -6,6 +6,7 @@ import io
 import json
 
 import pytest
+from archil.errors import SandboxStartError
 from rich.console import Console
 
 from elves import orchestrator
@@ -37,23 +38,37 @@ class ForkableSandbox(ScriptedSandbox):
 
     def start(self, **kwargs):
         self.events.append("start")
+        if self.labels.get("agent") == "santa" and self.state.get("santa_start_fails"):
+            raise RuntimeError("409 sandbox could not be scheduled")
         self.stopped = False
         self.status = "running"
         return self
 
     def set_timeout(self, timeout, **kwargs):
+        if self.state.get("set_timeout_fails"):
+            raise RuntimeError("500 internal error")
         self.timeouts.append(timeout)
         return self
+
+    def delete(self):
+        self.state["client"].log.append(("delete", self.labels.get("agent")))
+        super().delete()
 
     def fork(self, *, name=None, labels=None, wait=True):
         if self.status != "stopped":
             raise RuntimeError("sandbox has mounted disks: stop the sandbox before forking it")
         self.fork_calls.append({"name": name, "labels": dict(labels or {}), "wait": wait})
         self.events.append(f"fork:{(labels or {}).get('agent')}")
-        if self.state.get("fail_fork_on") == (labels or {}).get("agent"):
+        failure = self.state.get("fork_failure", "plain")
+        if self.state.get("fail_fork_on") == (labels or {}).get("agent") and failure == "plain":
             raise RuntimeError("simulated fork failure")
         child = ForkableSandbox(self.state, name=name, labels=dict(labels or {}))
         self.state["client"].created.append(child)
+        if self.state.get("fail_fork_on") == (labels or {}).get("agent"):
+            if failure == "start_error":  # the child exists but never reached "running" (SDK: SandboxStartError)
+                child.status = "failed"
+                raise SandboxStartError(child)
+            raise TimeoutError("fork request timed out")  # accepted server-side, never returned to the client
         self.children.append(child)
         return child
 
@@ -62,12 +77,14 @@ class ForkableClient:
     def __init__(self, state: dict) -> None:
         self.state = {**state, "client": self}
         self.created: list[ForkableSandbox] = []
+        self.log: list[tuple[str, str]] = []  # ("create" | "delete", agent) in call order
         outer = self
 
         class _Boxes:
             def create(self, **kwargs):
                 box = ForkableSandbox(outer.state, **kwargs)
                 outer.created.append(box)
+                outer.log.append(("create", box.labels.get("agent")))
                 return box
 
             def list(self, labels=None):
@@ -206,3 +223,72 @@ def test_fork_safe_cleanup_deletes_children_before_santa():
     j_deleted, j_remaining = cleanup_job_sandboxes(_Client(), "job-fork", backoff_seconds=0)
     assert j_remaining == []
     assert set(j_deleted) == {"sbx-santa", "sbx-elf-1", "sbx-elf-2"}
+
+
+def _run_forking(state: dict, **kwargs):
+    client = ForkableClient(state)
+    disk = MemDisk()
+    console = _quiet_console()
+    options = dict(
+        elves=2, client=client, disk=disk, console=console, verify_url=False, keep_alive_minutes=0, mock=False,
+        live_interval=0.05,
+    )
+    options.update(kwargs)
+    result = run_job(Settings(), "Build a tiny Secret Santa app", **options)
+    return result, client, console.file.getvalue()
+
+
+@pytest.mark.parametrize("failure", ["start_error", "unreported"])
+def test_a_fork_left_behind_by_a_failed_fork_call_is_deleted_before_the_fallback(wired_run, failure):
+    # start_error: the SDK raises SandboxStartError carrying the child; unreported: the request timed out after
+    # Archil accepted it (fork is never resent), so only the run's labels can find the child.
+    result, client, _out = _run_forking({"fail_fork_on": "elf-2", "fork_failure": failure})
+
+    assert result.status == "done", result.error
+    assert result.spawn_mode == "create"
+    first_fresh_elf = client.log.index(("create", "elf-1"))
+    deleted_before_fallback = [agent for verb, agent in client.log[:first_fresh_elf] if verb == "delete"]
+    assert sorted(deleted_before_fallback) == ["elf-1", "elf-2"]  # the good fork and the orphan
+    assert all(box.deleted for box in client.created)
+
+
+def test_santa_that_does_not_restart_after_forking_fails_the_job_without_a_fallback(wired_run, monkeypatch):
+    brains_called = []
+    monkeypatch.setattr(orchestrator, "run_brains_parallel", lambda specs, *a, **kw: brains_called.append(specs) or {})
+
+    result, client, out = _run_forking({"santa_start_fails": True})
+
+    assert result.status == "failed"
+    assert "did not restart after forking" in result.error
+    assert brains_called == []  # no elf burnt Claude time on a job that could never merge
+    assert ("create", "elf-1") not in client.log and ("create", "elf-2") not in client.log
+    assert "falling back" not in out
+    assert all(box.deleted for box in client.created)
+
+
+def test_a_fork_whose_ttl_cannot_be_shortened_is_reported(wired_run):
+    result, client, out = _run_forking({"set_timeout_fails": True})
+
+    assert result.status == "done", result.error
+    assert result.spawn_mode == "fork"
+    assert "could not shorten the forked sandbox's TTL" in out
+    assert all(box.deleted for box in client.created)
+
+
+def test_a_failed_santa_stop_falls_back_without_restarting_santa(wired_run, monkeypatch):
+    def stop_fails(self, **kwargs):
+        if self.labels.get("agent") == "santa" and not self.state.get("stop_failed"):
+            self.state["stop_failed"] = True
+            raise RuntimeError("503 service unavailable")
+        self.events.append("stop")
+        self.status = "stopped"
+        return self
+
+    monkeypatch.setattr(ForkableSandbox, "stop", stop_fails)
+    result, client, out = _run_forking({})
+
+    assert result.status == "done", result.error
+    assert result.spawn_mode == "create"
+    santa = next(b for b in client.created if b.labels.get("agent") == "santa")
+    assert "start" not in santa.events and not any(e.startswith("fork:") for e in santa.events)
+    assert all(box.deleted for box in client.created)
