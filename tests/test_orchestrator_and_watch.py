@@ -8,7 +8,7 @@ import pytest
 from rich.console import Console
 
 from elves import orchestrator
-from elves.archil_client import exec_with_retry, expose_port_url, safe_delete_sandbox
+from elves.archil_client import create_elf_sandbox, exec_with_retry, expose_port_url, safe_delete_sandbox
 from elves.brain_runner import BrainSpec, build_claude_brain_cmd, clean_claude_env, run_brain, run_brains_parallel
 from elves.config import Settings
 from elves.mock_elf import build_mock_plan, files_for_task
@@ -257,3 +257,25 @@ def test_sandbox_names_satisfy_archil_rules():
         for agent in ("santa", "elf-3"):
             name = sandbox_name(job, agent)
             assert re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", name), name
+
+
+def test_create_elf_sandbox_mounts_only_the_job_directory():
+    client, disk = FakeClient(), MemDisk()
+    create_elf_sandbox(client, disk, name="box", job_id="job-1", agent="elf-1")
+    mount = client.created[0].kwargs["mounts"][0]
+    assert mount.path == "/workshop"
+    assert mount.subdirectory == "jobs/job-1"
+
+    create_elf_sandbox(client, disk, name="box-2", job_id="job-1", agent="elf-2", subdirectory="")
+    assert client.created[1].kwargs["mounts"][0].subdirectory is None
+
+
+def test_sandbox_name_preserves_unique_agent_suffixes_for_very_long_job_ids():
+    from elves.orchestrator import sandbox_name
+
+    job = "20261210-0841Z-" + "x" * 100
+    names = {agent: sandbox_name(job, agent) for agent in ("santa", "elf-1", "elf-2")}
+    assert len(set(names.values())) == 3
+    for agent, name in names.items():
+        assert len(name) <= 63
+        assert name.endswith(f"-{agent}")

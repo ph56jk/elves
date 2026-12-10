@@ -45,12 +45,14 @@ def create_elf_sandbox(
     mem_size_mib: int = 4096,
     max_ttl_seconds: int = 1800,
     mount_path: str = "/workshop",
+    subdirectory: str | None = None,
     extra_labels: dict[str, str] | None = None,
 ) -> Any:
-    """Start a sandbox that mounts the workshop disk. Always labelled and TTL-limited."""
+    """Start a sandbox that mounts only this job's workshop directory. Always labelled and TTL-limited."""
     labels = {"app": "elves", "job": job_id, "agent": agent}
     if extra_labels:
         labels.update(extra_labels)
+    mount_sub = f"jobs/{job_id}" if subdirectory is None else (subdirectory or None)
     return client.sandboxes.create(
         name=name,
         base_image=base_image,
@@ -59,7 +61,7 @@ def create_elf_sandbox(
         max_ttl_seconds=max_ttl_seconds,
         on_timeout="delete",
         labels=labels,
-        mounts=[archil.SandboxMountSpec(disk=disk, path=mount_path)],
+        mounts=[archil.SandboxMountSpec(disk=disk, path=mount_path, subdirectory=mount_sub)],
     )
 
 

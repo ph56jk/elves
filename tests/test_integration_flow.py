@@ -67,6 +67,7 @@ def test_clean_claude_run_builds_prompts_and_publishes_a_report(wiring):
     assert spec.command[spec.command.index("--model") + 1] == "sonnet"
     prompt = spec.command[spec.command.index("-p") + 1]
     assert "elf-1" in prompt and "Files you own" in prompt and TASK in prompt
+    assert "- elf-2: Festive single-page UI (owns: public/index.html, public/app.js, tests/ui.test.js)" in prompt
     # report and summary exist on the disk, and every sandbox is gone
     assert f"jobs/{result.job_id}/result/report.html" in disk.store
     assert all(box.deleted for box in client.created)

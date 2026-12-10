@@ -5,7 +5,8 @@ Layout (see SPEC-ELVES section 3)::
     jobs/<job_id>/task.md
     jobs/<job_id>/plan.json
     jobs/<job_id>/meta.json
-    jobs/<job_id>/repo.git/            (bare git repo, created from inside a sandbox at /workshop/jobs/<id>/repo.git)
+    jobs/<job_id>/repo.git/            (bare git repo, seen inside a sandbox as /workshop/repo.git because
+                                       the sandbox mounts only jobs/<job_id> at /workshop)
     jobs/<job_id>/board/<agent>.json
     jobs/<job_id>/chat/<epoch_ms>-<agent>.json   (one message per file)
     jobs/<job_id>/logs/<agent>.jsonl
@@ -64,7 +65,7 @@ def job_prefix(job_id: str) -> str:
 
 
 def repo_path_in_sandbox(job_id: str, mount: str = "/workshop") -> str:
-    return f"{mount}/jobs/{job_id}/repo.git"
+    return f"{mount.rstrip('/')}/repo.git"
 
 
 def _put_json(disk: Any, key: str, obj: Any) -> None:

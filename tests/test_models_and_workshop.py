@@ -14,6 +14,7 @@ from elves.workshop import (
     read_job_meta,
     read_latest_logs,
     read_plan,
+    repo_path_in_sandbox,
     update_board,
     write_job_meta,
     write_plan,
@@ -28,6 +29,11 @@ def test_make_job_id():
     assert make_job_id("Build a tiny Node app!", now) == "20261210-0830Z-build-a-tiny-node-app"
     assert make_job_id("!!!", now) == "20261210-0830Z-job"
     assert len(make_job_id("x" * 200, now)) <= 16 + 30
+
+
+def test_repo_path_in_sandbox_is_directly_under_the_job_mount():
+    assert repo_path_in_sandbox("any-job") == "/workshop/repo.git"
+    assert repo_path_in_sandbox("any-job", "/mnt/workshop/") == "/mnt/workshop/repo.git"
 
 
 def test_plan_and_meta_roundtrip():
