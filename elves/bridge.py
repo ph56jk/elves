@@ -40,12 +40,46 @@ def truncate_output(text: str, max_chars: int = MAX_OUTPUT_CHARS) -> str:
     return f"{text[:keep]}\n... [truncated {dropped} chars] ...\n{text[-keep:]}"
 
 
+_WORK_ROOT = "/work"
+_WORKSHOP_ROOT = "/workshop"
+
+
+def _norm_root(root: str) -> str:
+    return posixpath.normpath(root).rstrip("/") or "/"
+
+
+def _within_root(path: str, root: str) -> bool:
+    root = _norm_root(root)
+    return root == "/" or path == root or path.startswith(root + "/")
+
+
+def allowed_sandbox_roots(cwd: str) -> tuple[str, ...]:
+    """Filesystem roots a bridge file tool may use: the checkout, the workshop mount, and cwd."""
+    roots: list[str] = []
+    for root in (_WORK_ROOT, _WORKSHOP_ROOT, cwd):
+        if root.startswith("/"):
+            normalized = _norm_root(root)
+            if normalized not in roots:
+                roots.append(normalized)
+    return tuple(roots)
+
+
 def resolve_sandbox_path(cwd: str, path: str) -> str:
-    """Resolve ``path`` against ``cwd`` as a normalised absolute POSIX path."""
+    """Resolve ``path`` against ``cwd`` and reject results outside the bridge's working roots.
+
+    Absolute paths are explicit sandbox paths (for example ``/workshop`` or the working checkout) and
+    are only normalized. Relative paths are confined to the working roots, so their ``..`` segments may
+    move around inside those roots but may not escape them.
+    """
     if "\0" in path:
         raise ValueError("path cannot contain NUL")
-    joined = path if path.startswith("/") else posixpath.join(cwd, path)
-    return posixpath.normpath(joined)
+    if path.startswith("/"):
+        return posixpath.normpath(path)
+    normalized = posixpath.normpath(posixpath.join(cwd, path))
+    roots = allowed_sandbox_roots(cwd)
+    if not any(_within_root(normalized, root) for root in roots):
+        raise ValueError(f"path {path!r} is outside the allowed working roots")
+    return normalized
 
 
 _LIST_SCRIPT = """
@@ -53,17 +87,44 @@ import os, sys
 root = os.environ["ELVES_PATH"]
 skip = set(os.environ["ELVES_SKIP"].split(","))
 out = []
+if not os.path.lexists(root):
+    print(f"missing path: {root}", file=sys.stderr)
+    sys.exit(2)
 if os.path.isfile(root):
     out.append(os.path.basename(root))
-else:
+elif os.path.isdir(root):
     for dp, dn, fn in os.walk(root):
         dn[:] = sorted(d for d in dn if d not in skip)
         for f in sorted(fn):
             out.append(os.path.relpath(os.path.join(dp, f), root))
         if len(out) > 5000:
             break
+else:
+    print(f"not a regular file or directory: {root}", file=sys.stderr)
+    sys.exit(2)
 print("\\n".join(sorted(out)[:5000]))
 """
+
+_LINK_SCAN_SCRIPT = """
+import json, os
+path = os.environ["ELVES_PATH"]
+depth = int(os.environ["ELVES_DEPTH"])
+parts = [part for part in path.split("/") if part]
+start = max(0, len(parts) - depth)
+current_parts = parts[:start]
+links = []
+for index in range(min(depth, len(parts) - start)):
+    current_parts.append(parts[start + index])
+    current = "/" + "/".join(current_parts)
+    if os.path.islink(current):
+        try:
+            target = os.readlink(current)
+        except OSError:
+            target = ""
+        links.append({"index": index, "target": target})
+print(json.dumps(links))
+"""
+
 
 _GREP_SCRIPT = """
 import os, re, sys
@@ -160,6 +221,57 @@ class BridgeCore:
             source.write_bytes(data)
             self.sandbox.files.upload_file(source, remote, mode=0o644)
 
+    def _remote_symlink_scan(self, remote: str) -> list[dict[str, Any]]:
+        """Return symlink targets for every component of ``remote`` without resolving them on the laptop."""
+        depth = len([part for part in remote.split("/") if part])
+        res = exec_with_retry(
+            self.sandbox,
+            'python3 -c "$ELVES_SCRIPT"',
+            cwd=self.cwd,
+            env={"ELVES_SCRIPT": _LINK_SCAN_SCRIPT, "ELVES_PATH": remote, "ELVES_DEPTH": str(depth)},
+            timeout_seconds=30,
+        )
+        if res.exit_code != 0:
+            detail = (res.stderr or res.stdout or "").strip()
+            raise ValueError(f"cannot inspect {remote}: {detail or f'exit {res.exit_code}'}")
+        try:
+            links = json.loads(res.stdout.strip().splitlines()[0])
+        except (ValueError, IndexError) as exc:
+            raise ValueError(f"cannot inspect {remote}: unexpected symlink scan output") from exc
+        if not isinstance(links, list):
+            raise ValueError(f"cannot inspect {remote}: unexpected symlink scan output")
+        return links
+
+    @staticmethod
+    def _apply_remote_link(remote: str, index: int, target: str) -> str:
+        parts = [part for part in remote.split("/") if part]
+        if index < 0 or index >= len(parts) or not target:
+            raise ValueError(f"cannot resolve symlink in {remote}")
+        component = "/" + "/".join(parts[: index + 1])
+        base = target if target.startswith("/") else posixpath.join(posixpath.dirname(component), target)
+        resolved = posixpath.normpath(posixpath.join(base, *parts[index + 1 :]))
+        return resolved
+
+    def _resolve_remote_symlinks(self, remote: str) -> str:
+        current = remote
+        for _ in range(40):
+            links = self._remote_symlink_scan(current)
+            if not links:
+                return current
+            first = links[0]
+            current = self._apply_remote_link(current, int(first.get("index", -1)), str(first.get("target", "")))
+        raise ValueError(f"too many symlink levels resolving {remote}")
+
+    def _reject_symlink_escape(self, remote: str) -> None:
+        """Reject a path whose symlink resolution leaves the root containing the lexical path."""
+        roots = allowed_sandbox_roots(self.cwd)
+        containing = next((root for root in roots if _within_root(remote, root)), None)
+        if containing is None:  # resolve_sandbox_path has already rejected this
+            raise ValueError(f"path {remote!r} is outside the allowed working roots")
+        real = self._resolve_remote_symlinks(remote)
+        if not _within_root(real, containing):
+            raise ValueError(f"symlink target for {remote!r} escapes {containing}")
+
     # --------------------------------------------------------------------- tools
     def bash(self, command: str, timeout_seconds: int = 120) -> str:
         """Run a shell command in your sandbox. Returns exit code, stdout and stderr."""
@@ -179,6 +291,7 @@ class BridgeCore:
         def go() -> str:
             remote = resolve_sandbox_path(self.cwd, path)
             try:
+                self._reject_symlink_escape(remote)
                 raw = self._download(remote)
             except Exception as exc:
                 raise FileNotFoundError(f"cannot read {remote}: {exc}") from exc
@@ -198,7 +311,7 @@ class BridgeCore:
             self._upload(remote, data)
             return f"Wrote {len(data)} bytes to {remote}"
 
-        return self._run("write_file", {"path": path, "bytes": len(content)}, go)
+        return self._run("write_file", {"path": path, "bytes": len(content.encode("utf-8"))}, go)
 
     def edit_file(self, path: str, old_string: str, new_string: str, replace_all: bool = False) -> str:
         """Replace ``old_string`` with ``new_string`` in a sandbox file. Must match exactly once unless replace_all."""

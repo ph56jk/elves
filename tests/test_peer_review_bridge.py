@@ -1,11 +1,8 @@
 """Peer-review tests for the bridge, Archil helpers, brain runner and config handling.
 
-Real bugs found while reviewing (the source files are intentionally unchanged):
+The bridge path, symlink, missing-root and audit-byte regressions from the review are now fixed and
+are covered as normal tests. These real bugs remain unfixed in other modules and stay xfailed:
 
-- Bridge file paths are only lexically normalized: absolute paths and ``..`` can leave the configured
-  working directory, and symlink targets are never checked.
-- ``list_files`` treats a missing path as an empty directory instead of reporting an error.
-- The ``write_file`` audit argument named ``bytes`` counts Unicode characters, not UTF-8 bytes.
 - ``claude_login_method`` crashes when ``claude auth status`` emits valid JSON that is not an object.
 - ``run_brain`` turns non-UTF-8 child output into a timeout because the pump thread dies before queueing
   its end-of-stream sentinel.
@@ -14,6 +11,7 @@ Real bugs found while reviewing (the source files are intentionally unchanged):
 """
 
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -65,6 +63,15 @@ class ReviewSandbox(FakeSandbox):
             raise RuntimeError("failed with key-ABCDEFGH12345")
         if 'python3 -c "$ELVES_SCRIPT"' in command:
             env = dict(kwargs.get("env") or {})
+            if "os.path.islink" in env["ELVES_SCRIPT"]:
+                parts = [part for part in env["ELVES_PATH"].split("/") if part]
+                links = []
+                for index, _part in enumerate(parts):
+                    current = "/" + "/".join(parts[: index + 1])
+                    local_current = self.files.local(current)
+                    if local_current.is_symlink():
+                        links.append({"index": index, "target": os.readlink(local_current)})
+                return FakeResult(stdout=json.dumps(links) + "\n")
             env["ELVES_PATH"] = str(self.files.local(env["ELVES_PATH"]))
             done = subprocess.run(
                 [sys.executable, "-c", env["ELVES_SCRIPT"]], env=env, capture_output=True, text=True
@@ -159,9 +166,6 @@ def test_bridge_audit_redacts_secret_shaped_commands_and_errors(bridge):
     assert entries[1]["ok"] is False and "[REDACTED]" in entries[1]["error"]
 
 
-@pytest.mark.xfail(
-    strict=False, reason="the audit field is named bytes but uses len(content), a Unicode character count"
-)
 def test_write_file_audit_reports_utf8_bytes_not_characters(bridge):
     assert "Wrote 2 bytes" in bridge.write_file("unicode.txt", "é")
     entry = next(e for e in audit_entries(bridge) if e["tool"] == "write_file")
@@ -171,21 +175,18 @@ def test_write_file_audit_reports_utf8_bytes_not_characters(bridge):
 def test_resolve_sandbox_path_normalizes_inside_cwd_and_rejects_nul():
     assert resolve_sandbox_path("/work", "./a//b.txt") == "/work/a/b.txt"
     assert resolve_sandbox_path("/work", "sub/../a.txt") == "/work/a.txt"
+    assert resolve_sandbox_path("/work/deep", "../src/app.js") == "/work/src/app.js"
+    assert resolve_sandbox_path("/work", "/workshop/jobs/job/repo.git") == "/workshop/jobs/job/repo.git"
+    assert resolve_sandbox_path("/work", "/work/src/app.js") == "/work/src/app.js"
     with pytest.raises(ValueError, match="NUL"):
         resolve_sandbox_path("/work", "bad\0name")
 
 
-@pytest.mark.xfail(
-    strict=False, reason="dot-dot segments are normalized away but are not prevented from escaping cwd"
-)
 def test_resolve_sandbox_path_rejects_dotdot_escape_from_cwd():
     with pytest.raises(ValueError, match="outside"):
         resolve_sandbox_path("/work", "../secret.txt")
 
 
-@pytest.mark.xfail(
-    strict=False, reason="a symlink inside the working tree is followed to a file outside it"
-)
 def test_read_file_rejects_symlink_that_escapes_the_working_tree(bridge, tmp_path):
     outside = tmp_path / "outside.txt"
     outside.write_text("outside secretless data", encoding="utf-8")
@@ -196,9 +197,19 @@ def test_read_file_rejects_symlink_that_escapes_the_working_tree(bridge, tmp_pat
     assert bridge.read_file("linked.txt").startswith("ERROR:")
 
 
-@pytest.mark.xfail(
-    strict=False, reason="the remote listing script does not stat the root and os.walk silently yields nothing"
-)
+
+def test_read_file_allows_a_symlink_that_stays_inside_the_working_tree(bridge, tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "real.txt").write_text("inside data", encoding="utf-8")
+    (work / "inside-link.txt").symlink_to("real.txt")
+
+    read = bridge.read_file("inside-link.txt")
+
+    assert not read.startswith("ERROR:")
+    assert "inside data" in read
+
+
 def test_list_files_reports_a_missing_path_as_an_error(bridge):
     assert bridge.list_files("missing").startswith("ERROR:")
 
