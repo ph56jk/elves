@@ -13,10 +13,12 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 from rich.console import Console
+from typer.testing import CliRunner
 
-from elves import brain_runner, orchestrator, santa
+from elves import archil_client, brain_runner, cli, orchestrator, santa, watch
 from elves.brain_runner import BrainSpec, run_brain
 from elves.config import Settings, load_settings
+from elves.models import JobMetadata
 from elves.orchestrator import (
     MAX_HEAL_ROUNDS,
     elf_ttl_seconds,
@@ -24,6 +26,8 @@ from elves.orchestrator import (
     santa_ttl_seconds,
     write_child_env_file,
 )
+from elves.watch import fetch_watch_snapshot, render_watch_view
+from elves.workshop import update_board, write_job_meta
 
 from fakes import FakeClient, MemDisk
 
@@ -193,3 +197,59 @@ def test_shell_only_archil_settings_reach_the_children(tmp_path, monkeypatch):
     assert seen["values"]["ELVES_DISK_ID"] == "dsk-shell"
     assert "ARCHIL_API_KEY" not in (seen["env"] or {})
     assert not seen["path"].exists(), "the private copy must be removed with the brain directory"
+
+
+# ----------------------------------------------------------------------------- 8. untrusted text is never Rich markup
+MARKUP = "fixed [/bold] the [red] parser [/]"
+
+
+def test_watch_renders_agent_text_that_looks_like_markup():
+    disk = MemDisk()
+    write_job_meta(disk, JobMetadata(job_id="j1", task="t", created_at="2026-12-10T10:00:00+00:00", status="running"))
+    update_board(disk, "j1", "elf-1", "working", summary=MARKUP)
+    out = io.StringIO()
+    Console(file=out, width=200, force_terminal=False, color_system=None).print(
+        render_watch_view(fetch_watch_snapshot(disk, "j1"))
+    )
+    assert MARKUP in out.getvalue()
+
+
+def test_watch_keeps_running_when_one_fetch_fails(monkeypatch):
+    disk = MemDisk()
+    write_job_meta(disk, JobMetadata(job_id="j1", task="t", created_at="2026-12-10T10:00:00+00:00", status="running"))
+    real_fetch = watch.fetch_watch_snapshot
+    calls = {"n": 0}
+
+    def flaky_fetch(d, job_id):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise ConnectionError("blip")
+        return real_fetch(d, job_id)
+
+    monkeypatch.setattr(watch, "fetch_watch_snapshot", flaky_fetch)
+    watch.watch_job(disk, "j1", interval=0.01, max_seconds=0.2, console=quiet())
+    assert calls["n"] > 2
+
+
+def test_jobs_lists_a_task_that_looks_like_markup(tmp_path, monkeypatch):
+    disk = MemDisk()
+    write_job_meta(disk, JobMetadata(job_id="j1", task=MARKUP, created_at="2026-12-10T10:00:00+00:00"))
+    monkeypatch.setattr(archil_client, "open_workshop_disk", lambda settings: disk)
+    monkeypatch.setenv("COLUMNS", "200")
+    env_file = tmp_path / ".env"
+    env_file.write_text("ARCHIL_API_KEY=k\nELVES_DISK_ID=dsk\n", encoding="utf-8")
+    result = CliRunner().invoke(cli.app, ["jobs", "--env-file", str(env_file)])
+    assert result.exit_code == 0, result.output
+    assert MARKUP[:20] in result.output
+
+
+def test_a_job_error_that_looks_like_markup_is_reported_not_raised(monkeypatch):
+    def broken_create(*args, **kwargs):
+        raise RuntimeError(f"quota {MARKUP}")
+
+    monkeypatch.setattr(orchestrator, "create_elf_sandbox", broken_create)
+    console = quiet()
+    result = run_job(Settings(), "Build a tiny Node app", elves=1, client=FakeClient(), disk=MemDisk(),
+                     console=console, verify_url=False)
+    assert result.status == "failed"
+    assert MARKUP in console.file.getvalue()

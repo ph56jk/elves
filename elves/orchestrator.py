@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from rich.console import Console
+from rich.text import Text
 
 from .archil_client import (
     cleanup_job_sandboxes,
@@ -670,7 +671,7 @@ def run_job(
     except Exception as exc:
         result.status = "failed"
         result.error = redact_secrets(f"{type(exc).__name__}: {exc}")
-        console.print(f"[red]Job failed: {result.error}[/red]")
+        console.print(Text(f"Job failed: {result.error}", style="red"))  # the error may contain "[...]"
         return result
     finally:
         run.cancel.set()
