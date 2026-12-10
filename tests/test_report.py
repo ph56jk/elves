@@ -2,7 +2,8 @@ import json
 import re
 
 from elves.models import BoardEntry, ChatMessage, JobMetadata, LogEvent, TaskSpec, WorkshopPlan
-from elves.report import ReportData, collect_report_data, publish_report, render_report_html
+from elves.report import CSS, ReportData, collect_report_data, publish_report, render_report_html
+from elves.report_styles import ENHANCED_CSS, WORKSHOP_SVG
 from elves.workshop import (
     append_log_event,
     post_chat,
@@ -61,9 +62,20 @@ def test_report_is_self_contained_and_themed():
     html = render_report_html(data())
     assert html.startswith("<!doctype html>")
     assert "@media (prefers-color-scheme: dark)" in html
+    assert "@media print" in html
     assert "<style>" in html and "<link" not in html and "<script" not in html.replace("&lt;script", "")
     assert not re.search(r"(src|href)=\"(?!https://app\.example)(https?:)?//", html)
     assert "@import" not in html and "url(http" not in html and "cdn" not in html.lower()
+
+
+def test_report_uses_enhanced_stylesheet_and_workshop_header():
+    html = render_report_html(data())
+    assert CSS == ENHANCED_CSS
+    assert ENHANCED_CSS in html
+    assert '<header class="report-header">' in html
+    assert WORKSHOP_SVG in html
+    assert "Santa's workshop report" in html
+    assert html.count("<h1>") == 1
 
 
 def test_report_sections_and_numbers():
@@ -104,6 +116,11 @@ def test_report_handles_a_nearly_empty_job():
 def test_report_includes_error_for_failed_runs():
     html = render_report_html(data(summary={"status": "failed", "error": "elves failed: elf-2 <boom>"}))
     assert "elves failed" in html and "&lt;boom&gt;" in html
+
+
+def test_report_renders_zero_duration_as_zero_seconds():
+    html = render_report_html(data(summary={"duration_seconds": 0}))
+    assert '<div class="k">Time</div><div class="v">0s</div>' in html
 
 
 def seeded_disk():

@@ -138,7 +138,6 @@ def test_report_flattens_multiline_tool_arguments_in_preview():
     assert "npm test\n" not in html
 
 
-@pytest.mark.xfail(strict=True, reason="a measured zero-second duration is rendered as missing instead of 0s")
 def test_report_renders_zero_second_duration():
     html = render_report_html(ReportData(job_id="j-zero", summary={"duration_seconds": 0}))
     assert '<div class="k">Time</div><div class="v">0s</div>' in html
