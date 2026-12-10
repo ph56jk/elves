@@ -43,10 +43,10 @@ The bridge exposed to a brain has no local-shell tool. Its tools are implemented
 
 - `bash` calls `sandbox.exec(...)` with the configured working directory inside that agent's Archil sandbox;
 - `list_files` and `grep` send a small Python helper to `python3` inside the sandbox; they do not walk the laptop filesystem;
-- `read_file`, `write_file` and `edit_file` move bytes with `sandbox.files.download_file` and `upload_file` through local temporary files as data. `edit_file` performs a string replacement locally, but the bytes are not executed;
+- `write_file` and `edit_file` upload bytes with `sandbox.files.upload_file` through local temporary files as data. `read_file` and `edit_file` read through a small Python helper run in the sandbox: it opens the file without blocking, checks with `fstat` that it is a regular file of at most 5 MB, and never returns more than that, so `/dev/zero`, FIFOs or huge sparse files cannot fill the laptop's disk or memory (`sandbox.files.download_file` streams without any limit and is not used). `edit_file` performs a string replacement locally, but the bytes are not executed, and it applies the same root and symlink-escape checks as `read_file`;
 - chat, board and log operations use the Archil disk object API.
 
-Real-mode Claude brains are started with `--tools ""`, `--strict-mcp-config` and `--allowedTools "mcp__elves__*"`. That disables Claude Code's built-in local tools and restricts the process to the MCP server configured by Elves. The brain process itself and the bridge process do run on the laptop, but they are trusted orchestration code; the commands and file payloads they relay execute only in sandboxes.
+Real-mode Claude brains are started with `--tools ""`, `--strict-mcp-config` and `--allowedTools "mcp__elves__*"`. That disables Claude Code's built-in local tools and restricts the process to the MCP server configured by Elves. Santa's planning call reads untrusted text (the task and a `--repo` file tree), so it runs with `--tools ""`, `--strict-mcp-config` and an empty MCP config from a fresh temporary directory: it gets no tools at all, and none of the user's own MCP servers, connectors or project settings from the current directory. The brain process itself and the bridge process do run on the laptop, but they are trusted orchestration code; the commands and file payloads they relay execute only in sandboxes.
 
 Mock mode follows the same rule: the mock process is local Python code, but every command it asks for is executed through `BridgeCore` in its sandbox.
 
@@ -119,7 +119,7 @@ Additional defensive measures in the current implementation:
 - plan validation rejects absolute paths, `.`/`..` ownership, overlapping owned paths, duplicate task ids, wrong agent assignments, invalid ports and empty start/test commands;
 - ownership of `CONTRACT.md` is reserved for Santa;
 - bridge path normalization rejects NUL bytes;
-- large command/file outputs are truncated to at most about 30,000 characters, keeping head and tail;
+- large command/file outputs are truncated to at most about 30,000 characters, keeping head and tail; the `bash` tool keeps only the head and tail of each stream while it streams in (about 128 KB per stream), so endless output cannot grow the bridge's memory, and it caps the agent-chosen `timeout_seconds` at 600;
 - `list_files`/`grep` skip `.git`, `node_modules`, `__pycache__` and `.venv`, cap their scan output, and execute inside the sandbox;
 - audit logging failures are deliberately non-fatal so a disk logging problem does not break the tool call or create a nested failure loop.
 

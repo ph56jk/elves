@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 
 from .archil_client import (
     cleanup_job_sandboxes,
@@ -1602,7 +1603,7 @@ def run_job(
             try:
                 run.santa.set_timeout(keep_alive_minutes * 60)
             except Exception as exc:
-                console.print(f"[yellow]could not shorten Santa's timeout: {exc}[/yellow]")
+                console.print(f"[yellow]could not shorten Santa's timeout: {escape(str(exc))}[/yellow]")
             try:
                 app_proc.disconnect()
             except Exception:
@@ -1621,7 +1622,7 @@ def run_job(
     except Exception as exc:
         result.status = "failed"
         result.error = redact_secrets(f"{type(exc).__name__}: {exc}")
-        console.print(f"[red]Job failed: {result.error}[/red]")
+        console.print(f"[red]Job failed: {escape(result.error)}[/red]")
         return result
     finally:
         run.cancel.set()
@@ -1633,7 +1634,7 @@ def run_job(
             result.step_timings["report_s"] = round(time.monotonic() - report_started, 1)
             meta.report_url = result.report_url
         except Exception as exc:  # the report is a bonus: never block cleanup
-            console.print(f"[yellow]could not publish the report: {type(exc).__name__}: {exc}[/yellow]")
+            console.print(f"[yellow]could not publish the report: {type(exc).__name__}: {escape(str(exc))}[/yellow]")
         deleted = run.delete_elves()
         if run.santa is not None and not keep_santa:
             safe_delete_sandbox(run.santa)
@@ -1642,7 +1643,9 @@ def run_job(
             _, remaining = cleanup_job_sandboxes(client, job_id, keep_ids=keep_ids)
             remaining_sandbox_ids[:] = remaining
         except Exception as exc:
-            console.print(f"[yellow]could not reconcile sandboxes for cleanup: {type(exc).__name__}: {exc}[/yellow]")
+            console.print(
+                f"[yellow]could not reconcile sandboxes for cleanup: {type(exc).__name__}: {escape(str(exc))}[/yellow]"
+            )
         if remaining_sandbox_ids:
             console.print(
                 "[yellow]Could not delete sandbox(es) "

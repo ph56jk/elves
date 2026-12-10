@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import tempfile
 import threading
 from collections import deque
 from pathlib import Path
@@ -298,19 +299,45 @@ def run_claude_json(
     *,
     effort: str | None = None,
 ) -> str:
-    """One non-interactive Claude Code call with a JSON schema and no tools. Never uses ``--bare``."""
-    cmd = [
-        "claude", "-p", prompt, "--tools", "", "--output-format", "json",
-        "--json-schema", schema_json, "--model", model,
-    ]
-    if effort:
-        cmd += ["--effort", effort]
-    try:
-        done = subprocess.run(
-            cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout_seconds, env=clean_claude_env()
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise PlanningError(f"Santa took longer than {timeout_seconds}s to plan") from exc
+    """One non-interactive Claude Code call with a JSON schema and no tools. Never uses ``--bare``.
+
+    The prompt carries untrusted text (the task and a ``--repo`` file tree), so the call gets no MCP servers
+    at all: ``--strict-mcp-config`` with an empty config, run from a fresh temporary directory so no
+    project ``.mcp.json`` or settings from the user's current directory are picked up.
+    """
+    with tempfile.TemporaryDirectory(prefix="elves-plan-") as workdir:
+        mcp_config = Path(workdir) / "mcp-none.json"
+        mcp_config.write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
+        cmd = [
+            "claude",
+            "-p",
+            prompt,
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--mcp-config",
+            str(mcp_config),
+            "--output-format",
+            "json",
+            "--json-schema",
+            schema_json,
+            "--model",
+            model,
+        ]
+        if effort:
+            cmd += ["--effort", effort]
+        try:
+            done = subprocess.run(
+                cmd,
+                cwd=workdir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                env=clean_claude_env(),
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise PlanningError(f"Santa took longer than {timeout_seconds}s to plan") from exc
     if done.returncode != 0 and not done.stdout.strip():
         raise PlanningError(f"claude exited with {done.returncode}: {done.stderr.strip()[:300]}")
     return done.stdout

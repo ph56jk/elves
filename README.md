@@ -89,9 +89,9 @@ Elves uses Archil as both the execution boundary and the shared control plane. T
 | `archil.SandboxMountSpec(disk=..., path="/workshop", subdirectory=f"jobs/{job_id}")` | Mounts only the current job directory into each sandbox, giving per-job filesystem isolation while keeping one shared disk. |
 | `client.sandboxes.get(id)` | Reconnects an `elves bridge` process to the single sandbox assigned to its agent. |
 | `client.sandboxes.list(labels=...)` | Finds `app=elves` sandboxes for cleanup, optionally narrowed by `job`. The orchestrator also uses job labels to reconcile leftovers. |
-| `Sandbox.exec(command, cwd=..., env=..., timeout_seconds=...)` | Runs shell commands in sandboxes: git, install, tests, `bash`, `list_files`, `grep`, and small sandbox-local helper scripts. Transient connection errors are retried; ordinary non-zero exits are not treated as network flakes. |
+| `Sandbox.exec(command, cwd=..., env=..., timeout_seconds=...)` | Runs shell commands in sandboxes: git, install, tests, `bash` (timeout capped at `600s` with streaming head/tail bounds), `list_files`, `grep`, and small sandbox-local helper scripts. Transient connection errors are retried; ordinary non-zero exits are not treated as network flakes. |
 | `Sandbox.run(command, cwd=...)` | Starts the finished app as a background process in Santa's sandbox. |
-| `Sandbox.files.upload_file(...)` / `Sandbox.files.download_file(...)` | Implements bridge file reads, writes, and edits as data transfer. File bytes are not executed on the laptop. |
+| `Sandbox.files` (`upload_file(...)`) | Implements the writes of the bridge's `write_file` and `edit_file` tools without executing file contents on the laptop. Reads run a bounded `Sandbox.exec` helper capped at `5 MB` on regular files (`O_NONBLOCK` + `fstat`). |
 | `Sandbox.expose_port(port)` | Returns the public hostname for the finished app; Elves adds `https://` and checks that the URL responds. |
 | `Sandbox.set_timeout(...)` | Shortens Santa's remaining lifetime to the requested `--keep-alive` minutes after the app is live. |
 | `sandbox.stop()` / `sandbox.delete()` | Implements best-effort orchestrator cleanup, fork cleanup, and `elves cleanup`; Archil TTL deletion is the infrastructure backstop. |
@@ -105,6 +105,8 @@ Elves uses Archil as both the execution boundary and the shared control plane. T
 ## Security model
 
 Elves is honest about its boundary: it protects the laptop from agent execution; it is not a multi-user authorization system.
+
+- **Planning is isolated from local MCP servers.** Santa's planning `claude -p` call runs with `--tools ""` and `--strict-mcp-config` pointed at an empty MCP config in a fresh temporary directory, so user/project `.mcp.json` servers or connectors never see untrusted task or `--repo` file trees.
 
 - **Brains on the laptop, hands in Archil.** Agent-written commands and code never execute on the laptop. The local brain and bridge processes are trusted orchestration code, but the operations they request run in Archil sandboxes or use the Archil disk API.
 - **Claude credentials stay on the laptop.** Before a non-mock run creates any sandbox, preflight runs `claude auth status` and accepts only `authMethod == "claude.ai"`. Claude is never run with `--bare`, because that mode does not read the normal OAuth/keychain login.

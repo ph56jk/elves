@@ -105,6 +105,8 @@ def exec_with_retry(
     timeout_seconds: int | None = None,
     retries: int = 3,
     backoff_seconds: float = 1.0,
+    on_output: Any = None,
+    collect_output: bool | None = None,
 ) -> Any:
     """``sandbox.exec`` that retries transient connection errors (never a plain non-zero exit)."""
     kwargs: dict[str, Any] = {}
@@ -114,6 +116,10 @@ def exec_with_retry(
         kwargs["env"] = env
     if timeout_seconds is not None:
         kwargs["timeout_seconds"] = timeout_seconds
+    if on_output is not None:
+        kwargs["on_output"] = on_output
+    if collect_output is not None:
+        kwargs["collect_output"] = collect_output
     attempt = 0
     while True:
         try:
