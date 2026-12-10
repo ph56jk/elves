@@ -26,6 +26,10 @@ log = logging.getLogger("elves.bridge")
 MAX_OUTPUT_CHARS = 30_000
 # Largest file read_file/edit_file will bring to the laptop. The read helper enforces it inside the sandbox.
 MAX_FILE_BYTES = 5_000_000
+# The bash tool's ceiling for the agent-chosen timeout, and the bytes of each output stream kept on the laptop
+# (head and tail; the middle is dropped as it streams in, so `yes` cannot grow the bridge's memory).
+MAX_BASH_TIMEOUT_SECONDS = 600
+MAX_STREAM_BYTES = 128_000
 _MENTION = re.compile(r"@([a-zA-Z0-9_-]+)")
 _SKIP_DIRS = [".git", "node_modules", "__pycache__", ".venv"]
 
@@ -42,6 +46,54 @@ def truncate_output(text: str, max_chars: int = MAX_OUTPUT_CHARS) -> str:
     keep = max(0, (max_chars - 100) // 2)
     dropped = len(text) - 2 * keep
     return f"{text[:keep]}\n... [truncated {dropped} chars] ...\n{text[-keep:]}"
+
+
+class BoundedOutput:
+    """``on_output`` handler that keeps the head and tail of each stream within ``max_bytes`` per stream.
+
+    ``sandbox.exec`` would otherwise collect all output in memory on the laptop before the bridge truncates it.
+    A retried exec starts a new process whose offsets restart at 0; the buffers are reset when that happens.
+    """
+
+    def __init__(self, max_bytes: int | None = None) -> None:
+        self.half = max(1, (MAX_STREAM_BYTES if max_bytes is None else max_bytes) // 2)
+        self.seen = False
+        self._reset()
+
+    def _reset(self) -> None:
+        self._next_offset = 0
+        self._head = {"stdout": bytearray(), "stderr": bytearray()}
+        self._tail = {"stdout": bytearray(), "stderr": bytearray()}
+        self._total = {"stdout": 0, "stderr": 0}
+
+    def __call__(self, output: Any) -> None:
+        if output.offset < self._next_offset:
+            self._reset()
+        self.seen = True
+        self._next_offset = output.offset + len(output.data)
+        stream = "stderr" if output.stream == "stderr" else "stdout"
+        data = bytes(output.data)
+        self._total[stream] += len(data)
+        head = self._head[stream]
+        room = self.half - len(head)
+        if room > 0:
+            head += data[:room]
+            data = data[room:]
+        if data:
+            tail = self._tail[stream]
+            tail += data
+            if len(tail) > self.half:
+                del tail[: len(tail) - self.half]
+
+    def text(self, stream: str) -> str:
+        head, tail = self._head[stream], self._tail[stream]
+        dropped = self._total[stream] - len(head) - len(tail)
+        if dropped <= 0:
+            return (bytes(head) + bytes(tail)).decode("utf-8", "replace")
+        return (
+            f"{bytes(head).decode('utf-8', 'replace')}\n... [truncated {dropped} bytes] ...\n"
+            f"{bytes(tail).decode('utf-8', 'replace')}"
+        )
 
 
 _WORK_ROOT = "/work"
@@ -330,13 +382,23 @@ class BridgeCore:
 
     # --------------------------------------------------------------------- tools
     def bash(self, command: str, timeout_seconds: int = 120) -> str:
-        """Run a shell command in your sandbox. Returns exit code, stdout and stderr."""
+        """Run a shell command in your sandbox. Returns exit code, stdout and stderr.
+
+        ``timeout_seconds`` is capped at 600; start long-running servers in the background (``&``).
+        """
 
         def go() -> str:
-            res = exec_with_retry(self.sandbox, command, cwd=self.cwd, timeout_seconds=timeout_seconds)
-            text = f"exit_code: {res.exit_code}\nstatus: {res.status}\n--- stdout ---\n{res.stdout}"
-            if res.stderr:
-                text += f"\n--- stderr ---\n{res.stderr}"
+            timeout = max(1, min(int(timeout_seconds), MAX_BASH_TIMEOUT_SECONDS))
+            captured = BoundedOutput()
+            res = exec_with_retry(
+                self.sandbox, command, cwd=self.cwd, timeout_seconds=timeout,
+                on_output=captured, collect_output=False,
+            )
+            stdout = captured.text("stdout") if captured.seen else (res.stdout or "")
+            stderr = captured.text("stderr") if captured.seen else (res.stderr or "")
+            text = f"exit_code: {res.exit_code}\nstatus: {res.status}\n--- stdout ---\n{stdout}"
+            if stderr:
+                text += f"\n--- stderr ---\n{stderr}"
             return truncate_output(text)
 
         return self._run("bash", {"command": command, "timeout_seconds": timeout_seconds}, go)

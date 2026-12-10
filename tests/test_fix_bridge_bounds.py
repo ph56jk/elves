@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import archil
 import pytest
 
 from elves import bridge as bridge_module
@@ -194,3 +195,92 @@ def test_edit_file_rejects_a_symlink_that_escapes_the_working_tree_before_readin
 
     assert out.startswith("ERROR:") and "escapes /work" in out
     assert sandbox.read_helper_calls() == []
+
+
+# ----------------------------------------------------------------------------- bash: timeout ceiling and output cap
+class StreamingSandbox:
+    """Delivers scripted output through ``on_output`` the way the Archil SDK does, and records exec kwargs."""
+
+    def __init__(self, attempts: list) -> None:
+        self.attempts = attempts  # each: list of (stream, bytes) chunks, or an exception to raise after them
+        self.calls: list[dict] = []
+
+    def exec(self, command, **kwargs):
+        self.calls.append(kwargs)
+        attempt = self.attempts[len(self.calls) - 1]
+        handler = kwargs.get("on_output")
+        offset = 0
+        for item in attempt:
+            if isinstance(item, BaseException):
+                raise item
+            stream, data = item
+            if handler is not None:
+                handler(archil.SandboxProcessOutput(stream=stream, offset=offset, data=data))
+            offset += len(data)
+        if kwargs.get("collect_output") is False:
+            return FakeResult(exit_code=0, stdout="", stderr="")
+        out = {"stdout": b"", "stderr": b""}
+        for stream, data in attempt:
+            out[stream] += data
+        return FakeResult(exit_code=0, stdout=out["stdout"].decode(), stderr=out["stderr"].decode())
+
+
+
+def test_bash_caps_the_agent_chosen_timeout(tmp_path):
+    sandbox = StreamingSandbox([[], [], []])
+    core = make_core(sandbox)
+
+    core.bash("yes", timeout_seconds=86_400)
+    core.bash("true", timeout_seconds=0)
+    core.bash("true", timeout_seconds=120)
+
+    assert [call["timeout_seconds"] for call in sandbox.calls] == [bridge_module.MAX_BASH_TIMEOUT_SECONDS, 1, 120]
+    assert bridge_module.MAX_BASH_TIMEOUT_SECONDS == 600
+
+
+def test_bash_output_is_bounded_while_it_streams(monkeypatch):
+    monkeypatch.setattr(bridge_module, "MAX_STREAM_BYTES", 10_000)
+    chunk = b"y\n" * 32_768  # 64 KiB per chunk, 20 MiB in all
+    flood = [("stdout", b"FIRST-LINE\n")] + [("stdout", chunk)] * 320 + [("stdout", b"LAST-LINE\n")]
+    sandbox = StreamingSandbox([flood + [("stderr", b"warning: done\n")]])
+    core = make_core(sandbox)
+
+    out = core.bash("yes | head -c 20M")
+
+    call = sandbox.calls[0]
+    assert call["collect_output"] is False  # the SDK must not buffer everything in a StringIO
+    handler = call["on_output"]
+    assert all(len(buf) <= 5_000 for buf in (*handler._head.values(), *handler._tail.values()))
+    assert out.startswith("exit_code: 0")
+    assert "FIRST-LINE" in out and "LAST-LINE" in out and "warning: done" in out
+    assert "truncated" in out
+    assert len(out) <= bridge_module.MAX_OUTPUT_CHARS
+
+
+def test_bash_short_output_is_returned_unchanged():
+    sandbox = StreamingSandbox([[("stdout", b"hello\n"), ("stderr", b"careful\n")]])
+    core = make_core(sandbox)
+
+    out = core.bash("echo hello")
+
+    assert out == "exit_code: 0\nstatus: completed\n--- stdout ---\nhello\n\n--- stderr ---\ncareful\n"
+
+
+def test_bash_output_from_a_failed_attempt_is_dropped_when_exec_is_retried(monkeypatch):
+    monkeypatch.setattr("elves.archil_client.time.sleep", lambda _s: None)
+    first = [("stdout", b"stale output from the lost connection\n"), ConnectionError("connection reset")]
+    second = [("stdout", b"fresh\n")]
+    sandbox = StreamingSandbox([first, second])
+    core = make_core(sandbox)
+
+    out = core.bash("make")
+
+    assert len(sandbox.calls) == 2
+    assert "fresh" in out and "stale" not in out
+
+
+def test_the_archil_sdk_still_accepts_the_streaming_arguments_the_bridge_uses():
+    import inspect
+
+    params = inspect.signature(archil.Sandbox.exec).parameters
+    assert "on_output" in params and "collect_output" in params

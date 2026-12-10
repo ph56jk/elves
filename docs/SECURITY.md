@@ -119,7 +119,7 @@ Additional defensive measures in the current implementation:
 - plan validation rejects absolute paths, `.`/`..` ownership, overlapping owned paths, duplicate task ids, wrong agent assignments, invalid ports and empty start/test commands;
 - ownership of `CONTRACT.md` is reserved for Santa;
 - bridge path normalization rejects NUL bytes;
-- large command/file outputs are truncated to at most about 30,000 characters, keeping head and tail;
+- large command/file outputs are truncated to at most about 30,000 characters, keeping head and tail; the `bash` tool keeps only the head and tail of each stream while it streams in (about 128 KB per stream), so endless output cannot grow the bridge's memory, and it caps the agent-chosen `timeout_seconds` at 600;
 - `list_files`/`grep` skip `.git`, `node_modules`, `__pycache__` and `.venv`, cap their scan output, and execute inside the sandbox;
 - audit logging failures are deliberately non-fatal so a disk logging problem does not break the tool call or create a nested failure loop.
 
