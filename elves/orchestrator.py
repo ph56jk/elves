@@ -79,7 +79,7 @@ from .preflight import (
     claude_notices,
     guard_cleanup_from_ctrl_c,
 )
-from .pull import BUNDLE_FILENAME, bundle_key
+from .pull import BUNDLE_FILENAME, EXPORT_DIR, bundle_key
 from .qa import (
     MAX_QA_ROUNDS,
     QA_REPORT_JSON_SCHEMA,
@@ -657,6 +657,34 @@ def _fork_one_elf(run: _Run, slot: str, elf_ttl: int) -> None:
         cwd=WORK,
         timeout=90,
         what=f"{slot}: fork git setup",
+    )
+
+
+def _export_bundle(run: _Run, result: RunResult, *, when: str = "") -> None:
+    """Snapshot Santa's repository (every ref) as a git bundle for ``elves pull``; never fails the job.
+
+    The bundle goes to ``export/``, not ``result/``: the live dashboard serves ``result/`` on a public port, and the
+    bundle carries the whole history (of a private ``--repo`` too).
+    """
+    export_dir = f"{MOUNT}/{EXPORT_DIR}"
+    bundle_path = f"{export_dir}/{BUNDLE_FILENAME}"
+    problem = ""
+    try:
+        res = exec_with_retry(
+            run.santa,
+            f"mkdir -p {shlex.quote(export_dir)} && git bundle create {shlex.quote(bundle_path)} --all",
+            cwd=WORK,
+            timeout_seconds=120,
+        )
+        if res.exit_code == 0:
+            result.bundle_key = bundle_key(run.job_id)
+            return
+        problem = redact_secrets((res.stderr or res.stdout or "").strip())[:200] or f"exit {res.exit_code}"
+    except Exception as exc:
+        problem = f"{type(exc).__name__}: {redact_secrets(str(exc))[:200]}"
+    stale = " (`elves pull` would return the code from before it)" if result.bundle_key else ""
+    run.console.print(
+        Text(f"Could not export the git bundle{when} ({problem}){stale}; continuing.", style="yellow"), soft_wrap=True
     )
 
 
@@ -2161,24 +2189,7 @@ def run_job(
             + (f" (conflicts in {', '.join(result.merge_conflicts)}, repaired)" if result.merge_conflicts else "")
             + f". Tests {'PASSED' if result.tests_passed else 'FAILED'}.",
         )
-        bundle_path = f"{result_dir_in_sandbox(job_id, MOUNT)}/{BUNDLE_FILENAME}"
-        try:
-            bundle_res = exec_with_retry(
-                run.santa,
-                f"git bundle create {shlex.quote(bundle_path)} --all",
-                cwd=WORK,
-                timeout_seconds=60,
-            )
-            if bundle_res.exit_code == 0:
-                result.bundle_key = bundle_key(job_id)
-            else:
-                detail = redact_secrets((bundle_res.stderr or bundle_res.stdout or "").strip())[:200]
-                console.print(Text(f"Could not export git bundle ({detail}); continuing.", style="yellow"), soft_wrap=True)
-        except Exception as exc:
-            console.print(
-                Text(f"Could not export git bundle ({type(exc).__name__}: {exc}); continuing.", style="yellow"),
-                soft_wrap=True,
-            )
+        _export_bundle(run, result)
         lap("integrate_s")
 
         # 6. SHOWTIME
@@ -2198,6 +2209,7 @@ def run_job(
         post_chat(disk, job_id, "santa", f"The app is live at {url}")
         update_board(disk, job_id, "santa", "done", f"app live at {url}")
         if enable_qa and verify_url and result.app_url and (not mock or qa_runner is not None):
+            heals_before_qa = result.heal_rounds
             app_proc = _run_qa_loop(
                 run,
                 plan,
@@ -2213,6 +2225,8 @@ def run_job(
                 verify_url=verify_url,
                 console=console,
             )
+            if result.heal_rounds != heals_before_qa:  # QA repairs committed new code: re-export what `pull` gets
+                _export_bundle(run, result, when=" after the QA repairs")
         if keep_alive_minutes > 0:
             try:
                 run.santa.set_timeout(keep_alive_minutes * 60)

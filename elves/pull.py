@@ -30,6 +30,8 @@ from typing import Any
 from .workshop import job_prefix
 
 BUNDLE_FILENAME = "repo.bundle"
+# Not ``result/``: Santa's live dashboard serves that folder on a public port, and the bundle holds the whole history.
+EXPORT_DIR = "export"
 
 _JOB_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 _MAX_SYMLINK_NOTES = 20
@@ -53,6 +55,11 @@ class UnsafeBundleError(RuntimeError):
 
 
 def bundle_key(job_id: str) -> str:
+    return f"{job_prefix(job_id)}/{EXPORT_DIR}/{BUNDLE_FILENAME}"
+
+
+def legacy_bundle_key(job_id: str) -> str:
+    """Where the first fork-spawn builds exported the bundle (inside the publicly served ``result/`` folder)."""
     return f"{job_prefix(job_id)}/result/{BUNDLE_FILENAME}"
 
 
@@ -84,15 +91,16 @@ def _is_missing_object(exc: BaseException) -> bool:
 
 
 def _download_bundle(disk: Any, job_id: str) -> bytes:
-    key = bundle_key(job_id)
-    try:
-        return bytes(disk.get_object(key))
-    except Exception as exc:
-        if not _is_missing_object(exc):
-            raise
-        raise FileNotFoundError(
-            f"No git bundle found for job {job_id} ({key}). Only jobs that reached the merge step can be pulled."
-        ) from exc
+    keys = (bundle_key(job_id), legacy_bundle_key(job_id))
+    for key in keys:
+        try:
+            return bytes(disk.get_object(key))
+        except Exception as exc:
+            if not _is_missing_object(exc):
+                raise
+    raise FileNotFoundError(
+        f"No git bundle found for job {job_id} ({keys[0]}). Only jobs that reached the merge step can be pulled."
+    )
 
 
 def _git_env(home: Path) -> dict[str, str]:
