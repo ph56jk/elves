@@ -104,7 +104,9 @@ def test_truncate_keeps_head_and_tail():
 def test_resolve_path():
     assert resolve_sandbox_path("/work", "a/b.txt") == "/work/a/b.txt"
     assert resolve_sandbox_path("/work", "/etc/x") == "/etc/x"
-    assert resolve_sandbox_path("/work", "../x") == "/x"
+    assert resolve_sandbox_path("/work/sub", "../x") == "/work/x"
+    with pytest.raises(ValueError, match="outside"):
+        resolve_sandbox_path("/work", "../x")
     with pytest.raises(ValueError):
         resolve_sandbox_path("/work", "a\0b")
 

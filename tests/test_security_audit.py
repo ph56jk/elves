@@ -9,6 +9,8 @@ import json
 import logging
 import os
 import stat
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -76,6 +78,16 @@ class RootedSandbox:
             error = self.error
             self.error = None
             raise error
+        if 'python3 -c "$ELVES_SCRIPT"' in command:
+            env = dict(kwargs.get("env") or {})
+            env["ELVES_PATH"] = str(self.files._local(env["ELVES_PATH"]))
+            done = subprocess.run(
+                [sys.executable, "-c", env["ELVES_SCRIPT"]],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            return FakeResult(exit_code=done.returncode, stdout=done.stdout, stderr=done.stderr)
         return FakeResult(stdout="ok\n")
 
 
@@ -103,7 +115,8 @@ def test_resolve_sandbox_path_rejects_nul_bytes():
 
 
 def test_resolve_sandbox_path_normalizes_parent_segments():
-    assert resolve_sandbox_path("/work", "../../etc/x") == "/etc/x"
+    with pytest.raises(ValueError, match="outside"):
+        resolve_sandbox_path("/work", "../../etc/x")
     assert resolve_sandbox_path("/work/deep", "../src/../generated.js") == "/work/generated.js"
     assert resolve_sandbox_path("/work", "a//b/./c") == "/work/a/b/c"
 
@@ -205,25 +218,29 @@ def test_bridge_file_tools_only_touch_the_fake_sandbox_root(isolated_bridge):
     decoy.parent.mkdir(parents=True)
     decoy.write_text("host contents", encoding="utf-8")
 
-    result = isolated_bridge.core.write_file("../../etc/x", "sandbox contents")
+    blocked = isolated_bridge.core.write_file("../../etc/x", "blocked")
+    assert blocked.startswith("ERROR:")
+    assert decoy.read_text(encoding="utf-8") == "host contents"
+
+    result = isolated_bridge.core.write_file("sub/../etc/x", "sandbox contents")
     assert "Wrote" in result
-    sandbox_file = isolated_bridge.root / "etc" / "x"
+    sandbox_file = isolated_bridge.root / "work" / "etc" / "x"
     assert sandbox_file.read_text(encoding="utf-8") == "sandbox contents"
     assert decoy.read_text(encoding="utf-8") == "host contents"
 
-    read = isolated_bridge.core.read_file("../../etc/x")
+    read = isolated_bridge.core.read_file("sub/../etc/x")
     assert "sandbox contents" in read
     assert "host contents" not in read
 
-    edited = isolated_bridge.core.edit_file("../../etc/x", "sandbox", "edited")
+    edited = isolated_bridge.core.edit_file("sub/../etc/x", "sandbox", "edited")
     assert "1 replacement" in edited
     assert sandbox_file.read_text(encoding="utf-8") == "edited contents"
     assert decoy.read_text(encoding="utf-8") == "host contents"
 
     assert list(isolated_bridge.host_cwd.rglob("*")) == []
     assert {path for path in isolated_bridge.tmp.rglob("x")} == {decoy, sandbox_file}
-    assert isolated_bridge.sandbox.files.remote_writes == ["/etc/x", "/etc/x"]
-    assert isolated_bridge.sandbox.files.remote_reads == ["/etc/x", "/etc/x"]
+    assert isolated_bridge.sandbox.files.remote_writes == ["/work/etc/x", "/work/etc/x"]
+    assert isolated_bridge.sandbox.files.remote_reads == ["/work/etc/x", "/work/etc/x"]
 
 
 def test_bridge_audit_log_redacts_secret_commands_and_errors(isolated_bridge):
