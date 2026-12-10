@@ -11,6 +11,11 @@ def _both(message: str, hint: str | None) -> str:
     return message + " " + (hint or "")
 
 
+def _with_cause(exc: BaseException, cause: BaseException) -> BaseException:
+    exc.__cause__ = cause
+    return exc
+
+
 def test_config_error_for_missing_archil_key_keeps_message_and_has_hint():
     text = "ARCHIL_API_KEY is not set. Add it to your .env file (see .env.example)."
     message, hint = format_friendly_error(ConfigError(text))
@@ -175,6 +180,71 @@ def test_keyboard_interrupt_has_no_friendly_mapping():
     message, hint = format_friendly_error(KeyboardInterrupt("stop requested"))
     assert message == "KeyboardInterrupt: stop requested"
     assert hint is None
+
+
+def test_wrapped_config_error_uses_actionable_cause():
+    detail = "ELVES_DISK_ID is not set. Run `elves init` to create the workshop disk."
+    cause = ConfigError(detail)
+    try:
+        raise RuntimeError("could not open the workshop disk") from cause
+    except RuntimeError as exc:
+        message, hint = format_friendly_error(exc)
+    assert message == detail
+    assert hint is not None and "elves init" in hint
+
+
+def test_wrapped_archil_error_uses_actionable_cause_and_redacts_it():
+    secret = "key-wrappedsecret123"
+    cause = archil.ArchilApiError(f"bad credentials for {secret}", 403, "forbidden")
+    exc = _with_cause(RuntimeError("workspace setup failed"), cause)
+    message, hint = format_friendly_error(exc)
+    assert message.startswith("Archil refused the request (HTTP 403)")
+    assert hint is not None and "ARCHIL_API_KEY" in hint
+    assert secret not in _both(message, hint)
+    assert "[REDACTED]" in message
+
+
+def test_wrapped_missing_claude_error_uses_install_hint():
+    cause = FileNotFoundError(2, "No such file or directory", "claude")
+    exc = _with_cause(RuntimeError("could not start Santa"), cause)
+    message, hint = format_friendly_error(exc)
+    assert "Claude Code" in message and "PATH" in message
+    assert hint is not None and "Install Claude Code" in hint and "claude.ai account" in hint
+
+
+def test_generic_multi_hop_chain_finds_the_first_actionable_cause():
+    root = PlanningError("answer ended mid-JSON")
+    middle = _with_cause(ValueError("planner wrapper failed"), root)
+    outer = _with_cause(RuntimeError("job setup failed"), middle)
+    message, hint = format_friendly_error(outer)
+    assert message.startswith("Santa could not produce a valid plan")
+    assert "answer ended mid-JSON" in message
+    assert hint is not None and "simplify or clarify" in hint
+
+
+def test_cyclic_cause_chain_falls_back_without_recursing_forever():
+    first = RuntimeError("outer failure")
+    second = ValueError("inner failure")
+    first.__cause__ = second
+    second.__cause__ = first
+    assert format_friendly_error(first) == ("RuntimeError: outer failure", None)
+
+
+def test_direct_keyboard_interrupt_does_not_use_an_actionable_cause():
+    exc = KeyboardInterrupt("stop requested")
+    exc.__cause__ = ConfigError("ELVES_DISK_ID is not set")
+    assert format_friendly_error(exc) == ("KeyboardInterrupt: stop requested", None)
+
+
+def test_chain_uses_the_nearest_actionable_cause():
+    root = archil.ArchilApiError("disk is missing", 404, "not_found")
+    nearest = ConfigError("ELVES_DISK_ID is not set")
+    nearest.__cause__ = root
+    middle = _with_cause(ValueError("configuration wrapper failed"), nearest)
+    outer = _with_cause(RuntimeError("job setup failed"), middle)
+    message, hint = format_friendly_error(outer)
+    assert message == "ELVES_DISK_ID is not set"
+    assert hint is not None and "elves init" in hint
 
 
 def test_unknown_exception_is_secret_redacted():
