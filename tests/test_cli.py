@@ -436,11 +436,8 @@ def test_run_non_done_result_exits_one(runner, tmp_path, monkeypatch):
     assert "Traceback" not in result.output
 
 
-@pytest.mark.parametrize(
-    ("value", "message"),
-    [("0", "greater than or equal to 1"), ("11", "less than or equal to 10")],
-)
-def test_run_elves_rejects_values_outside_one_to_ten(runner, tmp_path, monkeypatch, value, message):
+@pytest.mark.parametrize("value", ["0", "20", "nope"])
+def test_run_elves_rejects_invalid_values_before_loading_settings(runner, tmp_path, monkeypatch, value):
     env_file = _write_env(tmp_path)
     calls = []
 
@@ -452,16 +449,14 @@ def test_run_elves_rejects_values_outside_one_to_ten(runner, tmp_path, monkeypat
 
     result = runner.invoke(app, ["run", "Build thing", "--elves", value, "--env-file", str(env_file)])
 
-    normalized_output = " ".join(result.output.split())
-    assert result.exit_code == 2
-    assert "Invalid value for '--elves'" in normalized_output
-    assert message in normalized_output
+    assert result.exit_code == 1
+    assert "--elves must be between 1 and 19 or 'auto'" in result.output
     assert calls == []
     assert "Traceback" not in result.output
 
 
-@pytest.mark.parametrize("value", ["1", "10"])
-def test_run_elves_accepts_the_inclusive_bounds(runner, tmp_path, monkeypatch, value):
+@pytest.mark.parametrize(("value", "expected"), [("1", 1), ("19", 19), ("auto", "auto"), (" AUTO ", "auto")])
+def test_run_elves_accepts_valid_values(runner, tmp_path, monkeypatch, value, expected):
     env_file = _write_env(tmp_path)
     seen = []
 
@@ -474,4 +469,4 @@ def test_run_elves_accepts_the_inclusive_bounds(runner, tmp_path, monkeypatch, v
     result = runner.invoke(app, ["run", "Build thing", "--elves", value, "--env-file", str(env_file)])
 
     assert result.exit_code == 0
-    assert seen == [int(value)]
+    assert seen == [expected]

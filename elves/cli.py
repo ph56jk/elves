@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Optional
 
@@ -10,6 +11,7 @@ from rich.console import Console
 from rich.text import Text
 
 from . import __version__
+from .capacity import MAX_ELVES
 from .config import (
     ConfigError,
     load_settings,
@@ -51,6 +53,20 @@ def _fail_friendly(exc: BaseException, prefix: str | None = None) -> None:
     if hint:
         message = f"{message} Hint: {hint}"
     _fail(message, soft_wrap=True)
+
+
+def _parse_elves_option(value: str) -> int | str:
+    cleaned = value.strip().lower()
+    if cleaned == "auto":
+        return "auto"
+    try:
+        parsed = int(cleaned, 10)
+    except ValueError:
+        pass
+    else:
+        if 1 <= parsed <= MAX_ELVES:
+            return parsed
+    raise ValueError(f"--elves must be between 1 and {MAX_ELVES} or 'auto'; got {value!r}.")
 
 
 @app.command()
@@ -132,7 +148,11 @@ def run(
     best_of: int = typer.Option(
         1, "--best-of", min=1, help="Try N independent implementations and keep the best (currently unavailable)."
     ),
-    elves: int = typer.Option(3, "--elves", min=1, max=10, help="Number of elves."),
+    elves: str = typer.Option("auto", "--elves", help="Number of elves (1-19) or 'auto' for Santa to decide."),
+    team: Optional[str] = typer.Option(None, "--team", help="Comma-separated brain team spec, e.g. claude:2,codex:2."),
+    santa: str = typer.Option("claude", "--santa", help="Planner brain to use for Santa."),
+    allow_contained: bool = typer.Option(False, "--allow-contained", help="Allow brains classified as contained instead of isolated."),
+    no_qa: bool = typer.Option(False, "--no-qa", help="Skip the post-showtime automated QA verification loop."),
     repo: Optional[str] = typer.Option(None, "--repo", help="Git URL to start from (default: a fresh repo)."),
     mock: bool = typer.Option(False, "--mock", help="Use scripted mock elves instead of Claude (no LLM calls, no Claude quota)."),
     keep_alive: int = typer.Option(30, "--keep-alive", help="Minutes Santa's sandbox (and the app) stays up."),
@@ -146,6 +166,12 @@ def run(
     try:
         task_text = resolve_task(task, task_file)
     except (ValueError, FileNotFoundError) as exc:
+        _fail(str(exc), soft_wrap=True)
+        return
+
+    try:
+        parsed_elves = _parse_elves_option(elves)
+    except ValueError as exc:
         _fail(str(exc), soft_wrap=True)
         return
 
@@ -166,7 +192,11 @@ def run(
         result = run_job(
             settings,
             task_text,
-            elves=elves,
+            elves=parsed_elves,
+            team=team,
+            santa_brain=santa,
+            allow_contained=allow_contained,
+            enable_qa=not no_qa,
             repo_url=repo,
             mock=mock,
             keep_alive_minutes=keep_alive,
@@ -236,6 +266,49 @@ def jobs(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
             j.job_id, j.status, j.mode, j.task[:40], (j.app_url or "-")[:36], "yes" if j.report_url else "-"
         )
     console.print(table if found else "No jobs yet.")
+
+
+@app.command()
+def doctor(
+    brains: Optional[str] = typer.Option(None, "--brains", help="Comma-separated brains to check (default: enabled brains)."),
+    offline: bool = typer.Option(False, "--offline", help="Check CLI install, env filtering, and auth only without Archil probes."),
+    json_output: bool = typer.Option(False, "--json", help="Print the doctor report as JSON."),
+    env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
+) -> None:
+    """Verify brain isolation, auth safety, and sandbox bridge readiness."""
+    brain_list = None
+    if brains is not None:
+        if not brains.strip():
+            _fail("--brains must not be empty.", soft_wrap=True)
+            return
+        brain_list = [item.strip() for item in brains.split(",")]
+        if any(not item for item in brain_list):
+            _fail("--brains must not contain empty entries.", soft_wrap=True)
+            return
+
+    try:
+        settings = load_settings(env_file)
+        if not offline:
+            require_archil_key(settings)
+            require_disk_id(settings)
+        from .doctor import format_doctor_table, run_doctor
+
+        report = run_doctor(
+            settings,
+            brains=brain_list,
+            offline=offline,
+            env_file=env_file.resolve() if env_file.exists() else None,
+        )
+        if json_output:
+            console.out(json.dumps(report.to_dict(), indent=2), highlight=False)
+        else:
+            console.print(format_doctor_table(report))
+        if not report.ok:
+            raise typer.Exit(1)
+    except typer.Exit:
+        raise
+    except Exception as exc:
+        _fail_friendly(exc)
 
 
 @app.command()
