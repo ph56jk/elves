@@ -27,7 +27,8 @@ Return one JSON object that follows the provided schema:
 - `tasks`: exactly {elves_count} entries, one per elf, with
   - `id`: a short unique slug, `agent`: the elf name, `title`, and `instructions` (concrete, self-contained steps);
   - `owns`: the files or directories this elf alone may create or edit.
-- `integration`: `install`, `test`, `start` commands and the `port` (3000).
+- `integration`: `install`, `test`, `start` commands and the `port` (3000; port 8080 is reserved for the live
+  dashboard).
 
 # Rules for ownership (they are checked automatically)
 

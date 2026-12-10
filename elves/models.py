@@ -108,6 +108,7 @@ class RunResult(BaseModel):
     sandboxes_used: int = 0
     commits_by_agent: dict[str, list[str]] = Field(default_factory=dict)
     dashboard_url: str | None = None
+    keep_alive_minutes: int = 0  # how long Santa's sandbox (app + dashboard) stays up after the run; 0 = deleted
     sandbox_usage: list[SandboxUsage] = Field(default_factory=list)
     cost_usd: float | None = None
     keep_alive_cost_usd: float = 0.0

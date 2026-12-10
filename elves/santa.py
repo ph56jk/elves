@@ -12,6 +12,7 @@ from typing import Any, Callable
 from pydantic import ValidationError
 
 from .brain_runner import BrainRunResult, BrainSpec, build_claude_brain_cmd, clean_claude_env, run_brain
+from .live import DASHBOARD_PORT
 from .models import WorkshopPlan
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
@@ -148,6 +149,8 @@ def validate_plan(plan: WorkshopPlan, elves_count: int, *, require_package_json:
         problems.append("contract is too short; it must spell out routes, data shapes and file interfaces")
     if isinstance(plan.integration.port, bool) or not (1 <= plan.integration.port <= 65535):
         problems.append("integration.port must be a valid port")
+    elif plan.integration.port == DASHBOARD_PORT:
+        problems.append(f"integration.port {DASHBOARD_PORT} is reserved for the live dashboard; use 3000")
     commands = {
         "install": plan.integration.install,
         "test": plan.integration.test,

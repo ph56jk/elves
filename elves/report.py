@@ -115,7 +115,19 @@ def cost_note(estimate: CostEstimate) -> str:
     return f"Archil cost: {describe_cost(estimate)}. {RATES_NOTE}"
 
 
-def render_report_html(data: ReportData, *, now_ms: int | None = None) -> str:
+def render_report_html(
+    data: ReportData,
+    *,
+    now_ms: int | None = None,
+    extra_head: str = "",
+    banner_html: str = "",
+    title_prefix: str = "Elves report",
+) -> str:
+    """Render the self-contained report page.
+
+    ``extra_head`` (trusted markup such as a refresh tag), ``banner_html`` (trusted markup shown above the heading)
+    and ``title_prefix`` let the live dashboard reuse exactly the same page; callers must escape any data in them.
+    """
     meta, plan, summary = data.meta, data.plan, data.summary
     cost = job_cost(data, now_ms)
     agents = sorted(
@@ -243,8 +255,8 @@ def render_report_html(data: ReportData, *, now_ms: int | None = None) -> str:
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>Elves report: {title[:80]}</title><style>{CSS}</style></head>"
-        f'<body><div class="wrap">{"".join(out)}</div></body></html>'
+        f"{extra_head}<title>{_esc(title_prefix)}: {title[:80]}</title><style>{CSS}</style></head>"
+        f'<body><div class="wrap">{banner_html}{"".join(out)}</div></body></html>'
     )
 
 

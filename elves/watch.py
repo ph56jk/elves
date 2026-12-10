@@ -106,6 +106,8 @@ def render_watch_view(snapshot: dict[str, Any], chat_lines: int = 12) -> Group:
         header.append(f"\nCost:   {describe_cost(cost)} (Archil compute only)")
     if meta and meta.app_url:
         header.append(f"\nApp:    {meta.app_url}", style="bold green")
+    if meta and meta.dashboard_url:
+        header.append(f"\nLive:   {meta.dashboard_url}", style="cyan")
 
     table = Table(expand=True, title="Board", title_justify="left")
     table.add_column("Agent", no_wrap=True)

@@ -47,6 +47,14 @@ from .brain_runner import (
 )
 from .config import Settings
 from .cost import GIB_HOUR_USD, VCPU_HOUR_USD, estimate_cost
+from .live import (
+    DASHBOARD_PORT,
+    WRITE_INTERVAL_SECONDS,
+    LiveDashboard,
+    dashboard_url,
+    result_dir_in_sandbox,
+    serve_command,
+)
 from .mock_elf import build_mock_plan
 from .models import JobMetadata, RunResult, SandboxUsage, WorkshopPlan
 from .report import publish_report
@@ -203,6 +211,29 @@ def _make_elf(run: _Run, agent: str, main_branch: str, repo: str) -> None:
         timeout=120,
         what=f"{agent}: clone",
     )
+
+
+def _start_dashboard(run: _Run, *, interval: float) -> tuple[LiveDashboard | None, str | None]:
+    """Start the live dashboard: keep ``live.html`` fresh on the disk and serve it from Santa's sandbox.
+
+    Best effort: if anything fails the job carries on without a dashboard.
+    """
+    live = LiveDashboard(run.disk, run.job_id, interval=interval)
+    try:
+        live.start()
+        server = run.santa.run(serve_command(run.job_id, mount=MOUNT), cwd=result_dir_in_sandbox(run.job_id, MOUNT))
+        try:
+            server.disconnect()  # keep serving after this process lets go (same as the app in SHOWTIME)
+        except Exception:
+            pass
+        return live, dashboard_url(expose_port_url(run.santa, DASHBOARD_PORT))
+    except Exception as exc:
+        live.stop()
+        run.console.print(
+            f"[yellow]live dashboard unavailable ({type(exc).__name__}: {redact_secrets(str(exc))[:200]}); "
+            "the job continues without it[/yellow]"
+        )
+        return None, None
 
 
 def _git_commits(sandbox: Any, rev_range: str) -> list[str]:
@@ -391,6 +422,7 @@ def run_job(
     client: Any = None,
     disk: Any = None,
     verify_url: bool = True,
+    live_interval: float = WRITE_INTERVAL_SECONDS,
 ) -> RunResult:
     console = console or Console()
     elves = max(1, elves)
@@ -416,6 +448,7 @@ def run_job(
     )
     result = RunResult(job_id=job_id, status="running")
     repo = repo_path_in_sandbox(job_id, MOUNT)
+    live: LiveDashboard | None = None
     keep_santa = False
     remaining_sandbox_ids: list[str] = []
     brain_dir = tempfile.mkdtemp(prefix="elves-brains-")
@@ -492,9 +525,14 @@ def run_job(
             run.santa,
             "git config --global --add safe.directory '*' && git config --global user.name santa "
             "&& git config --global user.email santa@elves.local && git config --global init.defaultBranch main "
-            f"&& mkdir -p {MOUNT}/jobs/{job_id}",
+            f"&& mkdir -p {shlex.quote(result_dir_in_sandbox(job_id, MOUNT))}",
             what="santa: git config",
         )
+        live, dashboard = _start_dashboard(run, interval=live_interval)
+        if dashboard:
+            result.dashboard_url = meta.dashboard_url = dashboard
+            set_status("starting")
+            console.print(f"[bold cyan]>>[/bold cyan] Live dashboard: [bold]{dashboard}[/bold]", soft_wrap=True)
         if repo_url:
             _sh(run.santa, f"git clone -q --bare {shlex.quote(repo_url)} {shlex.quote(repo)}", timeout=300, what="clone --repo")
             scrubbed_url = redact_url_userinfo(repo_url)
@@ -663,6 +701,8 @@ def run_job(
         return result
     finally:
         run.cancel.set()
+        if live is not None:
+            live.stop()  # no more live refreshes; the final page is written once everything is recorded
         # Clean up before the report: sandboxes stop costing money sooner and the report shows their real lifetimes.
         deleted = run.delete_elves()
         if run.santa is not None and not keep_santa:
@@ -685,6 +725,7 @@ def run_job(
             )
         if keep_santa:
             run.record_end("santa", keep_alive_seconds=keep_alive_minutes * 60)
+            result.keep_alive_minutes = keep_alive_minutes
         record_cost()
         try:
             write_result(disk, job_id, summary_dict())
@@ -702,6 +743,8 @@ def run_job(
             set_status(result.status)
         except Exception:
             pass
+        if live is not None and not live.finish():  # the dashboard now shows the final report
+            console.print(f"[yellow]could not write the final dashboard page: {live.last_error}[/yellow]")
         shutil.rmtree(brain_dir, ignore_errors=True)
         if result.status == "done":
             console.print("[bold green]Done.[/bold green]")
