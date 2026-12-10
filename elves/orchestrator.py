@@ -5,6 +5,7 @@ Every sandbox created here is tracked and removed in a ``finally`` block (and Ar
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import shutil
@@ -109,6 +110,30 @@ def _ignore_interrupts() -> Callable[[], None]:
 
 class OrchestratorError(RuntimeError):
     """A step of the job failed; the message says which and why."""
+
+
+def _dotenv_quote(value: str) -> str:
+    """Single-quote ``value`` for python-dotenv (inside single quotes it only unescapes ``\\\\`` and ``\\'``)."""
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def write_child_env_file(settings: Settings, directory: str) -> Path:
+    """Write the Archil settings this run resolved to a private file for the bridge and mock-elf children.
+
+    Children get a scrubbed environment without ARCHIL_*, and the user's ``.env`` alone misses values that only
+    exist in the shell (``load_settings`` lets the process environment win). The brains run with ``--tools ""``,
+    so only the bridge and mock children read this file; ``run_job`` removes it with the brain directory.
+    """
+    values = {
+        "ARCHIL_API_KEY": settings.archil_api_key,
+        "ARCHIL_REGION": settings.archil_region,
+        "ELVES_DISK_ID": settings.elves_disk_id,
+    }
+    path = Path(directory) / "child.env"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+        fh.writelines(f"{name}={_dotenv_quote(value)}\n" for name, value in values.items() if value)
+    return path
 
 
 def _sh(sandbox: Any, command: str, *, cwd: str | None = None, timeout: int = 120, what: str = "") -> str:
@@ -384,7 +409,7 @@ def run_job(
     mock: bool = True,
     keep_alive_minutes: int = 30,
     brain_timeout: int = 1200,
-    env_file: Path | None = None,
+    env_file: Path | None = None,  # kept for callers; children now get write_child_env_file(settings) instead
     console: Console | None = None,
     client: Any = None,
     disk: Any = None,
@@ -459,6 +484,8 @@ def run_job(
         run.stage(f"Job [bold]{job_id}[/bold] ({'mock' if mock else 'Claude'}): creating Santa's sandbox")
         write_task(disk, job_id, task)
         set_status("starting")
+        # The children (bridge, mock elf) read the settings this process resolved, not just the user's .env file.
+        child_env_file = write_child_env_file(settings, brain_dir)
         ttl = santa_ttl_seconds(brain_timeout, keep_alive_minutes)
         run.santa = create_elf_sandbox(
             client, disk, name=sandbox_name(job_id, "santa"), job_id=job_id, agent="santa", max_ttl_seconds=ttl
@@ -554,7 +581,9 @@ def run_job(
         # 4. WORK
         set_status("working")
         run.stage("Elves are working" + ("" if mock else f" (Claude {settings.elves_model})"))
-        specs = _elf_specs(run, plan, task, mock=mock, brain_dir=brain_dir, brain_timeout=brain_timeout, env_file=env_file)
+        specs = _elf_specs(
+            run, plan, task, mock=mock, brain_dir=brain_dir, brain_timeout=brain_timeout, env_file=child_env_file
+        )
         brain_results: dict[str, BrainRunResult] = run_brains_parallel(specs, disk, job_id, run.cancel)
         for agent, br in brain_results.items():
             result.elf_results[agent] = {
@@ -575,7 +604,9 @@ def run_job(
         # 5. INTEGRATE
         set_status("integrating")
         run.stage("Santa is merging the elf branches")
-        _integrate(run, plan, result, main_branch=main_branch, mock=mock, brain_dir=brain_dir, env_file=env_file)
+        _integrate(
+            run, plan, result, main_branch=main_branch, mock=mock, brain_dir=brain_dir, env_file=child_env_file
+        )
         meta.tests_passed = result.tests_passed
         post_chat(
             disk,

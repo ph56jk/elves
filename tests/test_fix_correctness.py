@@ -5,16 +5,25 @@ from __future__ import annotations
 import io
 import os
 import signal
+import stat
 import subprocess
 import sys
 import time
+from pathlib import Path
 
+from dotenv import dotenv_values
 from rich.console import Console
 
 from elves import brain_runner, orchestrator, santa
 from elves.brain_runner import BrainSpec, run_brain
-from elves.config import Settings
-from elves.orchestrator import MAX_HEAL_ROUNDS, elf_ttl_seconds, run_job, santa_ttl_seconds
+from elves.config import Settings, load_settings
+from elves.orchestrator import (
+    MAX_HEAL_ROUNDS,
+    elf_ttl_seconds,
+    run_job,
+    santa_ttl_seconds,
+    write_child_env_file,
+)
 
 from fakes import FakeClient, MemDisk
 
@@ -144,3 +153,43 @@ def test_interrupts_are_ignored_while_sandboxes_are_deleted_and_restored_afterwa
     assert seen and all(handlers == (signal.SIG_IGN, signal.SIG_IGN) for handlers in seen)
     assert signal.getsignal(signal.SIGINT) == before_int
     assert signal.getsignal(signal.SIGTERM) == before_term
+
+
+# ----------------------------------------------------------------------------- 5. children get the resolved settings
+def test_child_env_file_round_trips_through_load_settings(tmp_path, monkeypatch):
+    for name in ("ARCHIL_API_KEY", "ARCHIL_REGION", "ELVES_DISK_ID"):
+        monkeypatch.delenv(name, raising=False)
+    tricky = "key with 'quote' \back\slash $HOME #not-a-comment"
+    settings = Settings(archil_api_key=tricky, archil_region="aws-eu-west-1", elves_disk_id="dsk-123")
+    path = write_child_env_file(settings, str(tmp_path))
+    loaded = load_settings(path)
+    assert loaded.archil_api_key == tricky
+    assert loaded.archil_region == "aws-eu-west-1"
+    assert loaded.elves_disk_id == "dsk-123"
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_shell_only_archil_settings_reach_the_children(tmp_path, monkeypatch):
+    # The key and disk exist only in the shell; the user's .env file does not exist.
+    monkeypatch.setenv("ARCHIL_API_KEY", "shell-only-key")
+    monkeypatch.setenv("ELVES_DISK_ID", "dsk-shell")
+    user_env = tmp_path / ".env"
+    seen: dict = {}
+
+    def fake_parallel(specs, disk, job_id, cancel_event=None):
+        cmd = specs[0].command
+        child_env = Path(cmd[cmd.index("--env-file") + 1])
+        seen["path"] = child_env
+        seen["values"] = dotenv_values(child_env)  # what the child reads (its own env has no ARCHIL_*)
+        seen["env"] = specs[0].env
+        return {s.agent: brain_runner.BrainRunResult(agent=s.agent, exit_code=0, tool_calls=1) for s in specs}
+
+    monkeypatch.setattr(orchestrator, "run_brains_parallel", fake_parallel)
+    run_job(load_settings(user_env), "Build a tiny Node app", elves=1, client=FakeClient(), disk=MemDisk(),
+            console=quiet(), verify_url=False, env_file=user_env)
+    assert seen["path"] != user_env
+    assert seen["values"]["ARCHIL_API_KEY"] == "shell-only-key"
+    assert seen["values"]["ELVES_DISK_ID"] == "dsk-shell"
+    assert "ARCHIL_API_KEY" not in (seen["env"] or {})
+    assert not seen["path"].exists(), "the private copy must be removed with the brain directory"
