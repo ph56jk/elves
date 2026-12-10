@@ -59,6 +59,8 @@ def claude_login_method() -> str | None:
         info = json.loads(done.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+    if not isinstance(info, dict):
+        return None
     return str(info.get("authMethod")) if info.get("loggedIn") else None
 
 
@@ -73,9 +75,11 @@ def write_mcp_config(
     return path
 
 
-def build_claude_brain_cmd(prompt: str, mcp_config: Path, model: str = "sonnet") -> list[str]:
+def build_claude_brain_cmd(
+    prompt: str, mcp_config: Path, model: str = "sonnet", *, effort: str | None = None
+) -> list[str]:
     """The ``claude`` command line for one brain. Never uses ``--bare`` (it drops the OAuth login)."""
-    return [
+    cmd = [
         "claude", "-p", prompt,
         "--tools", "",
         "--mcp-config", str(mcp_config),
@@ -85,6 +89,9 @@ def build_claude_brain_cmd(prompt: str, mcp_config: Path, model: str = "sonnet")
         "--output-format", "stream-json",
         "--verbose",
     ]
+    if effort:
+        cmd += ["--effort", effort]
+    return cmd
 
 
 @dataclass
@@ -167,15 +174,19 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         bufsize=1,
     )
     lines: queue.Queue[str | None] = queue.Queue()
 
     def pump() -> None:
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            lines.put(line)
-        lines.put(None)
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                lines.put(line)
+        finally:
+            lines.put(None)
 
     threading.Thread(target=pump, daemon=True).start()
     deadline = start + spec.timeout_seconds

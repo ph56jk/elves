@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from elves.brain_runner import clean_claude_env
+from elves.brain_runner import build_claude_brain_cmd, clean_claude_env
 from elves.config import load_settings
 from elves.mock_elf import build_mock_plan
 from elves.orchestrator import _elf_specs
@@ -138,3 +138,15 @@ def test_brain_specs_have_clean_env_and_pass_env_file_to_the_credential_consumer
         args = config["mcpServers"]["elves"]["args"]
         assert "process-archil-secret" not in json.dumps(config)
     assert args[args.index("--env-file") + 1] == str(env_file)
+
+
+def test_build_claude_brain_cmd_adds_effort_only_when_provided(tmp_path):
+    config = tmp_path / "mcp.json"
+
+    default_cmd = build_claude_brain_cmd("do it", config, "sonnet")
+    effort_cmd = build_claude_brain_cmd("do it", config, "sonnet", effort="high")
+    empty_effort_cmd = build_claude_brain_cmd("do it", config, "sonnet", effort="")
+
+    assert "--effort" not in default_cmd
+    assert effort_cmd[effort_cmd.index("--effort") + 1] == "high"
+    assert "--effort" not in empty_effort_cmd
