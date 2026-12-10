@@ -29,8 +29,8 @@ def main(
     """Santa's workshop for coding agents."""
 
 
-def _fail(message: str) -> None:
-    err.print(f"[red]{message}[/red]")
+def _fail(message: str, *, soft_wrap: bool = False) -> None:
+    err.print(f"[red]{message}[/red]", soft_wrap=soft_wrap)
     raise typer.Exit(1)
 
 
@@ -102,7 +102,8 @@ def cleanup(
 
 @app.command()
 def run(
-    task: str = typer.Argument(..., help="The coding task."),
+    task: Optional[str] = typer.Argument(None, help="The coding task."),
+    task_file: Optional[Path] = typer.Option(None, "--task-file", help="Read the coding task from a UTF-8 file."),
     elves: int = typer.Option(3, "--elves", min=1, max=10, help="Number of elves."),
     repo: Optional[str] = typer.Option(None, "--repo", help="Git URL to start from (default: a fresh repo)."),
     mock: bool = typer.Option(False, "--mock", help="Use scripted mock elves instead of Claude (no LLM calls, no Claude quota)."),
@@ -112,6 +113,13 @@ def run(
 ) -> None:
     """Hand a task to Santa and a team of elves."""
     from .orchestrator import OrchestratorError, run_job
+    from .task_loader import resolve_task
+
+    try:
+        task_text = resolve_task(task, task_file)
+    except (ValueError, FileNotFoundError) as exc:
+        _fail(str(exc), soft_wrap=True)
+        return
 
     try:
         settings = load_settings(env_file)
@@ -119,7 +127,7 @@ def run(
         require_disk_id(settings)
         result = run_job(
             settings,
-            task,
+            task_text,
             elves=elves,
             repo_url=repo,
             mock=mock,
