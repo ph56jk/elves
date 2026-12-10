@@ -1,0 +1,62 @@
+# Archil / MCP notes for Elves (verified with archil 0.27.0, mcp 2.3.0, Claude Code 2.1.341)
+
+Everything below was read from the installed packages with `inspect` or measured live on 2026-12-10.
+
+## Archil SDK (sandboxes)
+
+- Explicit client: `archil.Archil(api_key=..., region=...)` with `.disks`, `.sandboxes`, `.exec`, `.images`, `.tokens`.
+- `client.disks.create(name=...) -> CreateDiskResult` (`.disk`, `.token`; the token is never stored). `client.disks.get(id) -> Disk`.
+- `client.sandboxes.create(*, name, vcpu_count, mem_size_mib, base_image, image_id, env, max_ttl_seconds, idle_ttl_seconds, on_timeout: 'pause'|'delete', max_concurrent_execs, network, ports, mounts: list[SandboxMountSpec], labels: dict[str,str], desktop, wait=True) -> Sandbox`
+- `client.sandboxes.get(id) -> Sandbox`; `client.sandboxes.list(*, disk, labels, name, name_prefix) -> list[Sandbox]`
+- `archil.SandboxMountSpec(disk, path=None, subdirectory=None, read_only=False, conditional=False, queue_ms=None)`
+- `Sandbox.exec(command, *, cwd, terminal, env, timeout_seconds, on_output, collect_output) -> SandboxProcessResult(status, stdout, stderr, exit_code, exit_reason)`; blocking.
+- `Sandbox.run(command, *, cwd, ...) -> SandboxProcess` (background; `.wait()`, `.kill()`, `.output()`, `.send_input()`, `.close_stdin()`).
+- `Sandbox.files` (`SandboxFiles`) has exactly two methods, both work through `run()` and `cat`:
+  - `upload_file(local_path, remote_path, *, mode=None)` (remote path must be absolute; writes a temp file next to the target, then `mv` for an atomic replace; creates parent directories)
+  - `download_file(remote_path, local_path)` (remote path must be absolute)
+  - There is no list/stat/delete on `files`; the bridge uses `exec` with a small `python3` script for `list_files` and `grep`.
+- `Sandbox.expose_port(port) -> str` returns a **hostname** (no scheme), for example `3000-<id>.prod-aws-us-east-1-green.archil.app`; use `https://<hostname>`.
+- Other `Sandbox` members: `stop(wait=True)`, `delete()`, `pause`, `resume`, `fork`, `checkpoint`, `set_timeout`, `list_ports`, `unexpose_port`, `create_port_token`, `labels`, `id`, `status`.
+- `Disk.list_objects(prefix, *, recursive, ...) -> ListObjectsResult` (not a list: use `.objects`, each with `.key`). `Disk.put_object(key, body, content_type)`, `get_object(key) -> bytes`, `append_object(key, body)` (max 1 MiB per call).
+
+## MCP SDK (mcp 2.x)
+
+- `FastMCP` was renamed: `from mcp.server.mcpserver import MCPServer`. `MCPServer("elves").add_tool(fn, name=..., description=...)`, `.run(transport="stdio")`, `await server.list_tools()`.
+- stdout carries the protocol, so the bridge logs to stderr only.
+
+## Claude Code flags that matter
+
+`-p`, `--tools ""` (no built-in tools), `--mcp-config <file>`, `--strict-mcp-config`, `--allowedTools "mcp__elves__*"`, `--model sonnet`, `--output-format stream-json --verbose`. Tools show up as `mcp__elves__<tool>`.
+Run it with `stdin=DEVNULL`, otherwise it can wait on the terminal.
+
+## Phase 1 live results (scripts/smoke_bridge.py)
+
+| Step | Result |
+|---|---|
+| 5a `elves init` | PASS. Disk `elves-workshop` created; only the `ELVES_DISK_ID=` line of `.env` was changed (unit tested byte for byte, permissions kept at 0600). |
+| 5b sandbox | PASS. `node:24-bookworm`, 2 vCPU, 4096 MiB, labels `app=elves, job=<id>, agent=elf-smoke`, `max_ttl_seconds=900`, `on_timeout=delete`. Startup 0.84 s to 1.64 s. `/workshop` is mounted. |
+| 5c brain | PASS. Claude (`--tools ""`) called `bash` and `chat_say` through the bridge. `hello.js` exists in the sandbox, `node` printed `elf ready` there, no `hello.js` on the laptop, chat message `elf ready` stored at `jobs/<job>/chat/`. About 9 s end to end. |
+| 5d `--bare` | **FAIL, do not use.** `--bare` never reads OAuth or keychain, so the run ends with "Not logged in · Please run /login" (exit 1). Elves must run without `--bare`. |
+| 5e `expose_port` | PASS. Returned a hostname; `curl https://<hostname>` from the laptop returned HTTP 200 with the directory listing containing `hello.js`. |
+| 5f cleanup | PASS. The sandbox is stopped and deleted in a `finally` block (TTL is a second safety net). |
+
+### Bridge latency (client-side, includes the round trip to the sandbox)
+
+| Tool | ms |
+|---|---|
+| bash (`echo` + `node --version`) | 1737 (first call), 572 (`node hello.js`) |
+| write_file | 719 |
+| read_file | 469 |
+| edit_file | 937 (download + upload) |
+| list_files | 490 |
+| grep | 496 |
+| chat_say | 497 (247 in the smoke run) |
+| chat_read | 723 |
+| board_update | 492 |
+| bridge start (process start to MCP `initialize` reply) | about 1.65 s |
+
+The bridge also writes the same numbers to `jobs/<job>/logs/<agent>.jsonl` on the disk.
+
+### Flakiness seen
+
+- On the very first run Claude reported having no tools (the MCP server had not finished connecting) and one `sandbox.exec` raised `ConnectionError: Process connection closed before exit`. Both disappeared on re-run. The smoke script now retries `exec` and retries the brain once when it called no tool. Phase 2 should do the same.
