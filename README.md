@@ -78,9 +78,9 @@ Santa is two things in this diagram: a local Claude brain used for planning and 
 A run goes through these phases:
 
 1. **INIT** — create Santa's sandbox, create or clone a bare git repository at `jobs/<job>/repo.git` on the shared disk, and prepare a working tree (seeded with initial files when starting fresh).
-2. **PLAN** — Santa produces a validated JSON plan: a concrete `CONTRACT.md`, exactly one task per elf, disjoint file ownership, and install/test/start commands. Mock mode uses a fixed deterministic plan instead.
+2. **PLAN** — Santa produces a validated JSON plan: a short `CONTRACT.md`, exactly one task per elf, disjoint file ownership, a dependency chain between the elves (`depends_on`/`provides`, typically data → API → frontend), and install/test/start commands. Mock mode uses a fixed deterministic plan instead.
 3. **SPAWN** — create one Archil sandbox per elf in parallel; each mounts the same disk at `/workshop`, clones the shared repository into `/work`, and checks out its own branch.
-4. **WORK** — run the elf brains in parallel on the laptop. Through the bridge they can use exactly nine MCP tools: `bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, and `board_update`.
+4. **WORK** — run the elf brains in parallel on the laptop. Through the bridge they can use exactly nine MCP tools: `bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, and `board_update`. Upstream elves push the part others need first and announce it with an @mention (the bridge appends the verified commit id); downstream elves wait with `chat_read(wait_seconds=…, mentions_only=true)`, merge that branch, test against the real code, and confirm or ask.
 5. **INTEGRATE** — merge every elf branch in Santa's sandbox, install dependencies, and run tests. In real Claude mode Santa gets at most two repair rounds for merge conflicts or failing tests.
 6. **SHOWTIME** — start the app as a background sandbox process, expose its port, verify the public URL, publish a self-contained HTML report, and clean up. Elf sandboxes are deleted in a `finally` block; Santa's sandbox remains only for the configured demo keep-alive time.
 
@@ -140,7 +140,7 @@ cp .env.example .env
 uv run elves init
 ```
 
-`elves init` creates (or verifies) the shared `elves-workshop` disk and updates only the `ELVES_DISK_ID=` line in `.env`. Optional settings are `ARCHIL_REGION` (default `aws-us-east-1`), `ELVES_MODEL` (default `sonnet`), and `ELVES_SANTA_MODEL` (default `opus`).
+`elves init` creates (or verifies) the shared `elves-workshop` disk and updates only the `ELVES_DISK_ID=` line in `.env`. Optional settings are `ARCHIL_REGION` (default `aws-us-east-1`), `ELVES_MODEL` (default `sonnet`), `ELVES_SANTA_MODEL` (default `opus`), and `ELVES_SANTA_EFFORT` / `ELVES_ELF_EFFORT` (default `medium`; one of `low`, `medium`, `high`, `xhigh`, `max`), which are passed to `claude --effort` for Santa's planning and repair calls and for the elf brains.
 
 ### Demo task, first in mock mode
 
@@ -215,7 +215,8 @@ Elves is a hackathon demonstration, not a production orchestrator.
 - The planner prompt is opinionated toward small Node/CommonJS/npm web applications listening on port 3000. `--repo` can seed an existing git repository, but it does not make the planning language- or framework-agnostic.
 - `--mock` always uses the fixed tiny Node app plan and files. It demonstrates orchestration, not arbitrary task solving.
 - File ownership is validated in the plan and requested in prompts, but it is not technically enforced. An elf with `bash` can still edit files outside its ownership in its checkout or write directly to shared-disk paths.
-- All elves start in parallel. Although the data model has `depends_on`, the current orchestrator does not use it for sequencing.
+- All elves start in parallel. `depends_on` is not used for scheduling: the elves sequence their handoffs themselves through chat and branch merges. A downstream elf waits at most about four minutes for an upstream elf before falling back to tests that skip when the upstream files are missing.
+- Each planning call is recorded in `result/summary.json` (`plan_attempts`: seconds, output tokens, turns, rejections) and in the report's Planning entry, so a slow or repeated plan is visible.
 - Merge conflicts and integration test failures can still occur. Santa gets at most two repair rounds; if that is not enough, the job fails and the orchestrator attempts to publish a failure report.
 - Shared-disk visibility can take a moment. The orchestrator waits and retries where it knows this matters, but the system is not a strongly consistent real-time database.
 - Secret redaction is regex-based and best-effort.
