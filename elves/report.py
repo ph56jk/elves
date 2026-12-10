@@ -80,6 +80,181 @@ def _short_task(task: str, limit: int = 110) -> str:
     return first[: limit - 3].rstrip() + "..."
 
 
+def _string_items(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, (list, tuple, set)):
+        return [str(item) for item in value if str(item)]
+    if value is None or isinstance(value, dict):
+        return []
+    return [str(value)]
+
+
+def brain_assignments(data: ReportData, *, include_board: bool = True) -> dict[str, str]:
+    """Best-effort agent-to-brain mapping from metadata, run results, and optionally board entries."""
+    brains: dict[str, str] = {}
+    if data.meta:
+        for agent, brain in data.meta.team.items():
+            if brain:
+                brains[str(agent)] = str(brain)
+    team = data.summary.get("team")
+    if isinstance(team, dict):
+        for agent, brain in team.items():
+            if brain:
+                brains[str(agent)] = str(brain)
+    elf_results = data.summary.get("elf_results") or {}
+    if isinstance(elf_results, dict):
+        for agent, result in elf_results.items():
+            if isinstance(result, dict):
+                brain = result.get("brain") or result.get("brain_kind")
+                if brain and str(agent) not in brains:
+                    brains[str(agent)] = str(brain)
+    if include_board:
+        for entry in data.board:
+            if entry.brain and entry.agent not in brains:
+                brains[entry.agent] = entry.brain
+    return brains
+
+
+def contained_brain_kinds(data: ReportData) -> list[str]:
+    """Unique contained brain kinds from metadata and/or the run summary."""
+    kinds: list[str] = []
+    if data.meta:
+        kinds.extend(_string_items(data.meta.contained_brains))
+    kinds.extend(_string_items(data.summary.get("contained_brains")))
+    return list(dict.fromkeys(kinds))
+
+
+def brain_summary_rows(data: ReportData) -> list[dict[str, str]]:
+    """Aggregate per-brain execution facts for the multi-model report table."""
+    brains = brain_assignments(data, include_board=False)
+    if not brains:
+        return []
+    elf_results = data.summary.get("elf_results") or {}
+    commits = data.summary.get("commits_by_agent", {}) or {}
+    contained = set(contained_brain_kinds(data))
+    grouped: dict[str, list[str]] = {}
+    for agent, brain in brains.items():
+        grouped.setdefault(brain, []).append(agent)
+
+    rows: list[dict[str, str]] = []
+    for brain in sorted(grouped):
+        agents = sorted(grouped[brain])
+        tool_calls = 0
+        seconds = 0.0
+        saw_tool_calls = False
+        saw_seconds = False
+        states: list[bool] = []
+        commit_count = 0
+        for agent in agents:
+            result = elf_results.get(agent) if isinstance(elf_results, dict) else None
+            if isinstance(result, dict):
+                calls = result.get("tool_calls")
+                if isinstance(calls, (int, float)) and not isinstance(calls, bool):
+                    tool_calls += int(calls)
+                    saw_tool_calls = True
+                duration = result.get("seconds")
+                if isinstance(duration, (int, float)) and not isinstance(duration, bool):
+                    seconds += float(duration)
+                    saw_seconds = True
+                if "ok" in result:
+                    states.append(bool(result.get("ok")))
+            agent_commits = commits.get(agent, []) if isinstance(commits, dict) else []
+            if isinstance(agent_commits, (list, tuple)):
+                commit_count += len(agent_commits)
+        if any(not ok for ok in states):
+            outcome = "failed"
+        elif states and all(states):
+            outcome = "passed"
+        else:
+            outcome = "unknown"
+        rows.append(
+            {
+                "brain": brain,
+                "isolation": "contained" if brain in contained else "isolated",
+                "elves": ", ".join(agents),
+                "tool_calls": str(tool_calls) if saw_tool_calls else "-",
+                "time": f"{seconds:.0f}s" if saw_seconds else "-",
+                "commits": str(commit_count),
+                "result": outcome,
+            }
+        )
+    return rows
+
+
+def normalize_qa_rounds(value: Any) -> list[dict[str, Any]]:
+    """Normalize the permissive QA-round result shape used by the orchestrator."""
+    if not isinstance(value, list):
+        return []
+    rounds: list[dict[str, Any]] = []
+    for index, item in enumerate(value, start=1):
+        if not isinstance(item, dict):
+            item = {"status": str(item)}
+        passed = item.get("passed")
+        if item.get("status"):
+            status = str(item["status"])
+        elif passed is True:
+            status = "passed"
+        elif passed is False:
+            status = "failed"
+        else:
+            status = "unknown"
+        checks = item.get("checks", item.get("checks_run", []))
+        if isinstance(checks, dict):
+            checks = [f"{name} ({result})" for name, result in checks.items()]
+        raw_findings = item.get("findings", [])
+        if isinstance(raw_findings, dict):
+            raw_findings = [raw_findings]
+        findings: list[dict[str, str]] = []
+        if isinstance(raw_findings, list):
+            for finding in raw_findings:
+                if isinstance(finding, dict):
+                    mention = finding.get("mention") or finding.get("agent") or finding.get("owner") or ""
+                    if not mention and isinstance(finding.get("mentions"), list) and finding["mentions"]:
+                        mention = finding["mentions"][0]
+                    mention = str(mention)
+                    if mention and not mention.startswith("@"):
+                        mention = "@" + mention
+                    text = (
+                        finding.get("text")
+                        or finding.get("message")
+                        or finding.get("description")
+                        or finding.get("title")
+                        or finding.get("finding")
+                        or finding.get("issue")
+                        or finding.get("summary")
+                        or ""
+                    )
+                    repaired = finding.get("repaired")
+                    if repaired is None:
+                        repaired = finding.get("fixed")
+                    if repaired is None:
+                        repaired = finding.get("repair_status", finding.get("repaired_status"))
+                    repaired_text = str(repaired).lower() if repaired is not None else ""
+                    if repaired is True or repaired_text in {"repaired", "fixed", "resolved", "true", "yes"}:
+                        repair = "repaired"
+                    elif repaired is False or repaired_text in {"not repaired", "unrepaired", "false", "no"}:
+                        repair = "not repaired"
+                    elif repaired is not None:
+                        repair = str(repaired)
+                    elif str(finding.get("status", "")).lower() in {"repaired", "fixed", "resolved"}:
+                        repair = "repaired"
+                    else:
+                        repair = "unknown repair status"
+                    findings.append({"mention": mention, "text": str(text), "repair": repair})
+                else:
+                    findings.append({"mention": "", "text": str(finding), "repair": "unknown repair status"})
+        rounds.append(
+            {
+                "round": item.get("round", index),
+                "status": status,
+                "checks": _string_items(checks),
+                "findings": findings,
+            }
+        )
+    return rounds
+
+
 def _hue(agent: str, agents: list[str]) -> int:
     if agent == "santa":
         return 2
@@ -100,8 +275,12 @@ def _mentions(text: str, agents: list[str]) -> str:
     )
 
 
-def _badge(agent: str, agents: list[str]) -> str:
-    return f'<span class="badge" style="--h:{_hue(agent, agents)}">{_esc(agent)}</span>'
+def _brain_tag(brain: str | None) -> str:
+    return f'<span class="brain-tag">{_esc(brain)}</span>' if brain else ""
+
+
+def _badge(agent: str, agents: list[str], brain: str | None = None) -> str:
+    return f'<span class="badge" style="--h:{_hue(agent, agents)}">{_esc(agent)}</span>{_brain_tag(brain)}'
 
 
 def _arg_preview(ev: LogEvent) -> str:
@@ -116,8 +295,10 @@ CSS = ENHANCED_CSS
 
 def render_report_html(data: ReportData) -> str:
     meta, plan, summary = data.meta, data.plan, data.summary
+    elf_results = summary.get("elf_results") or {}
     agents = sorted(
         {b.agent for b in data.board} | {m.agent for m in data.chat} | set(data.tool_logs)
+        | (set(elf_results) if isinstance(elf_results, dict) else set())
         | ({t.agent for t in plan.tasks} if plan else set()) | {"santa"}
     )
     tests = summary.get("tests_passed", meta.tests_passed if meta else None)
@@ -132,6 +313,10 @@ def render_report_html(data: ReportData) -> str:
     app_url = public_text(str(raw_app_url)) if raw_app_url else ""
     status = summary.get("status") or (meta.status if meta else "unknown")
     timings = summary.get("step_timings") or {}
+    brains = brain_assignments(data)
+    contained = contained_brain_kinds(data)
+    brain_rows = brain_summary_rows(data)
+    qa_rounds = normalize_qa_rounds(summary.get("qa_rounds"))
 
     def card(key: str, value: str) -> str:
         return f'<div class="card"><div class="k">{_esc(key)}</div><div class="v">{value}</div></div>'
@@ -169,6 +354,12 @@ def render_report_html(data: ReportData) -> str:
         + (f" &middot; {_esc(meta.created_at)}" if meta and meta.created_at else "")
         + "</p>"
     )
+    if contained:
+        kinds = ", ".join(contained)
+        out.append(
+            f'<div class="notice-contained"><b>Contained mode: {_esc(kinds)}.</b> '
+            "These brain kinds ran in contained mode rather than strict MCP-only isolation.</div>"
+        )
     out.append('<div class="cards">' + "".join(cards) + "</div>")
     if timings:
         out.append(
@@ -178,11 +369,23 @@ def render_report_html(data: ReportData) -> str:
         )
 
     out.append(f'<h2>Task</h2><p class="full-task">{_esc(full_task)}</p>')
+    if brain_rows:
+        out.append(
+            "<h2>Multi-model team</h2><table><tr><th>Brain</th><th>Isolation</th><th>Elves</th>"
+            "<th>Tool calls</th><th>Time</th><th>Commits</th><th>Result</th></tr>"
+        )
+        for row in brain_rows:
+            out.append(
+                f"<tr><td>{_esc(row['brain'])}</td><td>{_esc(row['isolation'])}</td><td>{_esc(row['elves'])}</td>"
+                f"<td>{_esc(row['tool_calls'])}</td><td>{_esc(row['time'])}</td><td>{_esc(row['commits'])}</td>"
+                f"<td>{_esc(row['result'])}</td></tr>"
+            )
+        out.append("</table>")
     out.append("<h2>Board</h2><table><tr><th>Agent</th><th>Status</th><th>Summary</th><th>Owns</th></tr>")
     owns = {t.agent: ", ".join(t.owns) for t in plan.tasks} if plan else {}
     for b in data.board:
         out.append(
-            f"<tr><td>{_badge(b.agent, agents)}</td><td><span class=\"pill {_esc(b.status)}\">{_esc(b.status)}</span></td>"
+            f"<tr><td>{_badge(b.agent, agents, brains.get(b.agent))}</td><td><span class=\"pill {_esc(b.status)}\">{_esc(b.status)}</span></td>"
             f"<td>{_esc(b.summary)}</td><td><code>{_esc(owns.get(b.agent, ''))}</code></td></tr>"
         )
     if not data.board:
@@ -193,7 +396,7 @@ def render_report_html(data: ReportData) -> str:
     for m in data.chat:
         stamp = datetime.fromtimestamp(m.ts_ms / 1000).strftime("%H:%M:%S")
         out.append(
-            f'<div class="msg"><span class="t">{stamp}</span><span>{_badge(m.agent, agents)}</span>'
+            f'<div class="msg"><span class="t">{stamp}</span><span>{_badge(m.agent, agents, brains.get(m.agent))}</span>'
             f"<span>{_mentions(m.message, agents)}</span></div>"
         )
     if not data.chat:
@@ -208,7 +411,7 @@ def render_report_html(data: ReportData) -> str:
         if not events and not agent_commits:
             continue
         out.append(
-            f"<details><summary>{_badge(agent, agents)} &nbsp;{len(events)} tool calls, {len(agent_commits)} commit(s)</summary>"
+            f"<details><summary>{_badge(agent, agents, brains.get(agent))} &nbsp;{len(events)} tool calls, {len(agent_commits)} commit(s)</summary>"
         )
         if agent_commits:
             out.append("<p><b>Commits</b></p><ul>" + "".join(f"<li><code>{_esc(c)}</code></li>" for c in agent_commits) + "</ul>")
@@ -224,12 +427,34 @@ def render_report_html(data: ReportData) -> str:
             out.append("</table>")
         out.append("</details>")
 
+    if qa_rounds:
+        out.append('<h2>QA findings &amp; repairs</h2><div class="qa-section">')
+        out.append("<table><tr><th>Round</th><th>Status</th><th>Checks run</th><th>Findings</th></tr>")
+        for qa in qa_rounds:
+            status_text = str(qa["status"])
+            pill = "done" if status_text == "passed" else "failed" if status_text == "failed" else "working"
+            if qa["findings"]:
+                findings_html = "<ul>" + "".join(
+                    "<li>"
+                    + _mentions((finding["mention"] + " " if finding["mention"] else "") + finding["text"], agents)
+                    + f" <span class=\"muted\">({_esc(finding['repair'])})</span>"
+                    + "</li>"
+                    for finding in qa["findings"]
+                ) + "</ul>"
+            else:
+                findings_html = '<span class="muted">no findings</span>'
+            out.append(
+                f"<tr><td>{_esc(qa['round'])}</td><td><span class=\"pill {pill}\">{_esc(status_text)}</span></td>"
+                f"<td>{_esc(', '.join(qa['checks']) if qa['checks'] else '-')}</td><td>{findings_html}</td></tr>"
+            )
+        out.append("</table></div>")
+
     out.append("<h2>Plan and contract</h2>")
     if plan:
         out.append(f"<p>{_esc(plan.summary)}</p><table><tr><th>Agent</th><th>Task</th><th>Owns</th></tr>")
         for t in plan.tasks:
             out.append(
-                f"<tr><td>{_badge(t.agent, agents)}</td><td><b>{_esc(t.title)}</b><br>{_esc(t.instructions)}</td>"
+                f"<tr><td>{_badge(t.agent, agents, brains.get(t.agent))}</td><td><b>{_esc(t.title)}</b><br>{_esc(t.instructions)}</td>"
                 f"<td><code>{_esc(', '.join(t.owns))}</code></td></tr>"
             )
         out.append("</table>")

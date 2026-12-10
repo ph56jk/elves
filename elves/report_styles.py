@@ -264,6 +264,44 @@ a:focus-visible, summary:focus-visible {
 .pass { color: var(--ok); font-weight: 750; }
 .fail { color: var(--bad); font-weight: 750; }
 
+.brain-tag {
+  display: inline-block;
+  margin-left: 0.32rem;
+  padding: 0.12rem 0.42rem;
+  color: var(--muted);
+  background: var(--card-soft);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 720;
+  line-height: 1.25;
+  vertical-align: 0.08em;
+}
+
+.notice-contained {
+  margin: 0.85rem 0 1rem;
+  padding: 0.72rem 0.9rem;
+  color: var(--warn);
+  background: var(--warn-bg);
+  border: 1px solid color-mix(in srgb, var(--warn) 28%, var(--line));
+  border-left: 4px solid var(--warn);
+  border-radius: var(--radius-small);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.qa-section {
+  margin: 0.65rem 0 1.25rem;
+  padding: 0.55rem;
+  background: var(--card-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.qa-section table { margin-bottom: 0.25rem; }
+.qa-section ul { margin: 0; padding-left: 1.15rem; }
+.qa-section li + li { margin-top: 0.28rem; }
+
 .app-btn {
   display: inline-flex;
   align-items: center;
@@ -623,6 +661,13 @@ footer::before {
   }
 
   .app-url { color: #333333; }
+
+  .brain-tag, .notice-contained, .qa-section {
+    color: #111111;
+    background: #ffffff;
+    border-color: #777777;
+    box-shadow: none;
+  }
 
   .cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));

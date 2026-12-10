@@ -102,6 +102,8 @@ def render_watch_view(snapshot: dict[str, Any], chat_lines: int = 12) -> Group:
         header.append(f"\nBoard:  {status_counts(board)}   progress {progress}")
     if meta and meta.app_url:
         header.append(f"\nApp:    {meta.app_url}", style="bold green")
+    if meta and meta.contained_brains:
+        header.append(f"\nContained mode: {', '.join(meta.contained_brains)}", style="yellow dim")
 
     table = Table(expand=True, title="Board", title_justify="left")
     table.add_column("Agent", no_wrap=True)
@@ -109,8 +111,12 @@ def render_watch_view(snapshot: dict[str, Any], chat_lines: int = 12) -> Group:
     table.add_column("Summary", ratio=2, overflow="ellipsis")
     table.add_column("Latest tool call", ratio=3, overflow="ellipsis")
     for entry in board:
+        agent_label = Text(entry.agent, style=style_for(entry.agent))
+        brain = entry.brain or (meta.team.get(entry.agent) if meta else None)
+        if brain:
+            agent_label.append(f" [{brain}]", style="dim")
         table.add_row(
-            Text(entry.agent, style=style_for(entry.agent)),
+            agent_label,
             Text(entry.status, style=_STATUS_STYLE.get(entry.status, "white")),
             entry.summary,
             _latest_activity(entry.agent, logs.get(entry.agent)),

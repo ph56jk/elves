@@ -81,3 +81,20 @@ def test_latest_activity_marks_failures_and_keeps_compact_bash_details():
     out = render_text(snapshot(board, logs))
     assert "bash(node --test) 812ms" in out
     assert "elf-2 editing public/app.js · 250ms (failed)" in out
+
+
+def test_watch_shows_brain_tags_from_board_or_team_and_contained_mode_notice():
+    board = [
+        BoardEntry(agent="elf-1", status="done", summary="api", brain="claude"),
+        BoardEntry(agent="elf-2", status="working", summary="ui"),
+    ]
+    snap = snapshot(board, {})
+    snap["meta"] = snap["meta"].model_copy(
+        update={"team": {"elf-2": "codex"}, "contained_brains": ["codex"]}
+    )
+
+    out = render_text(snap, width=130)
+
+    assert "elf-1 [claude]" in out
+    assert "elf-2 [codex]" in out
+    assert "Contained mode: codex" in out

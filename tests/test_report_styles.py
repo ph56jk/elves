@@ -117,13 +117,14 @@ def test_dynamic_board_status_classes_are_covered():
 
 
 def test_app_button_and_task_styles_are_theme_responsive_and_print_safe():
-    for selector in (".app-btn", ".app-url", ".full-task", ".tagline"):
+    for selector in (".app-btn", ".app-url", ".full-task", ".tagline", ".brain-tag", ".notice-contained", ".qa-section"):
         assert re.search(rf"(?<![\w-])\{selector}(?![\w-])", ENHANCED_CSS), selector
 
     narrow = media_block(ENHANCED_CSS, "@media (max-width: 640px)")
     assert ".app-btn" in narrow and "width: 100%" in narrow
     printed = media_block(ENHANCED_CSS, "@media print")
     assert ".app-btn" in printed and "background: #ffffff" in printed
+    assert ".brain-tag" in printed and ".notice-contained" in printed and ".qa-section" in printed
 
 
 def test_enhanced_css_is_a_drop_in_replacement(monkeypatch):

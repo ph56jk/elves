@@ -44,6 +44,7 @@ class BoardEntry(BaseModel):
     updated_ms: int = 0
     task_id: str | None = None
     title: str | None = None
+    brain: str | None = None
 
 
 class LogEvent(BaseModel):
@@ -69,6 +70,8 @@ class JobMetadata(BaseModel):
     duration_seconds: float | None = None
     tests_passed: bool | None = None
     report_url: str | None = None
+    team: dict[str, str] = Field(default_factory=dict)
+    contained_brains: list[str] = Field(default_factory=list)
 
 
 class RunResult(BaseModel):
