@@ -1,0 +1,276 @@
+"""Peer-review tests for the bridge, Archil helpers, brain runner and config handling.
+
+Real bugs found while reviewing (the source files are intentionally unchanged):
+
+- Bridge file paths are only lexically normalized: absolute paths and ``..`` can leave the configured
+  working directory, and symlink targets are never checked.
+- ``list_files`` treats a missing path as an empty directory instead of reporting an error.
+- The ``write_file`` audit argument named ``bytes`` counts Unicode characters, not UTF-8 bytes.
+- ``claude_login_method`` crashes when ``claude auth status`` emits valid JSON that is not an object.
+- ``run_brain`` turns non-UTF-8 child output into a timeout because the pump thread dies before queueing
+  its end-of-stream sentinel.
+- ``update_env_disk_id`` follows a pre-existing ``.env.tmp`` symlink, so the temporary-file write can
+  truncate and chmod a file outside the intended environment file.
+"""
+
+import json
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from elves import archil_client, brain_runner
+from elves.archil_client import exec_with_retry
+from elves.brain_runner import BrainSpec, clean_claude_env, claude_login_method, run_brain
+from elves.bridge import BridgeCore, resolve_sandbox_path
+from elves.config import update_env_disk_id
+
+from fakes import FakeResult, FakeSandbox, MemDisk
+
+
+class ReviewFiles:
+    """Local filesystem stand-in for ``sandbox.files``; remote paths are rooted under tmp_path."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def local(self, remote: str) -> Path:
+        return self.root / remote.lstrip("/")
+
+    def upload_file(self, local_path, remote_path, *, mode=None):
+        target = self.local(remote_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(Path(local_path).read_bytes())
+
+    def download_file(self, remote_path, local_path):
+        source = self.local(remote_path)
+        if not source.exists():
+            raise FileNotFoundError(remote_path)
+        Path(local_path).write_bytes(source.read_bytes())
+
+
+class ReviewSandbox(FakeSandbox):
+    """Fake sandbox that can also execute the bridge's Python helper scripts locally."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__()
+        self.files = ReviewFiles(root)
+
+    def exec(self, command, **kwargs):
+        self.commands.append(command)
+        if command == "raise-secret":
+            raise RuntimeError("failed with key-ABCDEFGH12345")
+        if 'python3 -c "$ELVES_SCRIPT"' in command:
+            env = dict(kwargs.get("env") or {})
+            env["ELVES_PATH"] = str(self.files.local(env["ELVES_PATH"]))
+            done = subprocess.run(
+                [sys.executable, "-c", env["ELVES_SCRIPT"]], env=env, capture_output=True, text=True
+            )
+            return FakeResult(exit_code=done.returncode, stdout=done.stdout, stderr=done.stderr)
+        return FakeResult(stdout="ok\n")
+
+
+@pytest.fixture
+def bridge(tmp_path):
+    return BridgeCore(ReviewSandbox(tmp_path), MemDisk(), job_id="review-job", agent="elf-review", cwd="/work")
+
+
+def audit_entries(core):
+    raw = core.disk.store["jobs/review-job/logs/elf-review.jsonl"].decode()
+    return [json.loads(line) for line in raw.splitlines()]
+
+
+# ----------------------------------------------------------------------------- brain environment / auth probes
+def test_clean_claude_env_strips_exact_credentials_without_mutating_the_input():
+    base = {
+        "ANTHROPIC_API_KEY": "secret-a",
+        "CLAUDE_CODE_OAUTH_TOKEN": "secret-b",
+        "ANTHROPIC_AUTH_TOKEN": "secret-c",
+        "ANTHROPIC_API_KEY_EXTRA": "keep-me",
+        "PATH": "/bin",
+    }
+    cleaned = clean_claude_env(base)
+    for var in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"):
+        assert var not in cleaned
+        assert base[var].startswith("secret-")
+    assert cleaned["ANTHROPIC_API_KEY_EXTRA"] == "keep-me"
+    assert cleaned["PATH"] == "/bin"
+
+
+def test_claude_login_method_returns_none_for_non_json_output(monkeypatch):
+    def fake_run(*args, **kwargs):
+        return SimpleNamespace(stdout="not json")
+
+    monkeypatch.setattr(
+        brain_runner,
+        "subprocess",
+        SimpleNamespace(run=fake_run, DEVNULL=subprocess.DEVNULL, SubprocessError=subprocess.SubprocessError),
+    )
+    assert claude_login_method() is None
+
+
+@pytest.mark.xfail(
+    strict=False, reason="valid JSON that is not an object raises AttributeError instead of returning None"
+)
+def test_claude_login_method_returns_none_for_valid_non_object_json(monkeypatch):
+    def fake_run(*args, **kwargs):
+        return SimpleNamespace(stdout="[]")
+
+    monkeypatch.setattr(
+        brain_runner,
+        "subprocess",
+        SimpleNamespace(run=fake_run, DEVNULL=subprocess.DEVNULL, SubprocessError=subprocess.SubprocessError),
+    )
+    assert claude_login_method() is None
+
+
+@pytest.mark.xfail(
+    strict=False,
+    reason="the stdout pump dies on UnicodeDecodeError and never queues its sentinel, so EOF becomes a timeout",
+)
+def test_brain_output_with_invalid_utf8_does_not_turn_into_a_timeout(tmp_path):
+    script = "import os\nos.write(1,b'\\xff\\xfe\\n')\n"
+    spec = BrainSpec(
+        agent="elf-review",
+        command=[sys.executable, "-c", script],
+        cwd=str(tmp_path),
+        timeout_seconds=0.2,
+        env={},
+    )
+    result = run_brain(spec, MemDisk(), "review-job")
+    assert not result.timed_out
+    assert result.exit_code == 0
+
+
+# ----------------------------------------------------------------------------- bridge audit and paths
+def test_bridge_audit_redacts_secret_shaped_commands_and_errors(bridge):
+    secret = "key-ABCDEFGH12345"
+    bridge.bash(f"echo {secret}")
+    bridge.bash("raise-secret")
+
+    raw = bridge.disk.store["jobs/review-job/logs/elf-review.jsonl"].decode()
+    entries = audit_entries(bridge)
+    assert secret not in raw
+    assert "[REDACTED]" in raw
+    assert entries[0]["ok"] is True
+    assert entries[1]["ok"] is False and "[REDACTED]" in entries[1]["error"]
+
+
+@pytest.mark.xfail(
+    strict=False, reason="the audit field is named bytes but uses len(content), a Unicode character count"
+)
+def test_write_file_audit_reports_utf8_bytes_not_characters(bridge):
+    assert "Wrote 2 bytes" in bridge.write_file("unicode.txt", "é")
+    entry = next(e for e in audit_entries(bridge) if e["tool"] == "write_file")
+    assert entry["args"]["bytes"] == 2
+
+
+def test_resolve_sandbox_path_normalizes_inside_cwd_and_rejects_nul():
+    assert resolve_sandbox_path("/work", "./a//b.txt") == "/work/a/b.txt"
+    assert resolve_sandbox_path("/work", "sub/../a.txt") == "/work/a.txt"
+    with pytest.raises(ValueError, match="NUL"):
+        resolve_sandbox_path("/work", "bad\0name")
+
+
+@pytest.mark.xfail(
+    strict=False, reason="dot-dot segments are normalized away but are not prevented from escaping cwd"
+)
+def test_resolve_sandbox_path_rejects_dotdot_escape_from_cwd():
+    with pytest.raises(ValueError, match="outside"):
+        resolve_sandbox_path("/work", "../secret.txt")
+
+
+@pytest.mark.xfail(
+    strict=False, reason="a symlink inside the working tree is followed to a file outside it"
+)
+def test_read_file_rejects_symlink_that_escapes_the_working_tree(bridge, tmp_path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside secretless data", encoding="utf-8")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "linked.txt").symlink_to(outside)
+
+    assert bridge.read_file("linked.txt").startswith("ERROR:")
+
+
+@pytest.mark.xfail(
+    strict=False, reason="the remote listing script does not stat the root and os.walk silently yields nothing"
+)
+def test_list_files_reports_a_missing_path_as_an_error(bridge):
+    assert bridge.list_files("missing").startswith("ERROR:")
+
+
+# ----------------------------------------------------------------------------- retry behavior
+class FlakyReviewSandbox(FakeSandbox):
+    def __init__(self, errors) -> None:
+        super().__init__()
+        self.errors = list(errors)
+
+    def exec(self, command, **kwargs):
+        self.commands.append(command)
+        if self.errors:
+            raise self.errors.pop(0)
+        return FakeResult(stdout="recovered\n")
+
+
+def test_exec_with_retry_uses_exponential_backoff_and_stops_at_the_attempt_limit(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(archil_client, "time", SimpleNamespace(sleep=sleeps.append))
+    box = FlakyReviewSandbox([ConnectionError("connection_closed"), TimeoutError("connection reset")])
+
+    result = exec_with_retry(box, "work", retries=4, backoff_seconds=0.25)
+
+    assert result.stdout == "recovered\n"
+    assert len(box.commands) == 3
+    assert sleeps == [0.25, 0.5]
+
+    sleeps.clear()
+    box = FlakyReviewSandbox([ConnectionError("connection_closed")] * 3)
+    with pytest.raises(ConnectionError):
+        exec_with_retry(box, "work", retries=2, backoff_seconds=0.25)
+    assert len(box.commands) == 2
+    assert sleeps == [0.25]
+
+
+# ----------------------------------------------------------------------------- .env updates
+def test_update_env_disk_id_creates_a_private_file_with_exact_contents(tmp_path):
+    path = tmp_path / ".env"
+    update_env_disk_id(path, "dsk-new")
+    assert path.read_bytes() == b"ELVES_DISK_ID=dsk-new\n"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_update_env_disk_id_preserves_mode_and_unrelated_bytes(tmp_path):
+    path = tmp_path / ".env"
+    original = "# café\r\nA=1\r\nELVES_DISK_ID=old\r\nTRAILING=no-newline".encode()
+    path.write_bytes(original)
+    path.chmod(0o640)
+
+    update_env_disk_id(path, "dsk-unicode-é")
+
+    data = path.read_bytes()
+    assert data.startswith("# café\r\nA=1\r\nELVES_DISK_ID=dsk-unicode-é\r\n".encode())
+    assert data.endswith("TRAILING=no-newline".encode())
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+
+@pytest.mark.xfail(
+    strict=False,
+    reason="the predictable temporary path is opened without O_EXCL, so a symlinked .env.tmp is followed",
+)
+def test_update_env_disk_id_never_writes_through_a_preexisting_tmp_symlink(tmp_path):
+    env_path = tmp_path / ".env"
+    victim = tmp_path / "victim.txt"
+    env_path.write_bytes(b"A=1\n")
+    victim.write_bytes(b"keep me\n")
+    (tmp_path / ".env.tmp").symlink_to(victim)
+
+    try:
+        update_env_disk_id(env_path, "dsk-new")
+    except OSError:
+        pass  # refusing the pre-existing temporary path is also safe
+
+    assert victim.read_bytes() == b"keep me\n"
