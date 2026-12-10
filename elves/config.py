@@ -26,6 +26,8 @@ class Settings(BaseModel):
     elves_santa_model: str = "opus"
     elves_santa_effort: str = "medium"
     elves_elf_effort: str = "medium"
+    elves_max_brains: int = 8
+    elves_stall_timeout_seconds: int = 300
 
     def __repr__(self) -> str:  # never leak the key
         key = "<set>" if self.archil_api_key else "<unset>"
@@ -34,7 +36,9 @@ class Settings(BaseModel):
             f"elves_disk_id={self.elves_disk_id!r}, elves_model={self.elves_model!r}, "
             f"elves_santa_model={self.elves_santa_model!r}, "
             f"elves_santa_effort={self.elves_santa_effort!r}, "
-            f"elves_elf_effort={self.elves_elf_effort!r})"
+            f"elves_elf_effort={self.elves_elf_effort!r}, "
+            f"elves_max_brains={self.elves_max_brains!r}, "
+            f"elves_stall_timeout_seconds={self.elves_stall_timeout_seconds!r})"
         )
 
     __str__ = __repr__
@@ -59,6 +63,20 @@ def _clean_effort(value: str | None, var: str) -> str | None:
         valid = ", ".join(sorted(_VALID_EFFORTS))
         raise ConfigError(f"{var} must be one of {valid}; got {value!r}.")
     return effort
+
+
+
+def _clean_int(value: str | None, var: str, minimum: int) -> int | None:
+    value = _clean(value)
+    if value is None:
+        return None
+    try:
+        parsed = int(value, 10)
+    except ValueError as exc:
+        raise ConfigError(f"{var} must be an integer >= {minimum}; got {value!r}.") from exc
+    if parsed < minimum:
+        raise ConfigError(f"{var} must be an integer >= {minimum}; got {value!r}.")
+    return parsed
 
 
 def load_settings(env_path: Path | None = None) -> Settings:
@@ -86,6 +104,13 @@ def load_settings(env_path: Path | None = None) -> Settings:
     ):
         value = _clean_effort(env.get(var), var)
         if value:
+            kwargs[field] = value
+    for field, var, minimum in (
+        ("elves_max_brains", "ELVES_MAX_BRAINS", 1),
+        ("elves_stall_timeout_seconds", "ELVES_STALL_TIMEOUT", 30),
+    ):
+        value = _clean_int(env.get(var), var, minimum)
+        if value is not None:
             kwargs[field] = value
     return Settings(**kwargs)
 

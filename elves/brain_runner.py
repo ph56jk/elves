@@ -8,11 +8,13 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +104,10 @@ class BrainSpec:
     timeout_seconds: int = 1200
     env: dict[str, str] | None = None
     retry_on_zero_tools: bool = False
+    brain_kind: str = "claude"
+    stall_timeout_seconds: int | None = None
+    parse_event: Callable[[str], list[Any]] | None = None
+    detect_rate_limit: Callable[[str, int | None], str | None] | None = None
 
 
 @dataclass
@@ -115,10 +121,14 @@ class BrainRunResult:
     retries: int = 0
     error: str | None = None
     tail: list[str] = field(default_factory=list)
+    brain_kind: str = "claude"
+    stalled: bool = False
+    rate_limited: bool = False
+    rate_limit_reason: str | None = None
 
     @property
     def ok(self) -> bool:
-        return self.exit_code == 0 and not self.timed_out and not self.cancelled
+        return self.exit_code == 0 and not (self.timed_out or self.cancelled or self.stalled or self.rate_limited)
 
 
 def _stop(proc: subprocess.Popen) -> None:
@@ -130,6 +140,88 @@ def _stop(proc: subprocess.Popen) -> None:
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait()
+
+
+def _default_rate_limit_reason(text: str, exit_code: int | None) -> str | None:
+    """Return the first output line that looks like provider quota or rate limiting."""
+    for line in text.splitlines():
+        lowered = line.lower()
+        normalized = lowered.replace("-", " ").replace("_", " ")
+        quota_problem = "quota" in normalized and any(
+            term in normalized for term in ("exceed", "exhaust", "insufficient", "limit", "out of")
+        )
+        if (
+            re.search(r"\b429\b", lowered)
+            or "rate limit" in normalized
+            or "ratelimit" in lowered
+            or "too many requests" in normalized
+            or "usage limit" in normalized
+            or quota_problem
+        ):
+            return line.strip()[:300]
+    return None
+
+
+def _event_data(event: Any) -> dict[str, Any]:
+    """Best-effort mapping for dict, dataclass and simple object parser results."""
+    if isinstance(event, dict):
+        return event
+    if is_dataclass(event) and not isinstance(event, type):
+        return asdict(event)
+    data = dict(vars(event)) if hasattr(event, "__dict__") else {}
+    for key in ("type", "kind", "tool", "name", "args", "input", "ok", "result", "error", "is_error"):
+        if key not in data and hasattr(event, key):
+            data[key] = getattr(event, key)
+    return data
+
+
+def _event_args(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return {key: (item[:120] if isinstance(item, str) else item) for key, item in value.items()}
+    if value is None:
+        return {}
+    return {"value": str(value)[:120]}
+
+
+def _log_custom_event(disk: Any, job_id: str, agent: str, event: Any) -> int:
+    """Log one parser-supplied event and return one when it represents a tool invocation."""
+    data = _event_data(event)
+    if not data:
+        return 0
+    if data.get("type") in ("assistant", "result"):
+        return _log_stream_event(disk, job_id, agent, data)
+
+    kind = str(data.get("kind") or data.get("type") or "").lower().replace("-", "_")
+    tool_name = str(data.get("tool") or data.get("name") or "tool").replace("mcp__elves__", "")
+    is_result = "result" in kind
+    is_tool = bool(kind and "tool" in kind) or kind == "function_call"
+    if not is_result and (is_tool or data.get("tool") or data.get("name")):
+        append_log_event(
+            disk,
+            job_id,
+            LogEvent(
+                ts_ms=int(time.time() * 1000),
+                agent=agent,
+                tool=tool_name,
+                args=_event_args(data.get("args") if "args" in data else data.get("input")),
+                kind="stream",
+            ),
+        )
+        return 1
+    if is_result:
+        append_log_event(
+            disk,
+            job_id,
+            LogEvent(
+                ts_ms=int(time.time() * 1000),
+                agent=agent,
+                tool="result",
+                ok=bool(data.get("ok", not data.get("is_error", False))),
+                args={"result": str(data.get("result", data.get("error", "")))[:300]},
+                kind="stream",
+            ),
+        )
+    return 0
 
 
 def _log_stream_event(disk: Any, job_id: str, agent: str, event: dict[str, Any]) -> int:
@@ -164,7 +256,7 @@ def _log_stream_event(disk: Any, job_id: str, agent: str, event: dict[str, Any])
 
 
 def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.Event | None) -> BrainRunResult:
-    result = BrainRunResult(agent=spec.agent)
+    result = BrainRunResult(agent=spec.agent, brain_kind=spec.brain_kind)
     start = time.monotonic()
     proc = subprocess.Popen(
         spec.command,
@@ -190,6 +282,7 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
 
     threading.Thread(target=pump, daemon=True).start()
     deadline = start + spec.timeout_seconds
+    last_activity = start
     done = False
     while not done:
         if cancel_event is not None and cancel_event.is_set():
@@ -202,6 +295,11 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
             result.error = f"timed out after {spec.timeout_seconds}s"
             _stop(proc)
             break
+        if spec.stall_timeout_seconds is not None and (time.monotonic() - last_activity) > spec.stall_timeout_seconds:
+            result.stalled = True
+            result.error = f"stalled: no tool calls for {spec.stall_timeout_seconds}s"
+            _stop(proc)
+            break
         try:
             line = lines.get(timeout=0.5)
         except queue.Empty:
@@ -211,24 +309,48 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
             break
         clean = redact_secrets(line.rstrip("\n"))
         result.tail = (result.tail + [clean])[-8:]
-        try:
-            event = json.loads(clean)
-        except ValueError:
-            continue
-        if isinstance(event, dict):
-            result.tool_calls += _log_stream_event(disk, job_id, spec.agent, event)
+        tool_calls = 0
+        if spec.parse_event is not None:
+            parsed = spec.parse_event(clean)
+            if parsed is None:
+                events = []
+            elif isinstance(parsed, (list, tuple)):
+                events = list(parsed)
+            else:
+                events = [parsed]
+            for event in events:
+                tool_calls += _log_custom_event(disk, job_id, spec.agent, event)
+        else:
+            try:
+                event = json.loads(clean)
+            except ValueError:
+                continue
+            if isinstance(event, dict):
+                tool_calls = _log_stream_event(disk, job_id, spec.agent, event)
+        if tool_calls:
+            result.tool_calls += tool_calls
+            last_activity = time.monotonic()
     if proc.poll() is None:
         _stop(proc)
     result.exit_code = proc.returncode
     result.duration_seconds = round(time.monotonic() - start, 2)
     if result.exit_code not in (0, None) and not result.error:
         result.error = f"exit code {result.exit_code}: {' | '.join(result.tail[-3:])[:400]}"
+    detector = spec.detect_rate_limit or _default_rate_limit_reason
+    reason = detector("\n".join(result.tail), result.exit_code)
+    if reason:
+        result.rate_limited = True
+        result.rate_limit_reason = reason
+        if not result.error:
+            result.error = f"rate limited: {reason}"
     return result
 
 
 def run_brain(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.Event | None = None) -> BrainRunResult:
     result = _run_once(spec, disk, job_id, cancel_event)
-    if spec.retry_on_zero_tools and result.tool_calls == 0 and not (result.timed_out or result.cancelled):
+    if spec.retry_on_zero_tools and result.tool_calls == 0 and not (
+        result.timed_out or result.cancelled or result.stalled or result.rate_limited
+    ):
         retry = _run_once(spec, disk, job_id, cancel_event)
         retry.retries = 1
         retry.duration_seconds = round(retry.duration_seconds + result.duration_seconds, 2)
@@ -237,14 +359,19 @@ def run_brain(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
 
 
 def run_brains_parallel(
-    specs: list[BrainSpec], disk: Any, job_id: str, cancel_event: threading.Event | None = None
+    specs: list[BrainSpec],
+    disk: Any,
+    job_id: str,
+    cancel_event: threading.Event | None = None,
+    max_concurrent: int | None = None,
 ) -> dict[str, BrainRunResult]:
-    """Run every brain concurrently; returns results keyed by agent name."""
+    """Run every brain concurrently, optionally bounded; returns results keyed by agent name."""
     if not specs:
         return {}
     cancel_event = cancel_event or threading.Event()
     out: dict[str, BrainRunResult] = {}
-    with ThreadPoolExecutor(max_workers=len(specs)) as pool:
+    workers = len(specs) if max_concurrent is None else max(1, min(len(specs), max_concurrent))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {spec.agent: pool.submit(run_brain, spec, disk, job_id, cancel_event) for spec in specs}
         try:
             for agent, fut in futures.items():
