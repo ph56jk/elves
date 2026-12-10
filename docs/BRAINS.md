@@ -450,10 +450,15 @@ Only **`claude`** and **`codex`** are enabled as Elves workshop brains (running 
 
 | Brain | Policy Status | Reason |
 |---|---|---|
-| `claude` | `enabled` | Existing subscription (`claude.ai` under `clean_claude_env`), strict `--tools ""` + `--strict-mcp-config`, verified `isolated`. |
-| `codex` | `enabled` (pending `elves doctor` proof) | Existing ChatGPT subscription, zero `OPENAI_*` env vars, hardened with 10 `--disable` local-execution flags (keeping `code_mode_host` enabled for MCP routing) + `--ignore-user-config --ignore-rules -s read-only -C <empty_dir>`; must prove `isolated` in `elves doctor`. |
+| `claude` | `enabled` | Existing subscription (`claude.ai` under `clean_claude_env`), strict `--tools ""` + `--strict-mcp-config`, verified `isolated` by live `elves doctor`. |
+| `codex` | `enabled` (`contained`; requires `--allow-contained`) | Existing ChatGPT subscription, zero `OPENAI_*` env vars, hardened with 10 `--disable` local-execution flags + `--ignore-user-config --ignore-rules -s read-only -C <empty_dir>` and `mcp_servers.elves.default_tools_approval_mode="approve"`; verified `contained` by live `elves doctor`. |
 | `devin` | `not enabled` | `contained` only; commercial Max plan usage metered per account; no live inference run. |
 | `pi` | `not enabled` | Ready provider uses Anthropic API-key billing (`authType: api_key`); no live inference run. |
 | `agy` | `not enabled` | `contained` only and quota/paid-credit boundaries; no live inference run. |
 | `opencode` | `not enabled` | `contained` only and unclear credit/subscription boundary; no live inference run. |
 | `hermes` | `not enabled` | `contained` only, sticky global profile config, and gateway credit boundary; no live inference run. |
+
+### Live `elves doctor` verification results
+
+1. **`claude`** (`9.33s`): **`isolated`** (`ok: true`, `auth_method: "claude.ai"`, `billing_risk: false`, `env_clean: true`, `laptop_probe_created: false`, `sandbox_probe_created: true`, `mcp_tool_calls: 1` via `mcp__elves__bash`, `local_tool_calls: 0`).
+2. **`codex`** (`16.11s`, `codex-cli 0.175.0`): **`contained`** (`ok: false` without explicit `--allow-contained`, `auth_method: "chatgpt"`, `billing_risk: false`, `env_clean: true`, `laptop_probe_created: false`, `sandbox_probe_created: true`, `mcp_tool_calls: 1` via `mcp_servers.elves` `write_file`, `local_tool_calls: 1`). Even with all 10 `--disable` flags (`shell_tool`, `unified_exec`, `unified_exec_tty`, `shell_snapshot`, `apps`, `browser_use`, `computer_use`, `view_image`, `plugins`, `hooks`), `codex-cli 0.175.0` still exposes built-in `file_change` (`apply_patch`) to the model; the local `/tmp/elves-probe-*` write attempt was blocked by `-s read-only` and exec-mode approval refusal (`file change approval is not supported in exec mode`), while the Archil sandbox write succeeded cleanly via `mcp_servers.elves.enabled=true` and `mcp_servers.elves.default_tools_approval_mode="approve"`.
