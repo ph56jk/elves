@@ -289,6 +289,22 @@ def _elf_specs(
     return specs
 
 
+def _fetch_until_pushed_cmd(agents: list[str], tries: int = 30, delay: int = 2) -> str:
+    """Fetch until every elf branch is visible to Santa (pushes land on the shared disk from other sandboxes).
+
+    Exits with the last fetch's status, so a broken remote still fails; a branch that never shows up is reported
+    by the per-branch check that follows ("did not push").
+    """
+    refs = " ".join(shlex.quote(f"refs/remotes/origin/{agent}") for agent in agents)
+    return (
+        f"for i in $(seq 1 {tries}); do "
+        "if git fetch -q origin; then missing=0; "
+        f'for r in {refs}; do git rev-parse --verify --quiet "$r" >/dev/null || missing=1; done; '
+        '[ "$missing" = 0 ] && exit 0; fi; '
+        f"sleep {delay}; done; git fetch -q origin"
+    )
+
+
 def _pending_merge_scope(pending: list[str]) -> str:
     """Tell a conflict-repair round that later branches are still unmerged, so it does not rebuild their work."""
     if not pending:
@@ -346,7 +362,7 @@ def _integrate(
         if not brain.ok:
             raise OrchestratorError(f"Santa's repair round {result.heal_rounds} failed: {brain.error}")
 
-    _sh(santa, "git fetch -q origin", cwd=WORK, what="santa: fetch")
+    _sh(santa, _fetch_until_pushed_cmd([t.agent for t in plan.tasks]), cwd=WORK, timeout=150, what="santa: fetch")
     for t in plan.tasks:
         result.commits_by_agent[t.agent] = _git_commits(santa, f"origin/{shlex.quote(main_branch)}..origin/{shlex.quote(t.agent)}")
     for index, t in enumerate(plan.tasks):

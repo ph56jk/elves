@@ -9,6 +9,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -361,3 +362,60 @@ def test_a_conflict_repair_on_the_last_branch_has_no_pending_note(monkeypatch):
     result = _scripted_claude_run(monkeypatch, state, elves=2)
     assert result.status == "done", result.error
     assert "not merged yet" not in state["prompts"][0]
+
+
+# ----------------------------------------------------------------------------- 6. Santa waits for the pushes
+@pytest.mark.skipif(not (shutil.which("sh") and shutil.which("git")), reason="needs sh and git")
+def test_santa_fetch_waits_for_an_elf_push_that_lands_late(tmp_path):
+    env = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "elf", "GIT_AUTHOR_EMAIL": "elf@elves.local",
+        "GIT_COMMITTER_NAME": "elf", "GIT_COMMITTER_EMAIL": "elf@elves.local",
+    }
+
+    def sh(cmd, cwd=tmp_path):
+        return subprocess.run(["sh", "-c", cmd], cwd=cwd, env=env, capture_output=True, text=True)
+
+    assert sh("git init -q --bare -b main origin.git && git clone -q origin.git seed && cd seed && "
+              "git commit -q --allow-empty -m init && git push -q origin main && cd .. && "
+              "git clone -q origin.git santa && git clone -q origin.git elf").returncode == 0
+    late_push = threading.Timer(1.5, lambda: sh("git checkout -q -b elf-1 && git commit -q --allow-empty -m work "
+                                                "&& git push -q origin elf-1", cwd=tmp_path / "elf"))
+    late_push.start()
+    try:
+        fetched = sh(orchestrator._fetch_until_pushed_cmd(["elf-1"], tries=10, delay=1), cwd=tmp_path / "santa")
+    finally:
+        late_push.join()
+    assert fetched.returncode == 0, fetched.stderr
+    assert sh("git rev-parse --verify --quiet refs/remotes/origin/elf-1", cwd=tmp_path / "santa").returncode == 0
+
+
+@pytest.mark.skipif(not (shutil.which("sh") and shutil.which("git")), reason="needs sh and git")
+def test_santa_fetch_gives_up_and_leaves_the_missing_branch_to_the_did_not_push_check(tmp_path):
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def sh(cmd, cwd=tmp_path):
+        return subprocess.run(["sh", "-c", cmd], cwd=cwd, env=env, capture_output=True, text=True)
+
+    assert sh("git init -q --bare origin.git && git clone -q origin.git santa").returncode == 0
+    started = time.monotonic()
+    fetched = sh(orchestrator._fetch_until_pushed_cmd(["elf-9"], tries=2, delay=0), cwd=tmp_path / "santa")
+    assert fetched.returncode == 0 and time.monotonic() - started < 30
+
+
+def test_integrate_fetch_waits_for_every_elf_branch(monkeypatch):
+    calls: list = []
+    real_sh = orchestrator._sh
+
+    def spy(sandbox, command, **kwargs):
+        calls.append((command, kwargs))
+        return real_sh(sandbox, command, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "_sh", spy)
+    result = _scripted_claude_run(monkeypatch, {}, elves=2)
+    assert result.status == "done", result.error
+    fetches = [(c, k) for c, k in calls if k.get("what") == "santa: fetch"]
+    assert fetches and "refs/remotes/origin/elf-1" in fetches[0][0] and "refs/remotes/origin/elf-2" in fetches[0][0]
+    assert fetches[0][1]["timeout"] >= 60

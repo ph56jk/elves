@@ -121,7 +121,7 @@ def test_missing_elf_branch_fails_instead_of_counting_as_merged(monkeypatch):
 
     class MissingBranchSandbox(ScriptedSandbox):
         def exec(self, command, **kwargs):
-            if "git rev-parse --verify" in command:
+            if command.startswith("git rev-parse --verify"):  # the per-branch check, not the fetch-wait loop
                 self.commands.append(command)
                 return FakeResult(exit_code=1, stderr="unknown revision")
             return super().exec(command, **kwargs)
