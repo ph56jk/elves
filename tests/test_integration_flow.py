@@ -35,7 +35,7 @@ def wiring(monkeypatch):
 
     monkeypatch.setattr(orchestrator, "run_brains_parallel", fake_brains)
 
-    def fake_heal(*, prompt, mcp_config, model, job_id, disk, cwd, timeout_seconds=600, cancel_event=None):
+    def fake_heal(*, prompt, mcp_config, model, job_id, disk, cwd, timeout_seconds=600, cancel_event=None, **_kw):
         state["heals"] += 1
         state["healed"] = True
         state["prompts"].append((prompt, model, json.loads(mcp_config.read_text())))

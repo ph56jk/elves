@@ -17,7 +17,7 @@ from elves.orchestrator import OrchestratorError, run_job
 from elves.watch import render_watch_view
 from elves.workshop import read_latest_logs
 
-from fakes import FakeClient, FakeResult, FakeSandbox, MemDisk
+from fakes import FakeClient, FakeResult, FakeSandbox, MemDisk, ScriptedClient
 
 
 # ----------------------------------------------------------------------------- mock plan
@@ -279,3 +279,49 @@ def test_sandbox_name_preserves_unique_agent_suffixes_for_very_long_job_ids():
     for agent, name in names.items():
         assert len(name) <= 63
         assert name.endswith(f"-{agent}")
+
+
+def test_orchestrator_passes_santa_and_elf_efforts(monkeypatch):
+    seen: dict = {"plan": None, "heal": None, "elf_cmds": []}
+    client, disk = ScriptedClient({"conflict": True}), MemDisk()
+
+    def fake_plan(task, tree, n, model, **kw):
+        seen["plan"] = kw.get("effort")
+        return build_mock_plan(task, n)
+
+    def fake_brains(specs, d, j, cancel=None):
+        from elves.brain_runner import BrainRunResult
+
+        seen["elf_cmds"] = [s.command for s in specs]
+        return {s.agent: BrainRunResult(agent=s.agent, exit_code=0, tool_calls=2) for s in specs}
+
+    def fake_heal(**kw):
+        from elves.brain_runner import BrainRunResult
+
+        seen["heal"] = kw.get("effort")
+        client.state["healed"] = True
+        return BrainRunResult(agent="santa", exit_code=0, tool_calls=1)
+
+    monkeypatch.setattr(orchestrator, "claude_login_method", lambda: "claude.ai")
+    monkeypatch.setattr(orchestrator, "plan_with_santa", fake_plan)
+    monkeypatch.setattr(orchestrator, "run_brains_parallel", fake_brains)
+    monkeypatch.setattr(orchestrator, "heal_with_santa", fake_heal)
+
+    settings = Settings(elves_santa_effort="low", elves_elf_effort="high")
+    result = run_job(
+        settings,
+        "Build a tiny Node app",
+        elves=2,
+        mock=False,
+        client=client,
+        disk=disk,
+        console=quiet(),
+        verify_url=False,
+        keep_alive_minutes=0,
+    )
+    assert result.status == "done"
+    assert seen["plan"] == "low"
+    assert seen["heal"] == "low"
+    assert len(seen["elf_cmds"]) == 2
+    for cmd in seen["elf_cmds"]:
+        assert cmd[cmd.index("--effort") + 1] == "high"
