@@ -1,0 +1,111 @@
+# Elves CLI reference
+
+Every command is run as `uv run elves <command> ...` from the repository root. Apart from the global `--version` flag, every command accepts `--env-file PATH`. The default for `--env-file` is `.env`, relative to the current directory; for `bridge` it is `./.env` when the option is not given.
+
+## Configuration (`.env`)
+
+| Variable | Default | Used for |
+|---|---|---|
+| `ARCHIL_API_KEY` | (required) | Every Archil call. |
+| `ARCHIL_REGION` | `aws-us-east-1` | The Archil region for the disk and all sandboxes. |
+| `ELVES_DISK_ID` | (set by `elves init`) | The shared workshop disk. |
+| `ELVES_MODEL` | `sonnet` | The elf brains. |
+| `ELVES_SANTA_MODEL` | `opus` | Santa's planning and repair brains. |
+
+In the CLI process, exported environment variables override `.env`. Brain processes (`claude`, `codex`) start with a minimal allowlisted environment that excludes `ARCHIL_*` variables; during `elves run`, the orchestrator writes the resolved Archil settings (`ARCHIL_API_KEY`, `ARCHIL_REGION`, `ELVES_DISK_ID`) into a temporary mode-`0600` file via `write_child_env_file()` and passes only its `--env-file` path to bridge and mock-elf subprocesses (removing it in `finally`). Other configuration variables in `.env` include `ELVES_SANTA_EFFORT` (default `medium`), `ELVES_ELF_EFFORT` (default `medium`), `ELVES_MAX_BRAINS` (default `8`), and `ELVES_STALL_TIMEOUT` (default `300`).
+
+## `elves --version`
+
+Prints `elves <version>` and exits.
+
+## `elves init`
+
+Creates the shared `elves-workshop` disk and writes its id to the `ELVES_DISK_ID=` line of the `.env` file. If `ELVES_DISK_ID` is already set, it only verifies that the disk can be opened.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--env-file PATH` | `.env` | The `.env` file to read and update. |
+
+## `elves run [TASK]`
+
+Hands a task to Santa and a team of elves. Pass the task either inline or with `--task-file`, not both. The command exits with status 1 unless the job ends with status `done`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `TASK` | none | The coding task as inline text. |
+| `--task-file PATH` | none | Read the task from a UTF-8 file of at most 20,000 characters, for example `examples/secret-santa.md`. |
+| `--best-of N` | `1` | Try N independent implementations and keep the best (currently unavailable; N > 1 exits with an error). |
+| `--elves VALUE` | `auto` | Number of elves (`1-19`) or `auto` for Santa to decide based on task complexity and Archil sandbox capacity. |
+| `--team SPEC` | none | Comma-separated brain team spec, e.g. `claude:2,codex:2`. |
+| `--santa BRAIN` | `claude` | Planner brain to use for Santa. |
+| `--allow-contained` | off | Allow brains classified as `contained` (such as `codex`) instead of `isolated`. |
+| `--no-qa` | off | Skip the post-showtime automated QA verification loop. |
+| `--repo URL` | a fresh repository | Git URL to start from. It is cloned inside Santa's sandbox, so local SSH keys and credential helpers are not available. Credentials embedded in an HTTPS URL are scrubbed from the stored remote after the clone. |
+| `--mock` | off | Use scripted mock elves: no Claude calls and no Claude quota. Real Archil sandboxes are still used, and the task text is ignored in favour of a fixed tiny Node app. |
+| `--keep-alive MINUTES` | `30` | How long Santa's sandbox, the app, and the live dashboard stay up after a successful run. `0` deletes Santa immediately, so the printed URLs stop working. |
+| `--timeout SECONDS` | `1200` | Per-attempt timeout for each elf brain (elf sandbox TTL scales via `elf_ttl_seconds(timeout)`). Planning and repair calls have their own fixed 600-second timeouts. |
+| `--env-file PATH` | `.env` | The `.env` file to read for configuration. |
+
+At the start of the run, the CLI prints the job id and `>> Live dashboard: https://...`. At the end, `elves run` prints the "Elves run summary" box (`Status`, `App`, `Dashboard`, `Report`, `Time`, `Cost`, and `Stays up`).
+
+## `elves watch JOB`
+
+Shows a live view of one job: the header, the board with each agent's latest tool call, and the last 12 chat messages. It reads only the shared disk.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--once` | off | Print one frame and exit. |
+| `--until-done` | off | Exit when the job status becomes `done`, `failed` or `cancelled`. Without it, press Ctrl+C to exit. |
+| `--interval SECONDS` | `1.5` | Refresh interval. |
+| `--env-file PATH` | `.env` | The `.env` file. |
+
+## `elves jobs`
+
+Lists the jobs stored on the workshop disk, newest first, with status, mode, task, app URL and whether a report exists.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--env-file PATH` | `.env` | The `.env` file. |
+
+## `elves doctor`
+
+Verifies brain isolation, auth safety, and sandbox bridge readiness (`claude`, `codex`, disabled CLIs). Exits with status 1 if any checked brain fails verification.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--brains LIST` | none | Comma-separated list of brains to check (default: enabled brains). |
+| `--offline` | off | Check CLI install, env filtering, and auth only without Archil probes. |
+| `--json` | off | Print the doctor report as JSON. |
+| `--env-file PATH` | `.env` | The `.env` file. |
+
+## `elves report JOB`
+
+Rebuilds `jobs/<job>/result/report.html` from the disk, uploads it and prints a fresh seven-day share link. Older links stay valid until they expire.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--markdown` | off | Print the report as Markdown to the terminal instead of publishing HTML. Nothing is uploaded or shared. |
+| `--env-file PATH` | `.env` | The `.env` file. |
+
+## `elves cleanup`
+
+Stops and deletes sandboxes labelled `app=elves` in the configured region.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--job JOB` | all jobs | Only delete the sandboxes of this job (see `elves jobs`). |
+| `--yes`, `-y` | off | Do not ask for interactive confirmation before deleting the sandboxes of every job. |
+| `--env-file PATH` | `.env` | The `.env` file. |
+
+## `elves bridge` (internal)
+
+The MCP stdio server that Claude Code starts for one agent. Do not run it by hand except as `elves bridge --help`. Note that Claude Code starts the `elves` executable next to the Python interpreter (for example `.venv/bin/elves`), not `uv run elves`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--job JOB` | required | Job id. |
+| `--agent NAME` | required | Agent name, for example `elf-1`. |
+| `--sandbox ID` | required | Sandbox id this agent controls. |
+| `--cwd PATH` | `/work` | Working directory inside the sandbox. |
+| `--env-file PATH` | `./.env` | The `.env` file. |
+| `--team NAMES` | empty | Comma-separated agent names that `@mentions` in `chat_say` may target. |

@@ -10,6 +10,18 @@
 
 Built for the Archil Holiday Hackathon (Dec 2026).
 
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [CLI reference](docs/CLI.md) (every command, option, and default)
+- [Multi-brain support](docs/BRAINS.md)
+- [Security model](docs/SECURITY.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Demo guide](docs/DEMO.md)
+- [Archil and MCP notes](docs/ARCHIL_NOTES.md)
+- [Code review, pre-hardening snapshot](docs/CODE_REVIEW.md) (with current status per finding)
+- [Example task files](examples/) (use them with `--task-file`)
+
 ## Why Elves exists
 
 A useful coding agent cannot only propose diffs: it has to create files, run commands, install dependencies, execute tests, commit, merge, and start the application it built. Letting several agents do all of that directly on a laptop is risky and chaotic. Agent-written code would execute beside personal files, and parallel workers would overwrite one another.
@@ -126,10 +138,11 @@ Do not paste personal secrets into tasks, repositories, chat, or code. Reports c
 
 ### Prerequisites
 
+- macOS or Linux (Windows is untested), with `bash` for `demo.sh`
 - Python 3.12 or 3.13 (the package declares `>=3.12,<3.14`)
 - `uv`
 - an Archil account and `ARCHIL_API_KEY`
-- the Claude Code CLI (`claude`), logged in to a `claude.ai` subscription for real Claude runs
+- the Claude Code CLI (`claude` on `PATH`), logged in to a `claude.ai` subscription for real Claude runs (`claude auth status` reports `"authMethod": "claude.ai"`)
 
 Mock mode uses real Archil infrastructure but no Claude calls, so it is the cheapest first end-to-end check.
 
@@ -142,7 +155,7 @@ cp .env.example .env
 uv run elves init
 ```
 
-`elves init` creates (or verifies) the shared `elves-workshop` disk and updates only the `ELVES_DISK_ID=` line in `.env`. Optional settings include `ARCHIL_REGION`, `ELVES_MODEL`, `ELVES_SANTA_MODEL`, `ELVES_SANTA_EFFORT` / `ELVES_ELF_EFFORT` (default `medium`; one of `low`, `medium`, `high`, `xhigh`, `max`, passed to `claude --effort`), `ELVES_MAX_BRAINS`, and `ELVES_STALL_TIMEOUT`.
+`elves init` creates (or reuses) the shared `elves-workshop` disk and updates only the `ELVES_DISK_ID=` line in `.env` (safe to re-run). `ANTHROPIC_API_KEY` and other Anthropic token variables are ignored on purpose: Elves uses your local `claude.ai` login and names any ignored variables at startup. Optional settings include `ARCHIL_REGION`, `ELVES_MODEL`, `ELVES_SANTA_MODEL`, `ELVES_SANTA_EFFORT` / `ELVES_ELF_EFFORT` (default `medium`; one of `low`, `medium`, `high`, `xhigh`, `max`, passed to `claude --effort`), `ELVES_MAX_BRAINS`, and `ELVES_STALL_TIMEOUT`.
 
 ### Configuration
 
@@ -166,7 +179,7 @@ uv run elves init
 uv run elves run "Build a tiny Secret Santa wish-list web app where users can add and list wishes" --mock --elves 2
 ```
 
-Mock mode still creates real Archil sandboxes and disk objects, but uses scripted Python elves rather than Claude. Right after Santa's sandbox starts, the run prints a **live dashboard** URL (`>> Live dashboard: https://<hostname>/live.html`). Open it in a browser: it is the report page, served from Santa's sandbox and rewritten on the shared disk every 3 seconds, so you can follow the board, chat, tool calls, timings, and the running Archil cost estimate. When the job ends, the page turns into the final report and stops refreshing.
+The fixed mock plan builds a small dependency-free Node wish-list app with an API, a festive UI, and `node:test` tests (`--elves 2` builds API + UI; `--elves 1` builds only the API; extra elves add `src/extra_N.js` placeholders; task text is ignored aside from the plan summary). Mock mode still creates real Archil sandboxes and disk objects, but uses scripted Python elves rather than Claude. Right after Santa's sandbox starts, the run prints a **live dashboard** URL (`>> Live dashboard: https://<hostname>/live.html`). Open it in a browser: it is the report page, served from Santa's sandbox and rewritten on the shared disk every 3 seconds, so you can follow the board, chat, tool calls, timings, and the running Archil cost estimate. When the job ends, the page turns into the final report and stops refreshing.
 
 You can also open a second terminal and watch the shared disk update live:
 
@@ -216,9 +229,21 @@ uv run elves watch <job-id> --until-done  # refresh until the job reaches a term
 uv run elves report <job-id>              # publish HTML and print a fresh seven-day link
 uv run elves report <job-id> --markdown   # print the Markdown report instead
 uv run elves cleanup --job <job-id>       # delete sandboxes for one job
+uv run elves cleanup --yes                # delete every Elves sandbox without confirmation
 ```
 
-Plain `uv run elves cleanup` deletes every sandbox labelled `app=elves` in the configured region, including concurrent Elves jobs, so prefer `--job <job-id>` when possible.
+All `elves run` options (`--elves`, `--team`, `--santa`, `--allow-contained`, `--no-qa`, `--task-file`, `--repo`, `--mock`, `--keep-alive`, `--timeout`, `--env-file`, `--best-of`) and subcommands are listed in the [CLI reference](docs/CLI.md). Ctrl+C cancels a running job cleanly and enters guarded cleanup (`Cleaned up ...`); wait for sandboxes to finish deleting. Plain `uv run elves cleanup` asks for confirmation in interactive terminals (pass `--yes` to skip the prompt) and deletes every sandbox labelled `app=elves` in the configured region, including concurrent Elves jobs and kept-alive demo apps, so prefer `--job <job-id>` when possible.
+
+### If something goes wrong
+
+| Message starts with | Do this |
+|---|---|
+| `ARCHIL_API_KEY is not set` / `… still has the placeholder value` | Edit `.env` in the repository root (the message names the exact path) or export `ARCHIL_API_KEY` |
+| `ARCHIL_REGION='…' is not an Archil region` | Set `ARCHIL_REGION` to one of the listed Archil regions |
+| `Workshop disk ELVES_DISK_ID=… was not found` | Match `ARCHIL_REGION` to where the disk was created, or clear `ELVES_DISK_ID=` and run `uv run elves init` |
+| ``Claude Code (`claude`) is not installed`` | Install Claude Code (`curl -fsSL https://claude.ai/install.sh \| bash`), or use `--mock` |
+| `Claude Code is not logged in with a claude.ai account` | Run `claude`, type `/login` with your `claude.ai` subscription (`ANTHROPIC_*` env keys are ignored) |
+| `Could not reach Archil` / `Timed out talking to Archil` | Check network/proxy settings and run `uv run elves cleanup --job <job-id>` |
 
 `elves bridge` is normally started by Claude Code through the generated MCP configuration, not by hand. Its required options are `--job`, `--agent`, and `--sandbox`; optional flags are `--cwd` (default `/work`) and `--env-file`. Every user-facing subcommand accepts `--env-file` when the configuration file is not `./.env`; `watch` additionally has `--interval` (default `1.5`), `--once`, and `--until-done`. `elves --version` prints the package version.
 
@@ -227,16 +252,14 @@ Plain `uv run elves cleanup` deletes every sandbox labelled `app=elves` in the c
 A real Claude run completed end-to-end on 2026-12-10:
 
 - Job `20261210-0844Z-build-a-tiny-secret-santa-web`
-- `--elves 3`, using 4 Archil sandboxes: Santa plus 3 elves
-- 380 seconds total
-- 287 seconds planning, measured before the current default `medium` effort tuning
-- 63 seconds of parallel coding, 5.5 seconds integrating, 3 seconds to showtime, and 7.3 seconds publishing the report
-- 0 merge conflicts and 0 repair rounds
+- Santa + 3 elves = 4 Archil sandboxes (`--elves 3`)
+- 380s total CLI wall clock (including report publishing and cleanup; the report's Time card is rendered earlier — `plan 287s, parallel work 63s, integrate 5.5s, showtime 3s, report 7.3s`; `init` and `spawn` are not broken out in the note; `plan 287s` was measured before the current `medium` default effort tuning)
+- 0 merge conflicts, 0 repair rounds
 - `npm test` passed
 - the exposed app was verified end-to-end with HTTP checks
 - the self-contained HTML report was shared with a 7-day Archil link
 
-The temporary app URL and report URL are intentionally not included here.
+The temporary app URL and report URL are intentionally not included here; see [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md) for sandbox and MCP latency measurements.
 
 The opt-in live Archil check `tests/test_live_mock.py` exercises the same end-to-end pipeline with mock elves, real sandboxes, the real disk, HTTP verification, and cleanup. The per-job mount contract it exercises is `SandboxMountSpec(disk=..., path="/workshop", subdirectory=f"jobs/{job_id}")`; the exact mount object is also asserted directly in the offline test suite.
 
@@ -244,9 +267,9 @@ The opt-in live Archil check `tests/test_live_mock.py` exercises the same end-to
 
 - A run with `N` elves uses `N + 1` primary sandboxes. Each defaults to 2 vCPUs and 4096 MiB on `node:24-bookworm`.
 - **Archil cost estimate.** Elves records when each sandbox was requested and deleted. It shows `sandbox minutes x (vCPUs x $0.055/vCPU-hour + GiB x $0.020/GiB-hour)` in the report, the live dashboard, `elves watch`, and the final summary box. A default sandbox therefore costs about $0.19 per hour. Santa's keep-alive is shown separately as "keep-alive adds up to", because the sandbox may be deleted sooner. Storage, network, and Claude usage are not included, so this is an estimate, not a bill.
-- Elf sandboxes start with at least 30 minutes TTL scaled for `--timeout` (with retry room). Santa starts with a safety-net TTL covering the pipeline plus `--keep-alive`, shortened best-effort with `set_timeout` once the app is live.
-- Real Claude mode takes minutes, not seconds: planning can retry once, elf brains make many MCP turns, and up to two repair rounds can run.
-- `--mock` uses no Claude quota but still uses Archil sandboxes, disk operations, and port exposure.
+- Elf sandboxes scale via `elf_ttl_seconds(brain_timeout)` (`max(1800, 2 * brain_timeout + 600)`). Santa starts with `santa_ttl_seconds(brain_timeout, keep_alive_minutes)` covering the pipeline plus keep-alive, then Elves calls `set_timeout(keep_alive * 60)` best-effort once the app answers.
+- Real Claude mode takes minutes, not seconds: planning (600s timeout per call) can retry once, elf brains make many MCP turns, and up to two repair rounds (600s each) can run. Each Claude call carries full context (task, repo tree, contract, ownership, peer handoffs, or failure output), so quota grows with team size and repair rounds. `--mock` uses no Claude quota at all.
+- `--mock` still creates real Archil sandboxes and disk objects; it is cheap in Claude terms, not zero-infrastructure. In [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md) smoke checks, sandbox creation took 0.84-1.64s and warm bridge calls took roughly 0.5-1s.
 - Lower `--keep-alive` to reduce sandbox lifetime. `--keep-alive 0` deletes Santa when the run ends, so the exposed app URL and live dashboard stop responding (marked "offline now" in the summary box), even though the seven-day report share link remains on the disk. Run `uv run elves report <job-id>` to publish a fresh link later.
 
 ## Limitations
@@ -272,11 +295,20 @@ The normal test suite is offline and uses in-memory fakes; it does not call Arch
 
 ```bash
 uv run pytest -q
+uvx ruff@0.9.0 check .
 ```
 
-The quickstart verifier checks `.env.example`, CLI help for `init`, `bridge`, `cleanup`, `run`, `watch`, `jobs`, and `report`, README command coverage, and the offline tests. Live Archil tests are opt-in with `ELVES_LIVE_TESTS=1`.
+CI runs both (`pytest` with `PYTHONPATH=.`) on Ubuntu. The suite assumes POSIX file modes, symlinks, and path separators, so a few tests fail on Windows.
 
-Additional details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/BRAINS.md](docs/BRAINS.md), [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md), and [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md).
+Live Archil tests are opt-in and not part of the normal offline suite:
+
+```bash
+ELVES_LIVE_TESTS=1 uv run pytest tests/test_live_mock.py   # a real mock job on Archil
+uv run python scripts/smoke_bridge.py                     # bridge and brain smoke test
+bash scripts/verify_quickstart.sh                         # quickstart self-check
+```
+
+Additional details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/CLI.md](docs/CLI.md), [docs/BRAINS.md](docs/BRAINS.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md), [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md), and [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md).
 
 ## License
 
