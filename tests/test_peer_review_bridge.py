@@ -1,9 +1,9 @@
 """Peer-review tests for the bridge, Archil helpers, brain runner and config handling.
 
 The bridge path, symlink, missing-root and audit-byte regressions from the review are now fixed and
-are covered as normal tests. These real bugs remain unfixed in other modules and stay xfailed:
+are covered as normal tests. ``claude_login_method`` no longer crashes when ``claude auth status``
+emits valid JSON that is not an object. These real bugs remain unfixed in other modules and stay xfailed:
 
-- ``claude_login_method`` crashes when ``claude auth status`` emits valid JSON that is not an object.
 - ``run_brain`` turns non-UTF-8 child output into a timeout because the pump thread dies before queueing
   its end-of-stream sentinel.
 - ``update_env_disk_id`` follows a pre-existing ``.env.tmp`` symlink, so the temporary-file write can
@@ -120,12 +120,10 @@ def test_claude_login_method_returns_none_for_non_json_output(monkeypatch):
     assert claude_login_method() is None
 
 
-@pytest.mark.xfail(
-    strict=False, reason="valid JSON that is not an object raises AttributeError instead of returning None"
-)
-def test_claude_login_method_returns_none_for_valid_non_object_json(monkeypatch):
+@pytest.mark.parametrize("stdout", ["[]", '["loggedIn"]', '"loggedIn"', "null", "42"])
+def test_claude_login_method_returns_none_for_valid_non_object_json(monkeypatch, stdout):
     def fake_run(*args, **kwargs):
-        return SimpleNamespace(stdout="[]")
+        return SimpleNamespace(stdout=stdout)
 
     monkeypatch.setattr(
         brain_runner,
