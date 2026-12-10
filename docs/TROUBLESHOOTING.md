@@ -232,6 +232,7 @@ Elves already does this in `expose_port_url()`. If you use the Archil SDK direct
 
 - TTLs are deliberate. Elf sandboxes start with `elf_ttl_seconds(brain_timeout)` = `max(1800, 2 * brain_timeout + 600)` seconds and `on_timeout="delete"`.
 - Santa's sandbox starts with `santa_ttl_seconds(brain_timeout, keep_alive)` (covering planning, two elf brain windows, install/tests, up to two repair rounds, slack, plus `keep_alive * 60` seconds). Once the app answers, Elves calls `set_timeout(keep_alive * 60)` best-effort; a failure only prints a warning. With `--keep-alive 0`, Santa is deleted when the run ends.
+- A `depends_on` plan runs several waves on the same elf sandboxes, and a wave with more elves than `ELVES_MAX_BRAINS` runs its brains in batches. Before each wave, Elves raises (never lowers) the TTL of that wave's sandboxes and Santa's to cover it, best-effort.
 - `elves jobs` reads job history from the persistent workshop disk. A job record is not a promise that its temporary sandbox or app is still running.
 - Cleanup is best-effort. A power loss, kill, or network failure can leave a sandbox until its TTL or a manual cleanup catches it.
 
