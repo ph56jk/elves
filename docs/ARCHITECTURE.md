@@ -31,7 +31,7 @@ The important consequence is that the laptop orchestrates and thinks, while untr
 | Module | Role |
 |---|---|
 | `elves/cli.py` | Typer entry point. Provides `elves init`, `run`, `doctor`, `ps`, `disk`, `pull`, `watch`, `jobs`, `report`, `cleanup`, and the internal `elves bridge` command (full option list: [CLI reference](CLI.md)). Runs preflight checks via `elves/preflight.py` and ends `elves run` with the summary box from `elves/run_summary.py`. |
-| `elves/run_summary.py` | Renders the ASCII/Unicode summary box at the end of `elves run` (status, app, dashboard, report, time, cost estimate, keep-alive status). |
+| `elves/run_summary.py` | Renders the ASCII/Unicode summary box at the end of `elves run` (status, QA rounds, app, dashboard, report, time and per-phase times, cost estimate, keep-alive status, and a black-on-white QR code of the live app in interactive terminals). |
 | `elves/run_progress.py` | Progress output of `elves run`: numbered phase headers (`2/6 PLAN · 14s`), `>>` step lines, wave and test detail lines, a planning heartbeat (spinner on terminals, a line every 30 s in logs), and library warnings shown once as dim notes instead of raw stderr lines. |
 | `elves/preflight.py` | Fast local preflight checks (`.env`, `ARCHIL_API_KEY`, `ARCHIL_REGION`, bridge binary, Ctrl+C cleanup guard, disk lookup/save helpers) before any sandbox is created. |
 | `elves/capacity.py` | Archil account sandbox capacity preflight (`ARCHIL_DEFAULT_SANDBOX_LIMIT=20`, `MAX_ELVES=19`) and local concurrency bounds (`ELVES_MAX_BRAINS`). |
