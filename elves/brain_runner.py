@@ -168,16 +168,19 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
+        encoding="utf-8",
+        errors="replace",  # a stray non-UTF-8 byte must not kill the reader thread
         bufsize=1,
     )
     lines: queue.Queue[str | None] = queue.Queue()
 
     def pump() -> None:
         assert proc.stdout is not None
-        for line in proc.stdout:
-            lines.put(line)
-        lines.put(None)
+        try:
+            for line in proc.stdout:
+                lines.put(line)
+        finally:  # always signal end-of-stream, or the reader waits for the timeout
+            lines.put(None)
 
     threading.Thread(target=pump, daemon=True).start()
     deadline = start + spec.timeout_seconds

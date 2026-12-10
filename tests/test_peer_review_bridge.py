@@ -1,11 +1,11 @@
 """Peer-review tests for the bridge, Archil helpers, brain runner and config handling.
 
 The bridge path, symlink, missing-root and audit-byte regressions from the review are now fixed and
-are covered as normal tests. ``claude_login_method`` no longer crashes when ``claude auth status``
-emits valid JSON that is not an object. These real bugs remain unfixed in other modules and stay xfailed:
+are covered as normal tests. Since fixed as well: ``claude_login_method`` no longer crashes when
+``claude auth status`` emits valid JSON that is not an object, and ``run_brain`` decodes child output as
+UTF-8 with replacement, so a stray byte no longer kills the pump thread and turns EOF into a timeout.
+This real bug remains unfixed and stays xfailed:
 
-- ``run_brain`` turns non-UTF-8 child output into a timeout because the pump thread dies before queueing
-  its end-of-stream sentinel.
 - ``update_env_disk_id`` follows a pre-existing ``.env.tmp`` symlink, so the temporary-file write can
   truncate and chmod a file outside the intended environment file.
 """
@@ -133,22 +133,21 @@ def test_claude_login_method_returns_none_for_valid_non_object_json(monkeypatch,
     assert claude_login_method() is None
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="the stdout pump dies on UnicodeDecodeError and never queues its sentinel, so EOF becomes a timeout",
-)
 def test_brain_output_with_invalid_utf8_does_not_turn_into_a_timeout(tmp_path):
-    script = "import os\nos.write(1,b'\\xff\\xfe\\n')\n"
+    # a bad byte between valid lines; the last line is UTF-8 that a locale codec (cp1252) would mangle
+    script = "import os\nos.write(1, b'before\\n\\xff\\xfe\\nafter \\xe2\\x9c\\x93\\n')\n"
     spec = BrainSpec(
         agent="elf-review",
         command=[sys.executable, "-c", script],
         cwd=str(tmp_path),
-        timeout_seconds=0.2,
+        timeout_seconds=10,  # the bug turned EOF into a timeout; a generous budget keeps slow CI honest
         env={},
     )
     result = run_brain(spec, MemDisk(), "review-job")
     assert not result.timed_out
     assert result.exit_code == 0
+    assert result.duration_seconds < 10
+    assert result.tail == ["before", "��", "after ✓"]
 
 
 # ----------------------------------------------------------------------------- bridge audit and paths
