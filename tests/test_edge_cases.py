@@ -174,10 +174,6 @@ def test_truncate_output_multibyte_text_at_and_over_boundary():
     assert out.endswith("🎄❄")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="truncate_output uses text[-0:] when keep is zero, duplicating the whole tail for max_chars <= 101",
-)
 def test_truncate_output_small_max_does_not_duplicate_the_input():
     text = "x" * 101
     out = truncate_output(text, max_chars=100)
@@ -319,10 +315,6 @@ def test_validate_plan_normalizes_dot_slash_and_trailing_slash_before_overlap_ch
     assert any("overlapping ownership" in problem for problem in validate_plan(plan, 2))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="_norm_path does not collapse duplicate slashes, so src//x and src/x escape ownership overlap detection",
-)
 def test_validate_plan_treats_duplicate_slashes_as_the_same_path():
     plan = plain_plan(2)
     plan.tasks[0].owns = ["src//x"]
@@ -364,10 +356,6 @@ def test_extract_structured_json_ignores_log_noise_before_and_after_envelope():
     assert extract_structured_json(raw) == plan
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the fallback slices from the first to the last brace, so braces in surrounding log noise corrupt the JSON envelope",
-)
 def test_extract_structured_json_ignores_log_noise_even_when_logs_contain_braces():
     plan = small_plan()
     envelope = json.dumps({"type": "result", "is_error": False, "result": json.dumps(plan)})
