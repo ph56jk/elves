@@ -17,6 +17,7 @@ from .report import (
     normalize_qa_rounds,
     planning_summary,
     public_text,
+    repo_summary_rows,
 )
 from .report_visuals import format_test_counts, safe_float, safe_int, safe_time_hms
 
@@ -170,6 +171,12 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
     else:
         lines.append("no step timings recorded")
     lines.append("")
+
+    repo_rows = repo_summary_rows(data)
+    if repo_rows:
+        lines.extend(["## Repository", ""])
+        lines.extend(_table(["Field", "Value"], [[k, v] for k, v in repo_rows]))
+        lines.append("")
 
     if brain_rows:
         lines.extend(["## Multi-model team", ""])

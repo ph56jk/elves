@@ -414,6 +414,7 @@ def plan_with_santa(
     effort: str | None = None,
     on_attempt: Callable[[dict[str, Any]], None] | None = None,
     require_handoff: bool = False,
+    require_package_json: bool | None = True,
 ) -> WorkshopPlan:
     """Ask Santa for a plan; if it is invalid, ask once more with the problems listed.
 
@@ -439,7 +440,9 @@ def plan_with_santa(
                 raw = runner(prompt, schema, model, timeout_seconds)
             data = extract_structured_json(raw)
             plan = WorkshopPlan.model_validate(data)
-            problems = validate_plan(plan, elves_count, require_package_json=True, require_handoff=require_handoff)
+            problems = validate_plan(
+                plan, elves_count, require_package_json=require_package_json, require_handoff=require_handoff
+            )
         except (PlanningError, ValidationError) as exc:
             problems = [str(exc)[:500]]
         if on_attempt is not None:

@@ -231,6 +231,45 @@ def brain_summary_rows(data: ReportData) -> list[dict[str, str]]:
     return rows
 
 
+def repo_summary_rows(data: ReportData) -> list[tuple[str, str]]:
+    """Normalized key/value rows for ``--repo`` metadata stored in summary or meta."""
+    raw = data.summary.get("repo_info")
+    if not isinstance(raw, dict) and data.meta is not None:
+        raw = getattr(data.meta, "repo_info", None)
+    if not isinstance(raw, dict) or not raw:
+        return []
+    rows: list[tuple[str, str]] = []
+    if raw.get("url"):
+        rows.append(("URL", public_text(str(raw["url"]))))
+    if raw.get("default_branch"):
+        clone_kind = "shallow" if raw.get("shallow") else "full"
+        files_n = safe_int(raw.get("file_count", 0))
+        rows.append(("Branch", f"{raw['default_branch']} ({clone_kind} clone, {files_n} files)"))
+    langs = _string_items(raw.get("languages"))
+    pm = str(raw.get("package_manager") or "").strip()
+    if langs or pm:
+        stack = ", ".join(langs) if langs else "unknown"
+        if pm:
+            stack += f" (package manager: {pm})"
+        rows.append(("Stack", stack))
+    if raw.get("monorepo"):
+        ws = ", ".join(_string_items(raw.get("workspaces"))) or "multi-package"
+        rows.append(("Monorepo", ws))
+    cmds = [
+        f"{k}: {raw[field]}"
+        for k, field in (("install", "install_cmd"), ("test", "test_cmd"), ("start", "start_cmd"))
+        if raw.get(field)
+    ]
+    if cmds:
+        rows.append(("Commands", " · ".join(cmds)))
+    if "has_tests" in raw:
+        rows.append(("Existing tests", "yes" if raw.get("has_tests") else "none detected"))
+    notes = _string_items(raw.get("notes"))
+    if notes:
+        rows.append(("Notes", "; ".join(notes)))
+    return rows
+
+
 def normalize_qa_rounds(value: Any) -> list[dict[str, Any]]:
     """Normalize the permissive QA-round result shape used by the orchestrator."""
     if not isinstance(value, list):
@@ -598,6 +637,13 @@ def render_report_html(
         out.append(f'<p class="sub">{_esc(cost_note(cost))}</p>')
 
     out.append(f'<h2>Task</h2><p class="full-task">{_esc(full_task)}</p>')
+    repo_rows = repo_summary_rows(data)
+    if repo_rows:
+        out.append("<h2>Repository</h2><table>")
+        for key, value in repo_rows:
+            val_html = f"<code>{_esc(value)}</code>" if key in {"URL", "Commands"} else _esc(value)
+            out.append(f"<tr><th>{_esc(key)}</th><td>{val_html}</td></tr>")
+        out.append("</table>")
     if brain_rows:
         out.append(
             "<h2>Multi-model team</h2><table><tr><th>Brain</th><th>Isolation</th><th>Elves</th>"

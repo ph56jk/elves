@@ -57,6 +57,7 @@ The important consequence is that the laptop orchestrates and thinks, while untr
 | `elves/live.py` | The live web dashboard. A background thread re-renders the report as `result/live.html` (plus a LIVE banner and a 3-second meta refresh) every few seconds; Santa's sandbox serves `/workshop/result` on port 8080 (`DASHBOARD_PORT`). At the end the page becomes the final report. |
 | `elves/cost.py` | The Archil cost estimate: recorded sandbox minutes x (vCPUs x $0.055/vCPU-hour + GiB x $0.020/GiB-hour). Used by the report, `elves watch`, the dashboard and the summary box. Always labelled as an estimate. |
 | `elves/task_loader.py` | Resolves the task from the inline argument or `--task-file` (exactly one; UTF-8; at most 20,000 characters; stripped and non-empty). |
+| `elves/repo_inspect.py` | Validates `--repo` URLs (blocking leading dashes and control characters), infers stack/package manager/monorepo/test presence from tracked files and manifests, enforces `MAX_REPO_SIZE_MB`, and formats repository context for Santa's planning prompt ([existing repo guide](EXISTING_REPOS.md)). |
 | `elves/errors.py` | Turns exceptions into short, single-line, secret-redacted CLI messages with an actionable hint (`format_friendly_error()`). |
 | `elves/best_of.py` | Internal tested best-of-N helper that forks a sandbox with `sandbox.fork()` and scores candidates (not yet exposed in the CLI). |
 | `elves/prompts/*.md` | Prompt templates: `santa_plan.md` (planning), `elf_work.md` (each elf), `santa_integrate.md` (repair rounds), and `qa_elf.md` (QA elf). |

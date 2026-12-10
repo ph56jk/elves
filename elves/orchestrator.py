@@ -90,6 +90,14 @@ from .qa import (
     parse_qa_report,
     render_qa_prompt,
 )
+from .repo_inspect import (
+    MANIFEST_CANDIDATES,
+    MAX_REPO_SIZE_MB,
+    SHALLOW_CLONE_DEPTH,
+    detect_repo_profile,
+    format_repo_context,
+    validate_repo_url,
+)
 from .report import publish_report
 from .report_visuals import format_test_counts, parse_test_counts
 from .run_progress import (
@@ -975,6 +983,116 @@ def _team_roster(plan: WorkshopPlan) -> list[str]:
     return [*dict.fromkeys(t.agent for t in plan.tasks), "santa"]
 
 
+_MANIFEST_READ_SCRIPT = """
+import json, os
+out = {}
+for name in json.loads(os.environ["ELVES_MANIFESTS"]):
+    if os.path.isfile(name):
+        try:
+            with open(name, "r", encoding="utf-8", errors="replace") as fh:
+                out[name] = fh.read(65536)
+        except OSError:
+            pass
+print(json.dumps(out))
+"""
+
+
+def _clone_and_inspect_repo(
+    sandbox: Any,
+    repo: str,
+    repo_url: str,
+    *,
+    max_mb: int = MAX_REPO_SIZE_MB,
+    depth: int = SHALLOW_CLONE_DEPTH,
+) -> tuple[str, str, dict[str, Any]]:
+    """Bare-clone ``repo_url`` (shallow first), enforce size limit, checkout WORK, and profile the repo."""
+    shallow_cmd = (
+        f"git clone -q --bare --depth {depth} --no-single-branch -- "
+        f"{shlex.quote(repo_url)} {shlex.quote(repo)}"
+    )
+    res = exec_with_retry(sandbox, shallow_cmd, timeout_seconds=300)
+    if res.exit_code == 0:
+        shallow = True
+    else:
+        _sh(
+            sandbox,
+            f"git clone -q --bare -- {shlex.quote(repo_url)} {shlex.quote(repo)}",
+            timeout=300,
+            what="clone --repo",
+        )
+        shallow = False
+
+    scrubbed_url = redact_url_userinfo(repo_url)
+    if scrubbed_url != repo_url:
+        _sh(
+            sandbox,
+            f"git --git-dir={shlex.quote(repo)} remote set-url origin {shlex.quote(scrubbed_url)}",
+            what="scrub --repo URL",
+        )
+
+    size_kb = 0
+    du_res = exec_with_retry(sandbox, f"du -sk {shlex.quote(repo)}", timeout_seconds=60)
+    if du_res.exit_code == 0:
+        first_tok = (du_res.stdout or "").split()[:1]
+        if first_tok and first_tok[0].isdigit():
+            size_kb = int(first_tok[0])
+            if size_kb > max_mb * 1024:
+                raise OrchestratorError(
+                    f"Repository exceeds the {max_mb} MB limit ({size_kb // 1024} MB cloned)."
+                )
+
+    sym = exec_with_retry(sandbox, f"git --git-dir={shlex.quote(repo)} symbolic-ref --short HEAD", timeout_seconds=30)
+    main_branch = sym.stdout.strip() if sym.exit_code == 0 else ""
+    if not main_branch or main_branch == "HEAD":
+        refs = exec_with_retry(
+            sandbox,
+            f"git --git-dir={shlex.quote(repo)} for-each-ref --format=%(refname:short) refs/heads/",
+            timeout_seconds=30,
+        )
+        branches = [line.strip() for line in (refs.stdout or "").splitlines() if line.strip()]
+        if "main" in branches:
+            main_branch = "main"
+        elif "master" in branches:
+            main_branch = "master"
+        elif branches:
+            main_branch = branches[0]
+        else:
+            main_branch = "main"
+
+    _sh(sandbox, f"git clone -q {shlex.quote(repo)} {WORK}", timeout=300, what="santa: clone")
+    if sym.exit_code != 0 or not sym.stdout.strip():
+        exec_with_retry(sandbox, f"git checkout -q {shlex.quote(main_branch)}", cwd=WORK, timeout_seconds=60)
+
+    files_raw = _sh(sandbox, "git ls-files", cwd=WORK, what="list repo files").strip()
+    files = [line for line in files_raw.splitlines() if line.strip()]
+    manifests: dict[str, str] = {}
+    try:
+        m_res = exec_with_retry(
+            sandbox,
+            'python3 -c "$ELVES_SCRIPT"',
+            cwd=WORK,
+            env={"ELVES_SCRIPT": _MANIFEST_READ_SCRIPT, "ELVES_MANIFESTS": json.dumps(list(MANIFEST_CANDIDATES))},
+            timeout_seconds=30,
+        )
+        if m_res.exit_code == 0 and m_res.stdout.strip().startswith("{"):
+            parsed = json.loads(m_res.stdout.strip())
+            if isinstance(parsed, dict):
+                manifests = {str(k): str(v) for k, v in parsed.items()}
+    except Exception:
+        manifests = {}
+
+    profile = detect_repo_profile(
+        files,
+        manifests=manifests,
+        url=repo_url,
+        default_branch=main_branch,
+        shallow=shallow,
+        size_kb=size_kb,
+    )
+    repo_tree = format_repo_context(profile, "\n".join(files[:200]))
+    return main_branch, repo_tree, profile.to_dict()
+
+
 def _call_plan_with_santa(
     task: str,
     repo_tree: str,
@@ -984,6 +1102,7 @@ def _call_plan_with_santa(
     effort: str | None = None,
     on_attempt: Callable[[dict[str, Any]], None] | None = None,
     require_handoff: bool = False,
+    require_package_json: bool | None = True,
 ) -> WorkshopPlan:
     """Call the current or a monkeypatched ``plan_with_santa`` safely."""
     kwargs: dict[str, Any] = {}
@@ -999,6 +1118,8 @@ def _call_plan_with_santa(
         kwargs["on_attempt"] = on_attempt
     if has_var_kw or "require_handoff" in names:
         kwargs["require_handoff"] = require_handoff
+    if has_var_kw or "require_package_json" in names:
+        kwargs["require_package_json"] = require_package_json
     return plan_with_santa(task, repo_tree, elves_count, model, **kwargs)
 
 
@@ -2077,8 +2198,14 @@ def run_job(
     sandbox_limit: int = ARCHIL_DEFAULT_SANDBOX_LIMIT,
     live_interval: float = WRITE_INTERVAL_SECONDS,
     soft_cross_elf: bool = True,
+    source_issue: dict[str, Any] | None = None,
 ) -> RunResult:
     console = console or Console()
+    if repo_url is not None:
+        try:
+            repo_url = validate_repo_url(repo_url)
+        except ValueError as exc:
+            raise OrchestratorError(str(exc)) from exc
     resolved_elves = _resolve_elves(elves)
     santa_adapter = _validate_santa_brain(santa_brain)
     parsed_team: list[str] | None = None
@@ -2130,8 +2257,9 @@ def run_job(
         elves_count=elves_count or 1,
         team=dict(agent_brains),
         contained_brains=list(contained_brains),
+        source_issue=source_issue,
     )
-    result = RunResult(job_id=job_id, status="running")
+    result = RunResult(job_id=job_id, status="running", source_issue=source_issue)
     repo = repo_path_in_sandbox(job_id, MOUNT)
     live: LiveDashboard | None = None
     keep_santa = False
@@ -2193,6 +2321,8 @@ def run_job(
             "contained_dir_clean": (
                 all(item["clean"] for item in contained_dir_checks) if contained_dir_checks else None
             ),
+            "repo_info": result.repo_info,
+            "source_issue": result.source_issue,
             "qa_rounds": qa_rounds_data,
             "cost_estimate": {
                 "usd": result.cost_usd,
@@ -2247,19 +2377,9 @@ def run_job(
             set_status("starting")
             run.stage(f"Live dashboard: [bold]{escape(dashboard)}[/bold]")
         if repo_url:
-            _sh(run.santa, f"git clone -q --bare {shlex.quote(repo_url)} {shlex.quote(repo)}", timeout=300, what="clone --repo")
-            scrubbed_url = redact_url_userinfo(repo_url)
-            if scrubbed_url != repo_url:
-                _sh(
-                    run.santa,
-                    f"git --git-dir={shlex.quote(repo)} remote set-url origin {shlex.quote(scrubbed_url)}",
-                    what="scrub --repo URL",
-                )
-            main_branch = _sh(
-                run.santa, f"git --git-dir={shlex.quote(repo)} symbolic-ref --short HEAD", what="detect main branch"
-            ).strip() or "main"
-            _sh(run.santa, f"git clone -q {shlex.quote(repo)} {WORK}", timeout=300, what="santa: clone")
-            repo_tree = _sh(run.santa, "git ls-files | head -200", cwd=WORK, what="list repo files").strip()
+            main_branch, repo_tree, repo_info = _clone_and_inspect_repo(run.santa, repo, repo_url)
+            meta.repo_info = result.repo_info = repo_info
+            set_status("starting")
         else:
             main_branch = "main"
             _sh(run.santa, f"git init -q --bare -b main {shlex.quote(repo)}", what="init bare repo")
@@ -2332,6 +2452,7 @@ def run_job(
                         effort=santa_effort,
                         on_attempt=record_attempt,
                         require_handoff=True,
+                        require_package_json=(False if repo_url else True),
                     )
             finally:
                 stop_heartbeat()
