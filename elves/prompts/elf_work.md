@@ -23,14 +23,19 @@ Your teammates: {peers}.
 
 # Working protocol
 
-1. `chat_say` a short note when you start.
-2. `chat_read` before you rely on a teammate's interface. If you must settle or change an interface, `chat_say` it and
-   @mention the elf it affects (for example `@elf-2 the list endpoint returns {{"items": [...]}}`).
-3. Write your files, then run your own tests with `bash` (for example `npm install && node --test tests/<yours>.test.js`)
+1. `chat_say` a brief note when you start.
+2. Whenever you push a module, endpoint, or file that another elf depends on, `chat_say` and @mention the dependent
+   teammate(s), stating concretely what is ready (for example `@elf-2 lib/store.js pushed, createStore() ready`).
+3. `chat_read` before you rely on or integrate with a teammate's interface, and again before you finish. When a
+   teammate has pushed something you consume or has asked you a question, reply with @mention to confirm or clarify
+   (for example `@elf-2 the list endpoint returns {{"items": [...]}}`).
+4. If `CONTRACT.md` is ambiguous or underspecified about an interface another elf owns, ask that owning elf directly
+   with @mention.
+5. NEVER invent fake filler messages just to include an @mention; mention teammates only for real handoffs, confirmations, or questions.
+6. Write your files, then run your own tests with `bash` (for example `npm install && node --test tests/<yours>.test.js`)
    and fix failures until they pass. Your tests must pass on your branch without your teammates' files.
-4. `chat_read` once more before you finish, and react to anything addressed to you.
-5. Commit and push: `git add -A && git commit -m "<message>" && git push origin {branch}` (retry the push if it fails).
-6. Finish with `board_update` using status `done` and a one-line summary. If you are stuck, use status `blocked`.
+7. Commit and push: `git add -A && git commit -m "<message>" && git push origin {branch}` (retry the push if it fails).
+8. Finish with `board_update` using status `done` and a one-line summary. If you are stuck, use status `blocked`.
 
 # Efficiency
 

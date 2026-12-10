@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -7,9 +8,12 @@ from elves.models import IntegrationConfig, TaskSpec, WorkshopPlan
 from elves.santa import (
     PLAN_JSON_SCHEMA,
     PlanningError,
+    _norm_path,
     extract_structured_json,
+    heal_with_santa,
     plan_with_santa,
     render_prompt,
+    run_claude_json,
     validate_plan,
 )
 
@@ -54,6 +58,13 @@ def test_extract_errors():
         extract_structured_json(json.dumps([1, 2]))
 
 
+def test_extract_raw_decodes_the_envelope_when_surrounding_log_noise_has_braces():
+    data = {"summary": "s", "tasks": []}
+    envelope = json.dumps({"type": "result", "is_error": False, "result": json.dumps(data)})
+    raw = 'warning {"startup": true}\n' + envelope + '\nmetrics {"seconds": 1}'
+    assert extract_structured_json(raw) == data
+
+
 # ------------------------------------------------------------------ validate_plan
 def test_valid_plans_pass():
     assert validate_plan(plan(), 2) == []
@@ -66,6 +77,16 @@ def test_overlap_rules():
     assert any("overlapping" in p for p in validate_plan(plan(owns_a=("public/",), owns_b=("public/app.js",)), 2))
     assert any("overlapping" in p for p in validate_plan(plan(owns_a=("./src",), owns_b=("src/a.js",)), 2))
     assert validate_plan(plan(owns_a=("src",), owns_b=("src2/a.js",)), 2) == []  # prefix of the name is not a parent
+
+
+def test_norm_path_collapses_duplicate_and_dot_segments_without_hiding_invalid_paths():
+    assert _norm_path("src//x") == "src/x"
+    assert _norm_path("src/./api/") == "src/api"
+    assert _norm_path("./src//api") == "src/api"
+    assert _norm_path("src\\\\.\\api") == "src/api"
+    assert _norm_path("/etc//x") == "/etc/x"
+    assert _norm_path("../x") == "../x"
+    assert _norm_path("src/../x") == "src/../x"
 
 
 def test_other_rules():
@@ -134,11 +155,88 @@ def test_plan_with_santa_handles_schema_violation():
     assert len(got.tasks) == 2
 
 
+# ------------------------------------------------------------------ effort propagation
+def test_run_claude_json_appends_effort(monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+    monkeypatch.setattr("elves.santa.subprocess.run", fake_run)
+    assert run_claude_json("prompt", "{}", "opus", 12, effort="high") == "{}"
+    cmd = calls[0][0]
+    assert cmd[-2:] == ["--effort", "high"]
+    assert calls[0][1]["timeout"] == 12
+
+
+def test_run_claude_json_omits_effort_when_not_requested(monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+    monkeypatch.setattr("elves.santa.subprocess.run", fake_run)
+    run_claude_json("prompt", "{}", "opus", 12)
+    assert "--effort" not in calls[0]
+
+
+def test_plan_with_santa_passes_effort_only_to_the_default_runner(monkeypatch):
+    seen = []
+
+    def fake_default_runner(prompt, schema, model, timeout, *, effort=None):
+        seen.append(("default", effort))
+        return envelope(plan())
+
+    monkeypatch.setattr("elves.santa.run_claude_json", fake_default_runner)
+    got = plan_with_santa("Build X", "", 2, "opus", effort="high")
+    assert got.tasks[0].agent == "elf-1"
+    assert seen == [("default", "high")]
+
+    custom_seen = []
+
+    def custom_runner(prompt, schema, model, timeout):
+        custom_seen.append((prompt, schema, model, timeout))
+        return envelope(plan())
+
+    got = plan_with_santa("Build X", "", 2, "opus", runner=custom_runner, effort="high")
+    assert got.tasks[0].agent == "elf-1"
+    assert len(custom_seen) == 1
+
+
+def test_heal_with_santa_appends_effort_to_the_brain_command(monkeypatch, tmp_path):
+    captured = []
+
+    def fake_run_brain(spec, disk, job_id, cancel_event):
+        captured.append((spec, disk, job_id, cancel_event))
+        return "brain-result"
+
+    monkeypatch.setattr("elves.santa.run_brain", fake_run_brain)
+    disk = object()
+    result = heal_with_santa(
+        prompt="fix it",
+        mcp_config=tmp_path / "mcp.json",
+        model="opus",
+        job_id="job",
+        disk=disk,
+        cwd=".",
+        effort="max",
+    )
+    assert result == "brain-result"
+    command = captured[0][0].command
+    assert command[-2:] == ["--effort", "max"]
+    assert command.count("--effort") == 1
+
+
 # ------------------------------------------------------------------ prompts
 def test_santa_plan_prompt_demands_a_concrete_contract():
     text = render_prompt("santa_plan.md", task="T", repo_tree="README.md", elves_count=3, elf_names="elf-1, elf-2, elf-3")
     for needle in ("CONTRACT.md", "CommonJS", "package.json", "overlap", "3", "npm test", "3000", "element ids"):
         assert needle in text, needle
+    assert "without any further talking" not in text
+    assert "crisp, concise, and concrete" in text
+    assert "avoid bloated prose" in text
 
 
 def test_elf_prompt_contains_the_protocol():
@@ -151,6 +249,12 @@ def test_elf_prompt_contains_the_protocol():
                    "node_modules", "0.5 to 1 second", "20 minutes", "bash"):
         assert needle in text, needle
     assert '{"items": [...]}' in text  # the escaped example braces render correctly
+    assert "@elf-2 lib/store.js pushed, createStore() ready" in text
+    assert "before you rely on or integrate" in text
+    assert "again before you finish" in text
+    assert "ambiguous or underspecified" in text
+    assert "NEVER invent fake filler messages" in text
+    assert "real handoffs, confirmations, or questions" in text
 
 
 def test_integrate_prompt():
