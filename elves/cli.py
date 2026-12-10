@@ -413,6 +413,8 @@ def pull(
         console.print(safe_text("Branches: " + ", ".join(pulled.branches)), soft_wrap=True)
     if pulled.graph:
         console.print(safe_text(pulled.graph), soft_wrap=False)
+    for warning in pulled.warnings:
+        console.print(safe_text(f"Warning: {warning}", style="yellow"), soft_wrap=True)
     console.print(
         Text("Security: zero agent code was executed locally; imported from Archil disk git bundle.", style="dim"),
         soft_wrap=True,

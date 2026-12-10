@@ -85,7 +85,7 @@ Displays the shared-disk object hierarchy for one job (`task.md`, `plan.json`, `
 
 ## `elves pull JOB [DEST]`
 
-Imports the finished repository from the shared disk git bundle (`jobs/<job>/export/repo.bundle`, kept outside the `result/` folder the live dashboard serves publicly; jobs from older versions are read from `result/repo.bundle`) into `DEST` (or `./<job>`) via `disk.get_object` and `git clone` without executing any agent code locally.
+Imports the finished repository from the shared disk git bundle (`jobs/<job>/export/repo.bundle`, kept out of the publicly served `result/` folder, capped at 1 GiB, and re-exported after QA repairs; jobs from older versions are read from `result/repo.bundle`) into `DEST` (or `./<job>`) via `disk.get_object` and `git clone` without executing any agent code locally. Git runs with your user and system git config switched off (no filter drivers such as git-lfs, no hooks, no fsmonitor), objects are fsck-checked, trees with case-colliding paths or `.git` look-alikes are refused, symlinks are checked out as plain files (listed as warnings, flagged when they point outside the repository) and submodules are never fetched. On any failure the destination is left as it was.
 
 | Option | Default | Meaning |
 |---|---|---|

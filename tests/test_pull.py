@@ -20,7 +20,8 @@ from elves.config import Settings
 from elves.mock_elf import build_mock_plan
 from elves.models import RunResult
 from elves.orchestrator import run_job
-from elves.pull import bundle_key, pull_job
+from elves.live import result_dir_in_sandbox
+from elves.pull import bundle_key, legacy_bundle_key, pull_job
 from elves.run_summary import summary_rows
 from fakes import MemDisk, ScriptedClient
 
@@ -133,3 +134,93 @@ def test_run_job_exports_git_bundle_and_summary_lists_pull_command(monkeypatch):
     assert summary["bundle_key"] == bundle_key(result.job_id)
     rows = dict(summary_rows(RunResult(job_id="job-1", status="done", bundle_key="jobs/job-1/result/repo.bundle")))
     assert rows["Pull"] == "uv run elves pull job-1"
+
+
+def _wire_offline(monkeypatch, heals: list | None = None):
+    monkeypatch.setattr(orchestrator, "claude_login_method", lambda: "claude.ai")
+    monkeypatch.setattr(orchestrator, "plan_with_santa", lambda task, tree, n, model, **kw: build_mock_plan(task, n))
+    monkeypatch.setattr(
+        orchestrator,
+        "run_brains_parallel",
+        lambda specs, disk, job_id, cancel=None: {s.agent: BrainRunResult(agent=s.agent, exit_code=0, tool_calls=2) for s in specs},
+    )
+
+    def fake_heal(**kw):
+        if heals is not None:
+            heals.append(kw)
+        return BrainRunResult(agent="santa", exit_code=0, tool_calls=1)
+
+    monkeypatch.setattr(orchestrator, "heal_with_santa", fake_heal)
+
+
+def _bundle_commands(box) -> list[str]:
+    return [cmd for cmd in box.commands if "git bundle create" in cmd]
+
+
+def test_bundle_is_never_written_into_the_publicly_served_result_folder(monkeypatch):
+    # The live dashboard runs `http.server` over result/ on an exposed port; the bundle is the whole git history.
+    _wire_offline(monkeypatch)
+    client, disk = ScriptedClient({}), MemDisk()
+    result = run_job(
+        Settings(), "Build a tiny Secret Santa app", elves=2, client=client, disk=disk,
+        console=Console(file=io.StringIO(), force_terminal=False, width=300),
+        verify_url=False, keep_alive_minutes=0, mock=False, live_interval=0.05,
+    )
+    assert result.status == "done", result.error
+    santa = next(b for b in client.created if b.kwargs["labels"]["agent"] == "santa")
+    served = result_dir_in_sandbox(result.job_id, orchestrator.MOUNT)
+    assert any(f"--directory {served}" in cmd for cmd, _kw, _proc in santa.runs)  # the dashboard really serves it
+    [command] = _bundle_commands(santa)
+    assert f"{served}/" not in command
+    assert not result.bundle_key.startswith(f"jobs/{result.job_id}/result/")
+
+
+def test_pull_still_reads_a_bundle_stored_at_the_legacy_result_key(tmp_path):
+    disk = MemDisk()
+    disk.put_object(legacy_bundle_key("job-old"), _make_real_bundle(tmp_path), "application/octet-stream")
+    pulled = pull_job(disk, "job-old", dest=tmp_path / "out")
+    assert pulled.commits == 3 and (tmp_path / "out" / "server.js").is_file()
+
+
+def test_bundle_is_exported_again_after_qa_repairs_commit_new_code(monkeypatch):
+    heals: list = []
+    _wire_offline(monkeypatch, heals)
+    monkeypatch.setattr(orchestrator, "http_check", lambda *a, **kw: (200, "ok"))
+    finding = {
+        "severity": "major", "endpoint_or_area": "POST /api/draw", "summary": "draw returns 500",
+        "expected": "200", "actual": "500", "suspected_files": ["server.js"],
+    }
+
+    def qa(prompt, url, plan, round_num):
+        if round_num == 1:
+            return {"passed": False, "checks_run": 3, "findings": [finding], "summary": "draw is broken"}
+        return {"passed": True, "checks_run": 3, "findings": [], "summary": "fixed"}
+
+    client, disk = ScriptedClient({}), MemDisk()
+    result = run_job(
+        Settings(), "Build a tiny Secret Santa app", elves=2, client=client, disk=disk,
+        console=Console(file=io.StringIO(), force_terminal=False, width=300),
+        verify_url=True, keep_alive_minutes=0, mock=True, qa_runner=qa, live_interval=0.05,
+    )
+    assert result.status == "done", result.error
+    assert len(heals) == 1
+    santa = next(b for b in client.created if b.kwargs["labels"]["agent"] == "santa")
+    exports = [i for i, cmd in enumerate(santa.commands) if "git bundle create" in cmd]
+    repair_pushes = [i for i, cmd in enumerate(santa.commands) if cmd.startswith("git push -q origin")]
+    assert len(exports) == 2
+    assert exports[-1] > repair_pushes[-1]  # the bundle `elves pull` gets includes the QA repair
+
+
+def test_no_second_export_when_qa_passes_first_time(monkeypatch):
+    _wire_offline(monkeypatch)
+    monkeypatch.setattr(orchestrator, "http_check", lambda *a, **kw: (200, "ok"))
+    client = ScriptedClient({})
+    result = run_job(
+        Settings(), "Build a tiny Secret Santa app", elves=2, client=client, disk=MemDisk(),
+        console=Console(file=io.StringIO(), force_terminal=False, width=300),
+        verify_url=True, keep_alive_minutes=0, mock=True, live_interval=0.05,
+        qa_runner=lambda *a: {"passed": True, "checks_run": 1, "findings": [], "summary": "ok"},
+    )
+    assert result.status == "done", result.error
+    santa = next(b for b in client.created if b.kwargs["labels"]["agent"] == "santa")
+    assert len(_bundle_commands(santa)) == 1

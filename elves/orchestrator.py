@@ -165,6 +165,10 @@ class OrchestratorError(RuntimeError):
     """A step of the job failed; the message says which and why."""
 
 
+class SantaRestartError(OrchestratorError):
+    """Santa's sandbox did not come back after the fork spawn; the job cannot continue without it."""
+
+
 def _dotenv_quote(value: str) -> str:
     """Single-quote ``value`` for python-dotenv (inside single quotes it only unescapes ``\\\\`` and ``\\'``)."""
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
@@ -660,11 +664,19 @@ def _fork_one_elf(run: _Run, slot: str, elf_ttl: int) -> None:
     if run.cancel.is_set():
         return
     requested_ms = _now_ms()
-    box = run.santa.fork(
-        name=sandbox_name(run.job_id, slot),
-        labels={"app": "elves", "job": run.job_id, "agent": slot, "run": run.token},
-        wait=True,
-    )
+    try:
+        box = run.santa.fork(
+            name=sandbox_name(run.job_id, slot),
+            # Explicit labels replace Santa's (a fork keeps its parent's labels otherwise).
+            labels={"app": "elves", "job": run.job_id, "agent": slot, "run": run.token},
+            wait=True,
+        )
+    except Exception as exc:
+        # SandboxStartError: the child exists but never reached "running"; it carries the child as ``latest``.
+        child = getattr(exc, "latest", None)
+        if getattr(child, "id", None):
+            run.track_elf(slot, child, started_ms=requested_ms, max_ttl_seconds=elf_ttl)
+        raise
     run.track_elf(slot, box, started_ms=requested_ms, max_ttl_seconds=elf_ttl)
     if run.cancel.is_set():
         return
@@ -683,12 +695,78 @@ def _fork_one_elf(run: _Run, slot: str, elf_ttl: int) -> None:
     )
 
 
+def _export_bundle(run: _Run, result: RunResult, *, when: str = "") -> None:
+    """Snapshot Santa's repository (every ref) as a git bundle for ``elves pull``; never fails the job.
+
+    The bundle goes to ``export/``, not ``result/``: the live dashboard serves ``result/`` on a public port, and the
+    bundle carries the whole history (of a private ``--repo`` too).
+    """
+    bundle_path = bundle_path_in_sandbox(MOUNT)
+    export_dir = bundle_path.rsplit("/", 1)[0]
+    problem = ""
+    try:
+        res = exec_with_retry(
+            run.santa,
+            f"mkdir -p {shlex.quote(export_dir)} && git bundle create {shlex.quote(bundle_path)} --all",
+            cwd=WORK,
+            timeout_seconds=120,
+        )
+        if res.exit_code == 0:
+            result.bundle_key = bundle_key(run.job_id)
+            return
+        problem = redact_secrets((res.stderr or res.stdout or "").strip())[:200] or f"exit {res.exit_code}"
+    except Exception as exc:
+        problem = f"{type(exc).__name__}: {redact_secrets(str(exc))[:200]}"
+    stale = " (`elves pull` would return the code from before it)" if result.bundle_key else ""
+    run.console.print(
+        safe_text(f"Could not export the git bundle{when} ({problem}){stale}; continuing.", style="yellow"),
+        soft_wrap=True,
+    )
+
+
 def _start_dashboard_server(run: _Run) -> None:
     server = run.santa.run(serve_command(run.job_id, mount=MOUNT), cwd=result_dir_in_sandbox(run.job_id, MOUNT))
     try:
         server.disconnect()  # keep serving after this process lets go (same as the app in SHOWTIME)
     except Exception:
         pass
+
+
+def _restart_santa(run: _Run, *, restart_dashboard: bool) -> None:
+    try:
+        run.santa.start(wait=True)
+    except Exception as exc:
+        raise SantaRestartError(
+            f"Santa's sandbox did not restart after forking the elves ({type(exc).__name__}: "
+            f"{redact_secrets(str(exc))[:200]}); stopping before the elves start work"
+        ) from exc
+    if restart_dashboard:
+        try:
+            _start_dashboard_server(run)
+        except Exception:
+            pass
+
+
+def _sweep_unreported_forks(run: _Run) -> None:
+    """Before the fallback: delete this run's sandboxes other than Santa that ``run.elves`` never saw.
+
+    A fork request is never resent once it may have been applied, so a timeout can leave a child that exists on Archil
+    but was never returned. Left alone it holds capacity and the elf's sandbox name until the final cleanup.
+    """
+    try:
+        _, remaining = cleanup_job_sandboxes(
+            run.client, run.job_id, keep_ids={run.santa.id}, rounds=2, backoff_seconds=0.5, run_token=run.token
+        )
+    except Exception as exc:
+        remaining = [f"(could not list them: {type(exc).__name__})"]
+    if remaining:
+        run.console.print(
+            Text(
+                "Could not delete leftover forked sandbox(es) " + ", ".join(remaining) + "; the final cleanup retries.",
+                style="yellow",
+            ),
+            soft_wrap=True,
+        )
 
 
 def _spawn_elves_via_fork(
@@ -698,9 +776,13 @@ def _spawn_elves_via_fork(
     *,
     restart_dashboard: bool,
 ) -> float:
-    """Stop Santa once, fork all elves in parallel from Santa's workspace, then restart Santa."""
+    """Stop Santa once, fork all elves in parallel from Santa's workspace, then restart Santa.
+
+    Raises ``SantaRestartError`` (no fallback possible) when Santa does not come back, and anything else when a fork
+    failed (the caller deletes the forks and falls back to fresh sandboxes).
+    """
     started = time.monotonic()
-    run.santa.stop(wait=True)
+    run.santa.stop(wait=True)  # if this raises, Santa was never stopped and the caller can fall back
     try:
         with ThreadPoolExecutor(max_workers=len(slot_names)) as pool:
             futures = [pool.submit(_fork_one_elf, run, slot, elf_ttl) for slot in slot_names]
@@ -720,13 +802,8 @@ def _spawn_elves_via_fork(
         if errors:
             raise OrchestratorError("fork spawn failed: " + " | ".join(errors))
     finally:
-        if not run.cancel.is_set():
-            run.santa.start(wait=True)
-            if restart_dashboard:
-                try:
-                    _start_dashboard_server(run)
-                except Exception:
-                    pass
+        if not run.cancel.is_set():  # on Ctrl+C Santa stays stopped: the cleanup deletes it
+            _restart_santa(run, restart_dashboard=restart_dashboard)
     return time.monotonic() - started
 
 
@@ -2109,8 +2186,8 @@ def run_job(
                     "santa",
                     f"Forked myself into {' '.join('@' + s for s in slot_names)} in {fork_s:.1f}s",
                 )
-            except BaseException as exc:
-                if isinstance(exc, KeyboardInterrupt) or run.cancel.is_set():
+            except Exception as exc:
+                if isinstance(exc, SantaRestartError) or run.cancel.is_set():
                     raise
                 console.print(
                     safe_text(
@@ -2121,6 +2198,7 @@ def run_job(
                     soft_wrap=True,
                 )
                 run.delete_elves()
+                _sweep_unreported_forks(run)
         if not spawned_via_fork:
             result.spawn_mode = "create"
             run.stage(f"Spawning {len(slot_names)} elf sandbox(es) in parallel")
@@ -2197,26 +2275,7 @@ def run_job(
             + (f" (conflicts in {', '.join(result.merge_conflicts)}, repaired)" if result.merge_conflicts else "")
             + f". Tests {'PASSED' if result.tests_passed else 'FAILED'}.",
         )
-        # Not under result/: that folder is served on the public dashboard port while Santa stays alive.
-        bundle_path = bundle_path_in_sandbox(MOUNT)
-        try:
-            bundle_res = exec_with_retry(
-                run.santa,
-                f"mkdir -p {shlex.quote(bundle_path.rsplit('/', 1)[0])} "
-                f"&& git bundle create {shlex.quote(bundle_path)} --all",
-                cwd=WORK,
-                timeout_seconds=60,
-            )
-            if bundle_res.exit_code == 0:
-                result.bundle_key = bundle_key(job_id)
-            else:
-                detail = redact_secrets((bundle_res.stderr or bundle_res.stdout or "").strip())[:200]
-                console.print(safe_text(f"Could not export git bundle ({detail}); continuing.", style="yellow"), soft_wrap=True)
-        except Exception as exc:
-            console.print(
-                safe_text(f"Could not export git bundle ({type(exc).__name__}: {exc}); continuing.", style="yellow"),
-                soft_wrap=True,
-            )
+        _export_bundle(run, result)
         lap("integrate_s")
 
         # 6. SHOWTIME
@@ -2236,6 +2295,7 @@ def run_job(
         post_chat(disk, job_id, "santa", f"The app is live at {url}")
         update_board(disk, job_id, "santa", "done", f"app live at {url}")
         if enable_qa and verify_url and result.app_url and (not mock or qa_runner is not None):
+            heals_before_qa = result.heal_rounds
             app_proc = _run_qa_loop(
                 run,
                 plan,
@@ -2251,6 +2311,8 @@ def run_job(
                 verify_url=verify_url,
                 console=console,
             )
+            if result.heal_rounds != heals_before_qa:  # QA repairs committed new code: re-export what `pull` gets
+                _export_bundle(run, result, when=" after the QA repairs")
         if keep_alive_minutes > 0:
             try:
                 run.santa.set_timeout(keep_alive_minutes * 60)

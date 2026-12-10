@@ -19,6 +19,13 @@ Everything below was read from the installed packages with `inspect` or measured
 - Other `Sandbox` members: `stop(wait=True)`, `delete()`, `pause`, `resume`, `fork`, `checkpoint`, `set_timeout`, `list_ports`, `unexpose_port`, `create_port_token`, `labels`, `id`, `status`.
 - `Disk.list_objects(prefix, *, recursive, ...) -> ListObjectsResult` (not a list: use `.objects`, each with `.key`). `Disk.put_object(key, body, content_type)`, `get_object(key) -> bytes`, `append_object(key, body)` (max 1 MiB per call), `share(key, *, expires_in) -> ShareUrl` (`.url`; signed bearer URL, at most 604800 s).
 
+### Fork, stop and start (read from the archil 0.27.0 source; Elves' fork spawn depends on them)
+
+- `Sandbox.fork(*, name=None, labels=None, wait=True) -> Sandbox`. The request body has only `name`, `labels` and `checkpoint` (`ForkSandboxRequest`), so a fork inherits everything else from its source: image, env, mounts (the per-job `jobs/<id>` subdirectory), `max_ttl_seconds`, `idle_ttl_seconds` and `on_timeout`. Elves passes the full label set (a fork keeps its parent's labels unless `labels` replaces them; `{}` clears them) and calls `set_timeout(elf_ttl)` on each fork, because Santa's TTL covers the whole pipeline.
+- A running source is paused for the snapshot and resumed once the fork is accepted; a stopped source is left stopped. Elves stops Santa once, forks every elf in parallel, then starts Santa again and restarts the dashboard server (stopping kills its processes).
+- `fork_sandbox` is sent with `retry="connect"`: it is never resent once it may have been applied. A timeout can therefore leave a child that exists but was never returned. With `wait=True`, a child that never reaches `running` raises `archil.errors.SandboxStartError`, whose `latest` attribute is the child. Elves tracks `latest` and, before falling back to fresh sandboxes, deletes every sandbox labelled with this run's token except Santa.
+- `start`, `stop`, `pause` and `resume` return a **new** `Sandbox` object. The old handle keeps working for `exec` and `run` (`_moved()` drops its process connection, and the next call reconnects by id), but its `status` is stale. `start`/`stop` are retried on transient errors, so a `start` failure that still surfaces is real: Elves then fails the job (`SantaRestartError`) instead of letting elves work for a Santa that cannot merge.
+
 ## MCP SDK (mcp 2.x)
 
 - `FastMCP` was renamed: `from mcp.server.mcpserver import MCPServer`. `MCPServer("elves").add_tool(fn, name=..., description=...)`, `.run(transport="stdio")`, `await server.list_tools()`.

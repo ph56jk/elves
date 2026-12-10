@@ -1,14 +1,29 @@
 """Import finished job repositories from the shared Archil disk via a git bundle.
 
-A git bundle stores objects and refs only (never hooks or scripts), so cloning it locally preserves Elves'
-laptop security boundary: zero agent code executes on the user's machine.
+A git bundle carries objects and refs only: never hooks, config or scripts. ``pull_job`` keeps it that way on the
+laptop, where the security boundary is "zero agent code executes here":
+
+- git runs with the user's and the system's git configuration switched off (no filter driver such as git-lfs, no
+  fsmonitor, no hooks path, no template hooks, no inherited ``GIT_*`` variables), so a ``.gitattributes`` or
+  ``.lfsconfig`` inside the bundle has nothing to trigger;
+- objects are fsck-checked on the way in, and the tree is inspected before a single file is written: paths that
+  collide on case-insensitive file systems (Windows, macOS) and ``.git`` look-alikes are refused;
+- symlinks are checked out as plain files (they can never point outside the destination) and submodules are never
+  fetched;
+- if anything fails, the destination is left exactly as it was found.
 """
 
 from __future__ import annotations
 
+import os
+import posixpath
+import re
+import shutil
+import stat
 import subprocess
 import tempfile
-from dataclasses import dataclass
+import unicodedata
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -18,10 +33,29 @@ BUNDLE_FILENAME = "repo.bundle"
 # Any sandbox of the job can replace the bundle file, and get_object buffers it in memory: refuse anything bigger.
 MAX_BUNDLE_BYTES = 1024 * 1024 * 1024
 
-
-# The bundle lives outside result/: Santa's sandbox serves result/ on the public live-dashboard port, and the bundle
-# holds the whole repository (with --repo, every branch of a possibly private repository).
+# Not ``result/``: Santa's live dashboard serves that folder on a public port, and the bundle holds the whole history.
 BUNDLE_DIR = "export"
+EXPORT_DIR = BUNDLE_DIR
+
+_JOB_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
+_MAX_SYMLINK_NOTES = 20
+
+# Command-line config wins over everything else git might read; the environment below already drops user and
+# system config, so these also hold on git versions that predate GIT_CONFIG_GLOBAL.
+_HARDENING = (
+    "core.symlinks=false",
+    "core.fsmonitor=false",
+    "core.protectNTFS=true",
+    "core.protectHFS=true",
+    "transfer.fsckObjects=true",
+    "protocol.allow=never",
+    "protocol.file.allow=always",  # the bundle itself is a local file
+    "submodule.recurse=false",
+)
+
+
+class UnsafeBundleError(RuntimeError):
+    """The bundle's tree cannot be checked out safely; the destination was left untouched."""
 
 
 def bundle_key(job_id: str) -> str:
@@ -29,7 +63,7 @@ def bundle_key(job_id: str) -> str:
 
 
 def legacy_bundle_key(job_id: str) -> str:
-    """Where jobs from before the move kept their bundle (inside the publicly served result/ folder)."""
+    """Where jobs from before the move kept their bundle (inside the publicly served ``result/`` folder)."""
     return f"{job_prefix(job_id)}/result/{BUNDLE_FILENAME}"
 
 
@@ -46,54 +80,230 @@ class PullResult:
     commits: int
     branches: list[str]
     graph: str
+    warnings: list[str] = field(default_factory=list)
 
 
-def _git_output(repo: Path, *args: str) -> str:
-    res = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
-    return res.stdout.strip() if res.returncode == 0 else ""
+def validate_job_id(job_id: str) -> str:
+    """Job ids name a disk prefix and the default destination folder: no separators, no ``..``, no leading dash."""
+    if not isinstance(job_id, str) or not _JOB_ID_RE.fullmatch(job_id) or ".." in job_id:
+        raise ValueError(f"Invalid job id {job_id!r}: use the id printed by `elves run` or `elves jobs`.")
+    return job_id
 
 
-def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
-    """Download ``jobs/<job_id>/export/repo.bundle`` and clone it cleanly into ``dest`` (or ``./<job_id>``)."""
-    key = bundle_key(job_id)
-    bundle_bytes = None
-    missing: Exception | None = None
-    for candidate in (key, legacy_bundle_key(job_id)):
+def _is_missing_object(exc: BaseException) -> bool:
+    """True for "no such object" (SDK: ArchilS3Error 404 / NoSuchKey; test fakes: KeyError), not for network errors."""
+    return (
+        isinstance(exc, (KeyError, FileNotFoundError))
+        or getattr(exc, "status", None) == 404
+        or getattr(exc, "code", None) == "NoSuchKey"
+    )
+
+
+def _download_bundle(disk: Any, job_id: str) -> bytes:
+    keys = (bundle_key(job_id), legacy_bundle_key(job_id))
+    for key in keys:
         try:
-            bundle_bytes = read_object(disk, candidate, MAX_BUNDLE_BYTES)
-            break
+            return read_object(disk, key, MAX_BUNDLE_BYTES)
         except ObjectTooLarge as exc:
             raise ValueError(f"The git bundle of job {job_id} is too large to pull: {exc}") from exc
         except Exception as exc:
-            missing = missing or exc
-    if bundle_bytes is None:
-        raise FileNotFoundError(
-            f"No git bundle found for job {job_id} ({key}). Only jobs finished with bundle export can be pulled."
-        ) from missing
+            if not _is_missing_object(exc):
+                raise
+    raise FileNotFoundError(
+        f"No git bundle found for job {job_id} ({keys[0]}). Only jobs that reached the merge step can be pulled."
+    )
 
+
+def _git_env(home: Path) -> dict[str, str]:
+    """The caller's environment without any ``GIT_*`` variable, and with every git config file switched off."""
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    empty_config = home / "gitconfig"
+    empty_config.write_bytes(b"")
+    env.update(
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL=str(empty_config),
+        GIT_ATTR_NOSYSTEM="1",
+        GIT_TERMINAL_PROMPT="0",
+        GIT_NO_REPLACE_OBJECTS="1",
+        HOME=str(home),  # older git reads ~/.gitconfig and $XDG_CONFIG_HOME/git/config instead of GIT_CONFIG_GLOBAL
+        XDG_CONFIG_HOME=str(home),
+    )
+    return env
+
+
+class _Git:
+    def __init__(self, home: Path) -> None:
+        hooks = home / "no-hooks"
+        hooks.mkdir()
+        self.env = _git_env(home)
+        self.config = [arg for item in (*_HARDENING, f"core.hooksPath={hooks}") for arg in ("-c", item)]
+
+    def run(self, *args: str, repo: Path | None = None) -> subprocess.CompletedProcess[str]:
+        where = ["-C", str(repo)] if repo is not None else []
+        return subprocess.run(
+            ["git", *self.config, *where, *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+
+    def output(self, repo: Path, *args: str) -> str:
+        res = self.run(*args, repo=repo)
+        return res.stdout.strip() if res.returncode == 0 else ""
+
+    def must(self, repo: Path | None, *args: str, what: str) -> str:
+        res = self.run(*args, repo=repo)
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout or "").strip()[-600:] or f"exit {res.returncode}"
+            raise RuntimeError(f"{what} failed: {detail}")
+        return res.stdout
+
+
+def _fold(path: str) -> str:
+    """How a case-insensitive file system (NTFS, APFS, HFS+) sees ``path``."""
+    return "/".join(unicodedata.normalize("NFC", part).casefold().rstrip(" .") for part in path.split("/"))
+
+
+def _tree_entries(git: _Git, repo: Path) -> list[tuple[str, str, str]]:
+    """``(mode, object, path)`` for every entry of HEAD's tree."""
+    raw = git.must(repo, "ls-tree", "-r", "-z", "--full-tree", "HEAD", what="git ls-tree")
+    entries = []
+    for record in raw.split("\0"):
+        if not record:
+            continue
+        info, _, path = record.partition("\t")
+        mode, _type, obj = (info.split(" ") + ["", "", ""])[:3]
+        entries.append((mode, obj, path))
+    return entries
+
+
+def _symlink_escapes(link_path: str, target: str) -> bool:
+    if not target or target.startswith(("/", "\\")) or re.match(r"[A-Za-z]:", target):
+        return True
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(link_path), target.replace("\\", "/")))
+    return resolved == ".." or resolved.startswith("../")
+
+
+def inspect_tree(entries: list[tuple[str, str, str]]) -> tuple[list[str], list[str], list[tuple[str, str]]]:
+    """Return ``(problems, warnings, symlinks)`` for a tree; any problem means the tree must not be checked out."""
+    problems: list[str] = []
+    warnings: list[str] = []
+    symlinks: list[tuple[str, str]] = []
+    first_seen: dict[str, str] = {}
+    collisions: dict[str, set[str]] = {}
+    for mode, obj, path in entries:
+        parts = path.split("/")
+        folded_parts = [_fold(part) for part in parts]
+        if (
+            not path
+            or path.startswith("/")
+            or "\\" in path
+            or any(part in ("", ".", "..") for part in parts)
+            or any(part in (".git", "git~1") for part in folded_parts)
+        ):
+            problems.append(f"unsafe path {path!r}")
+            continue
+        for depth in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:depth])
+            seen = first_seen.setdefault(_fold(prefix), prefix)
+            if seen != prefix:
+                collisions.setdefault(_fold(prefix), {seen}).add(prefix)
+        if mode == "120000":
+            symlinks.append((path, obj))
+        elif mode == "160000":
+            warnings.append(f"Submodule {path} was not fetched (pull never fetches submodules).")
+    for group in collisions.values():
+        problems.append("paths that differ only in case or trailing dots: " + ", ".join(sorted(group)))
+    return problems, warnings, symlinks
+
+
+def _describe_symlinks(git: _Git, repo: Path, symlinks: list[tuple[str, str]]) -> str:
+    notes = []
+    for path, obj in symlinks[:_MAX_SYMLINK_NOTES]:
+        target = git.output(repo, "cat-file", "blob", obj)
+        flag = " (points outside the repository)" if _symlink_escapes(path, target) else ""
+        notes.append(f"{path} -> {target}{flag}")
+    more = f", and {len(symlinks) - _MAX_SYMLINK_NOTES} more" if len(symlinks) > _MAX_SYMLINK_NOTES else ""
+    return (
+        f"{len(symlinks)} symlink(s) checked out as plain files holding the link text, so none can reach outside "
+        f"the destination: {'; '.join(notes)}{more}. Review them before running `git config core.symlinks true`."
+    )
+
+
+def _force_remove(func: Any, path: str, _exc: BaseException) -> None:
+    os.chmod(path, stat.S_IWRITE)  # git writes read-only pack files, which Windows refuses to delete
+    func(path)
+
+
+def _discard(target: Path, *, created: bool) -> None:
+    """Undo a failed pull: remove what this pull wrote, never anything that was there before (it was empty)."""
+    if not target.exists():
+        return
+    if created:
+        shutil.rmtree(target, onexc=_force_remove)
+        return
+    for child in target.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child, onexc=_force_remove)
+        else:
+            child.unlink()
+
+
+def _prepare_target(job_id: str, dest: Path | None) -> tuple[Path, bool]:
     target = Path(dest).resolve() if dest is not None else (Path.cwd() / job_id).resolve()
     if target.exists():
         if not target.is_dir() or any(target.iterdir()):
             raise FileExistsError(f"Destination {target} already exists and is not an empty directory.")
+        return target, False
+    return target, True
+
+
+def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
+    """Download the job's git bundle and clone it into ``dest`` (or ``./<job_id>``) without running repository code."""
+    validate_job_id(job_id)
+    if shutil.which("git") is None:
+        raise RuntimeError("git was not found on PATH; `elves pull` needs git to import the bundle.")
+    target, created = _prepare_target(job_id, dest)
+    bundle_bytes = _download_bundle(disk, job_id)
 
     with tempfile.TemporaryDirectory(prefix="elves-pull-") as tmpdir:
-        bundle_file = Path(tmpdir) / BUNDLE_FILENAME
+        work = Path(tmpdir)
+        bundle_file = work / BUNDLE_FILENAME
         bundle_file.write_bytes(bundle_bytes)
-        cloned = subprocess.run(
-            ["git", "clone", "--no-hardlinks", str(bundle_file), str(target)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if cloned.returncode != 0:
-            detail = (cloned.stderr or cloned.stdout or "").strip() or f"exit {cloned.returncode}"
-            raise RuntimeError(f"git clone of bundle failed: {detail}")
+        git = _Git(work)
+        warnings: list[str] = []
+        target.mkdir(parents=True, exist_ok=True)
+        try:
+            # Objects and refs only: no checkout yet, no template hooks.
+            git.must(
+                None, "clone", "--no-checkout", "--template=", "--no-hardlinks", str(bundle_file), str(target),
+                what="git clone of bundle",
+            )
+            has_head = git.run("rev-parse", "--verify", "-q", "HEAD^{commit}", repo=target).returncode == 0
+            if has_head:
+                problems, warnings, symlinks = inspect_tree(_tree_entries(git, target))
+                if problems:
+                    raise UnsafeBundleError(
+                        f"Refusing to check out job {job_id}: " + "; ".join(problems[:10])
+                        + ". Nothing was written."
+                    )
+                if symlinks:
+                    git.must(target, "config", "core.symlinks", "false", what="git config")
+                    warnings.append(_describe_symlinks(git, target, symlinks))
+                git.must(target, "reset", "-q", "--hard", "HEAD", what="git checkout")
+        except BaseException:
+            _discard(target, created=created)
+            raise
 
-    count_text = _git_output(target, "rev-list", "--count", "HEAD")
-    commits = int(count_text) if count_text.isdigit() else 0
-    branches_raw = _git_output(target, "branch", "-a", "--format=%(refname:short)")
-    branches = [line.strip() for line in branches_raw.splitlines() if line.strip()]
-    graph = _git_output(target, "log", "--graph", "--oneline", "--decorate", "--all", "-n", "25")
+        count_text = git.output(target, "rev-list", "--count", "HEAD")
+        commits = int(count_text) if count_text.isdigit() else 0
+        branches_raw = git.output(target, "branch", "-a", "--format=%(refname:short)")
+        branches = [line.strip() for line in branches_raw.splitlines() if line.strip()]
+        graph = git.output(target, "log", "--graph", "--oneline", "--decorate", "--all", "-n", "25")
     return PullResult(
         job_id=job_id,
         dest=target,
@@ -101,4 +311,5 @@ def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
         commits=commits,
         branches=branches,
         graph=graph,
+        warnings=warnings,
     )
