@@ -27,7 +27,7 @@ Expect the real run to take about six minutes, most of it in planning. In the ve
 - [ ] Use a clean browser profile with no personal tabs, bookmarks, extensions, or saved sessions visible.
 - [ ] Increase terminal font size, disable notifications, clear both terminals, and place them side by side before starting.
 - [ ] Start recording before typing `./demo.sh`; keep the command and the Secret Santa task visible long enough to read.
-- [ ] As soon as `>> Live dashboard:` appears, open the URL in the browser. If it is missing (a yellow "live dashboard unavailable" warning), fall back to `uv run elves watch <job>` in a second terminal; `uv run elves jobs` finds the job id.
+- [ ] As soon as `>> Live dashboard:` appears, open the URL in the browser. If it is missing (an orange "live dashboard unavailable" warning), fall back to `uv run elves watch <job>` in a second terminal; `uv run elves jobs` finds the job id.
 - [ ] Let the dashboard show the board changing, at least one concrete tool call, clear @mentions in the chat, and the cost card moving.
 - [ ] Capture Santa merging the branches and the `npm install` / `npm test` integration result.
 - [ ] Capture the whole "Elves run summary" box in the terminal before opening any link. Keep `--keep-alive` above 0 (the demo default is 10 minutes), otherwise the app and dashboard go offline when the run ends.

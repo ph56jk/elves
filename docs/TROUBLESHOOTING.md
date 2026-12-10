@@ -252,7 +252,7 @@ Elves already does this in `expose_port_url()`. If you use the Archil SDK direct
 
   Use the unqualified form carefully: it also deletes sandboxes belonging to other concurrent Elves jobs, including kept-alive Santa sandboxes, so any live demo app stops working.
 
-- Each run's own `finally` block already deletes the job's labelled sandboxes and lists any it could not delete under `remaining_sandboxes` in `jobs/<job>/result/summary.json` (and in a yellow warning in the terminal).
+- Each run's own `finally` block already deletes the job's labelled sandboxes and lists any it could not delete under `remaining_sandboxes` in `jobs/<job>/result/summary.json` (and in an orange warning in the terminal).
 
 An exposed app is temporary demo hosting, not durable hosting. When its sandbox is deleted, the URL stops working even though the report and job objects remain on the disk.
 

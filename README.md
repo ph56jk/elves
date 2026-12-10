@@ -205,15 +205,17 @@ uv run elves run --task-file examples/secret-santa.md --elves 3
 uv run elves run "Build a multi-service workshop dashboard" --team claude:3,codex:3 --allow-contained
 ```
 
-The command prints the job id and live dashboard URL at the start, and ends with a summary box (values illustrative):
+The command prints a numbered header per phase (`2/6 PLAN · 14s`) with short progress lines (plan, each wave, merge and tests, app URL), and ends with a summary box (values illustrative; interactive terminals also get a QR code of the app):
 
 ```text
 ──────────── Elves run summary: 20261210-0844Z-build-a-tiny-secret-santa-web ────────────
- Status     done, tests passed
+ Status     done, tests passed (12 passed, 0 failed, 0 skipped)
+ QA         round 1: 1 finding (@elf-2), repaired by Santa; round 2: passed (6 checks)
  App        https://<app hostname>
  Dashboard  https://<dashboard hostname>/live.html
  Report     https://<seven-day share link>
  Time       6m 20s (380s)
+ Phases     init 9s, plan 1m 41s, spawn 12s, work 3m 02s, integrate 38s, showtime 14s, report 4s
  Cost       ~$0.072 Archil compute estimate (22.8 sandbox-min; keep-alive adds up to ~$0.095)
  Stays up   about 30 min (app and dashboard), then Archil deletes it
 ─────────────────────────────────────────────────────────────────────────────────────────
