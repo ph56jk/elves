@@ -128,7 +128,7 @@ def test_run_job_exports_git_bundle_and_summary_lists_pull_command(monkeypatch):
     assert result.status == "done", result.error
     assert result.bundle_key == bundle_key(result.job_id)
     santa = next(b for b in client.created if b.kwargs["labels"]["agent"] == "santa")
-    assert any("git bundle create /workshop/result/repo.bundle --all" in cmd for cmd in santa.commands)
+    assert any("git bundle create /workshop/export/repo.bundle --all" in cmd for cmd in santa.commands)
     summary = json.loads(disk.store[f"jobs/{result.job_id}/result/summary.json"])
     assert summary["bundle_key"] == bundle_key(result.job_id)
     rows = dict(summary_rows(RunResult(job_id="job-1", status="done", bundle_key="jobs/job-1/result/repo.bundle")))

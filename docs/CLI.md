@@ -85,7 +85,7 @@ Displays the shared-disk object hierarchy for one job (`task.md`, `plan.json`, `
 
 ## `elves pull JOB [DEST]`
 
-Imports the finished repository from the shared disk git bundle (`jobs/<job>/result/repo.bundle`) into `DEST` (or `./<job>`) via `disk.get_object` and `git clone` without executing any agent code locally.
+Imports the finished repository from the shared disk git bundle (`jobs/<job>/export/repo.bundle`, kept outside the `result/` folder the live dashboard serves publicly; jobs from older versions are read from `result/repo.bundle`) into `DEST` (or `./<job>`) via `disk.get_object` and `git clone` without executing any agent code locally.
 
 | Option | Default | Meaning |
 |---|---|---|

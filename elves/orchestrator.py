@@ -79,7 +79,7 @@ from .preflight import (
     claude_notices,
     guard_cleanup_from_ctrl_c,
 )
-from .pull import BUNDLE_FILENAME, bundle_key
+from .pull import bundle_key, bundle_path_in_sandbox
 from .qa import (
     MAX_QA_ROUNDS,
     QA_REPORT_JSON_SCHEMA,
@@ -2161,11 +2161,13 @@ def run_job(
             + (f" (conflicts in {', '.join(result.merge_conflicts)}, repaired)" if result.merge_conflicts else "")
             + f". Tests {'PASSED' if result.tests_passed else 'FAILED'}.",
         )
-        bundle_path = f"{result_dir_in_sandbox(job_id, MOUNT)}/{BUNDLE_FILENAME}"
+        # Not under result/: that folder is served on the public dashboard port while Santa stays alive.
+        bundle_path = bundle_path_in_sandbox(MOUNT)
         try:
             bundle_res = exec_with_retry(
                 run.santa,
-                f"git bundle create {shlex.quote(bundle_path)} --all",
+                f"mkdir -p {shlex.quote(bundle_path.rsplit('/', 1)[0])} "
+                f"&& git bundle create {shlex.quote(bundle_path)} --all",
                 cwd=WORK,
                 timeout_seconds=60,
             )
