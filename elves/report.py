@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any
 
 from .archil_client import redact_secrets
+from .cost import RATES_NOTE, CostEstimate, describe_cost, estimate_cost, format_usd
 from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent, WorkshopPlan
 from .report_styles import ENHANCED_CSS, header_html
 from .workshop import (
@@ -104,8 +105,19 @@ def _arg_preview(ev: LogEvent) -> str:
 CSS = ENHANCED_CSS
 
 
-def render_report_html(data: ReportData) -> str:
+def job_cost(data: ReportData, now_ms: int | None = None) -> CostEstimate | None:
+    """The Archil cost estimate of a job, from the sandbox lifetimes recorded in its metadata."""
+    return estimate_cost(data.meta.sandboxes, now_ms=now_ms) if data.meta else None
+
+
+def cost_note(estimate: CostEstimate) -> str:
+    """Plain-text explanation of a cost estimate, shared by the HTML and Markdown reports."""
+    return f"Archil cost: {describe_cost(estimate)}. {RATES_NOTE}"
+
+
+def render_report_html(data: ReportData, *, now_ms: int | None = None) -> str:
     meta, plan, summary = data.meta, data.plan, data.summary
+    cost = job_cost(data, now_ms)
     agents = sorted(
         {b.agent for b in data.board} | {m.agent for m in data.chat} | set(data.tool_logs)
         | ({t.agent for t in plan.tasks} if plan else set()) | {"santa"}
@@ -133,6 +145,7 @@ def render_report_html(data: ReportData) -> str:
         card("Tests", tests_html),
         card("Merge conflicts", _esc(len(summary.get("merge_conflicts", [])))),
         card("Repair rounds", _esc(summary.get("heal_rounds", 0))),
+        card("Archil cost (est.)", _esc(f"~{format_usd(cost.usd)}") if cost else "-"),
     ]
     if app_url:
         cards.append(card("App", _safe_link(app_url)))
@@ -153,6 +166,8 @@ def render_report_html(data: ReportData) -> str:
             + " &middot; ".join(f"{_esc(k.replace('_s', ''))} {v:.0f}s" for k, v in timings.items())
             + "</p>"
         )
+    if cost:
+        out.append(f'<p class="sub">{_esc(cost_note(cost))}</p>')
 
     out.append("<h2>Board</h2><table><tr><th>Agent</th><th>Status</th><th>Summary</th><th>Owns</th></tr>")
     owns = {t.agent: ", ".join(t.owns) for t in plan.tasks} if plan else {}

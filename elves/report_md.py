@@ -6,12 +6,13 @@ import re
 from datetime import datetime
 from typing import Any
 
+from .cost import RATES_NOTE, describe_cost
 from .models import LogEvent
-from .report import ReportData, public_text
+from .report import ReportData, job_cost, public_text
 
 _NOTABLE_MARKDOWN_TOOLS = {"bash", "write_file", "edit_file", "read_file", "grep"}
 _MAX_TOOL_EVENTS_PER_AGENT = 40
-_INLINE_SPECIALS = re.compile(r"([\\`*\[\]<>&#])")
+_INLINE_SPECIALS = re.compile(r"([\\`*\[\]<>&#~])")  # ~ too: GitHub renders ~text~ as strikethrough
 _UNDERSCORE_EDGE = re.compile(r"(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])")
 _BACKTICK_RUN = re.compile(r"`+")
 
@@ -56,9 +57,10 @@ def _fenced_block(text: str) -> str:
     return f"{fence}\n{text}{ending}{fence}"
 
 
-def render_report_markdown(data: ReportData) -> str:
+def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> str:
     """Render a job report as Markdown using the same data and fallbacks as the HTML report."""
     meta, plan, summary = data.meta, data.plan, data.summary
+    cost = job_cost(data, now_ms)
     commits_by_agent = summary.get("commits_by_agent", {}) or {}
     agents = sorted(
         {b.agent for b in data.board}
@@ -92,12 +94,15 @@ def render_report_markdown(data: ReportData) -> str:
         ["Tests", tests_text],
         ["Merge conflicts", len(summary.get("merge_conflicts", []) or [])],
         ["Repair rounds", summary.get("heal_rounds", 0)],
+        ["Archil cost (estimate)", describe_cost(cost)],
     ]
     if app_url and str(app_url).startswith("http"):
         stats_rows.append(["App URL", app_url])
     lines.extend(["## Stats", ""])
     lines.extend(_table(["Metric", "Value"], stats_rows))
     lines.append("")
+    if cost:
+        lines.extend([_escape_inline(RATES_NOTE), ""])
 
     lines.extend(["## Step timings", ""])
     if timings:
