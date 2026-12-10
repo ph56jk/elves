@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
@@ -107,19 +109,59 @@ _RATE_LIMIT_PHRASES = (
     "quota exhausted",
     "hit your limit",
     "too many requests",
-    "429",
     "credit balance",
     "insufficient credits",
 )
+_HTTP_429_RE = re.compile(r"(?:http|status|code|error)[^\n]{0,16}\b429\b|\b429\s+(?:too many|rate|error)", re.IGNORECASE)
+_HEALTHY_FRAME_TYPES = frozenset({"assistant", "user", "system", "thread.started", "turn.started", "turn.completed"})
+
+
+def _extract_error_text(line: str) -> str | None:
+    """Return error text to scan for rate limits, skipping healthy JSONL telemetry frames."""
+    stripped = line.strip()
+    if not stripped:
+        return None
+    try:
+        obj = json.loads(stripped)
+    except ValueError:
+        return stripped
+    if not isinstance(obj, dict):
+        return stripped
+    frame_type = str(obj.get("type", ""))
+    if frame_type == "result":
+        if obj.get("is_error") is True:
+            return str(obj.get("result") or obj.get("error") or obj.get("message") or "")
+        return None
+    if frame_type == "rate_limit_event":
+        info = obj.get("rate_limit_info") if isinstance(obj.get("rate_limit_info"), dict) else {}
+        if str(info.get("status", "")).lower() == "rejected":
+            return f"rate limit rejected: {json.dumps(info)}"
+        return None
+    if frame_type in _HEALTHY_FRAME_TYPES:
+        return None
+    if frame_type in {"item.started", "item.completed"}:
+        item = obj.get("item") if isinstance(obj.get("item"), dict) else {}
+        if item.get("type") == "error" or item.get("item_type") == "error" or item.get("error"):
+            return str(item.get("message") or item.get("error") or "")
+        return None
+    if frame_type == "error" or obj.get("error"):
+        return str(obj.get("message") or obj.get("error") or stripped)
+    return stripped
 
 
 def detect_rate_limit(output: str, exit_code: int | None = None) -> str | None:
     """Return a concise reason when CLI output clearly indicates a rate, quota, or credit limit."""
-    del exit_code  # the same phrases are significant at any exit code
-    lower = output.lower()
-    for phrase in _RATE_LIMIT_PHRASES:
-        if phrase in lower:
-            return phrase
+    del exit_code
+    for line in output.splitlines():
+        text = _extract_error_text(line)
+        if not text:
+            continue
+        lower = text.lower()
+        for phrase in _RATE_LIMIT_PHRASES:
+            if phrase in lower:
+                return phrase
+        if _HTTP_429_RE.search(text):
+            return "http 429"
     return None
 
 

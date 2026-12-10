@@ -341,7 +341,7 @@ def render_report_html(data: ReportData) -> str:
     tests_html = (
         '<span class="pass">PASS</span>' if tests else '<span class="fail">FAIL</span>' if tests is False else "-"
     )
-    elves = len([a for a in agents if a != "santa"])
+    elves = len([a for a in agents if a not in {"santa", "qa-elf"}])
     duration = summary.get("duration_seconds")
     if duration is None and meta:
         duration = meta.duration_seconds

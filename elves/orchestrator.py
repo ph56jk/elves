@@ -629,6 +629,7 @@ def _build_task_spec(
 
 def _merge_intermediate_branches(
     run: _Run,
+    result: RunResult,
     main_branch: str,
     branches: list[tuple[str, str, str]],
     already_merged: set[str],
@@ -641,6 +642,12 @@ def _merge_intermediate_branches(
         branch_ref = f"origin/{branch}"
         if not _remote_branch_exists(run.santa, branch):
             raise OrchestratorError(f"{slot} did not push {branch_ref}; nothing to merge")
+        commits = _git_commits(run.santa, f"HEAD..{shlex.quote(branch_ref)}")
+        if commits:
+            existing = result.commits_by_agent.setdefault(slot, [])
+            for commit in commits:
+                if commit not in existing:
+                    existing.append(commit)
         message = f"Merge {branch} ({task_id})"
         merged = exec_with_retry(
             run.santa,
@@ -658,6 +665,12 @@ def _merge_intermediate_branches(
         )
         if clean.exit_code != 0 or ancestor.exit_code != 0:
             raise OrchestratorError(f"merge of {branch} did not leave a clean ancestry-verified main branch")
+        merge_commits = _git_commits(run.santa, "HEAD~1..HEAD")
+        if merge_commits:
+            santa_commits = result.commits_by_agent.setdefault("santa", [])
+            for commit in merge_commits:
+                if commit not in santa_commits:
+                    santa_commits.append(commit)
         already_merged.add(branch)
         merged_any = True
     if not merged_any:
@@ -854,7 +867,7 @@ def _execute_task_waves(
             for dependency in task_by_id[task_id].depends_on
         )
         if wave_completed and queue.pending and feeds_pending:
-            pushed_sha = _merge_intermediate_branches(run, main_branch, wave_completed, premerged)
+            pushed_sha = _merge_intermediate_branches(run, result, main_branch, wave_completed, premerged)
             if pushed_sha:
                 expected_main_sha = pushed_sha
 

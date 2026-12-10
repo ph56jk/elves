@@ -361,3 +361,12 @@ def test_contained_notice_renders_clean_and_dirty_post_run_dir_checks():
     assert "&lt;b&gt;bad.txt&lt;/b&gt;" in dirty_html
     assert secret not in dirty_html
     assert "[REDACTED]" in dirty_html
+
+
+def test_qa_elf_in_chat_is_excluded_from_elves_worker_count():
+    report = data()
+    report.chat = list(report.chat) + [
+        ChatMessage(ts_ms=1_700_000_002_000, agent="qa-elf", message="QA round 1 passed")
+    ]
+    html = render_report_html(report)
+    assert '<div class="k">Elves</div><div class="v">2</div>' in html

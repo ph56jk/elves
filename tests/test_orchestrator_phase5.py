@@ -258,3 +258,55 @@ def test_prepare_slot_for_branch_clears_git_df_ref_conflict(tmp_path):
     git("add", "core.js", cwd=work)
     git("commit", "-q", "-m", "feat: core lib", cwd=work)
     git("push", "-q", "origin", "elf-1/core-lib", cwd=work)
+
+
+def test_merge_intermediate_branches_records_elf_and_santa_commits(tmp_path):
+    bare = tmp_path / "repo.git"
+    santa_work = tmp_path / "santa"
+    elf_work = tmp_path / "elf"
+
+    def git(*args, cwd):
+        return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)
+
+    git("init", "--bare", "-b", "main", str(bare), cwd=tmp_path)
+    git("clone", "-q", str(bare), str(santa_work), cwd=tmp_path)
+    git("config", "user.name", "santa", cwd=santa_work)
+    git("config", "user.email", "santa@elves.local", cwd=santa_work)
+    (santa_work / "CONTRACT.md").write_text("# Contract\n", encoding="utf-8")
+    git("add", "CONTRACT.md", cwd=santa_work)
+    git("commit", "-q", "-m", "chore: contract", cwd=santa_work)
+    git("push", "-q", "origin", "main", cwd=santa_work)
+
+    git("clone", "-q", str(bare), str(elf_work), cwd=tmp_path)
+    git("config", "user.name", "elf-2", cwd=elf_work)
+    git("config", "user.email", "elf-2@elves.local", cwd=elf_work)
+    git("checkout", "-q", "-b", "elf-2/store", cwd=elf_work)
+    (elf_work / "store.js").write_text("exports.ok = true;\n", encoding="utf-8")
+    git("add", "store.js", cwd=elf_work)
+    git("commit", "-q", "-m", "feat: add store", cwd=elf_work)
+    git("push", "-q", "origin", "elf-2/store", cwd=elf_work)
+
+    git("fetch", "-q", "--prune", "origin", cwd=santa_work)
+
+    class SantaSandbox:
+        def exec(self, command, cwd=None, **kwargs):
+            del kwargs
+            real_cwd = santa_work if cwd == orchestrator.WORK else tmp_path
+            proc = subprocess.run(["bash", "-lc", command], cwd=real_cwd, capture_output=True, text=True)
+            return SimpleNamespace(exit_code=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
+
+    fake_run = SimpleNamespace(santa=SantaSandbox())
+    result = orchestrator.RunResult(job_id="j1", status="running")
+    premerged: set[str] = set()
+    sha = orchestrator._merge_intermediate_branches(
+        fake_run,
+        result,
+        "main",
+        [("elf-2", "elf-2/store", "store")],
+        premerged,
+    )
+
+    assert len(sha) >= 7
+    assert "elf-2/store" in premerged
+    assert any("feat: add store" in msg for msg in result.commits_by_agent.get("elf-2", []))
+    assert any("Merge elf-2/store (store)" in msg for msg in result.commits_by_agent.get("santa", []))

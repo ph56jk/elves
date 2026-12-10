@@ -394,3 +394,24 @@ def test_update_env_disk_id_never_writes_through_a_preexisting_tmp_symlink(tmp_p
         pass  # refusing the pre-existing temporary path is also safe
 
     assert victim.read_bytes() == b"keep me\n"
+
+
+def test_healthy_stream_json_with_429_numbers_is_not_flagged_rate_limited(tmp_path):
+    script = (
+        "import json\n"
+        "print(json.dumps({'type': 'rate_limit_event', 'rate_limit_info': {'status': 'allowed'}}))\n"
+        "print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'uuid': 'u-429', 'output_tokens': 429}))\n"
+    )
+    spec = BrainSpec(
+        agent="elf-1",
+        command=[sys.executable, "-c", script],
+        cwd=str(tmp_path),
+        timeout_seconds=5,
+        env={},
+    )
+
+    result = run_brain(spec, MemDisk(), "clean-429-job")
+
+    assert result.exit_code == 0
+    assert result.rate_limited is False
+    assert result.ok is True

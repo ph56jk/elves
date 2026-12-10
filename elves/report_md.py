@@ -84,7 +84,7 @@ def render_report_markdown(data: ReportData) -> str:
     )
     tests = summary.get("tests_passed", meta.tests_passed if meta else None)
     tests_text = "PASS" if tests else "FAIL" if tests is False else "-"
-    elves = len([a for a in agents if a != "santa"])
+    elves = len([a for a in agents if a not in {"santa", "qa-elf"}])
     duration = summary.get("duration_seconds") or (meta.duration_seconds if meta else None)
     app_url = summary.get("app_url") or (meta.app_url if meta else None)
     status = summary.get("status") or (meta.status if meta else "unknown")

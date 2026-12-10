@@ -395,3 +395,29 @@ def test_devin_and_pi_generic_event_parsing_and_text_fallback():
         text = adapter.parse_event("plain output")[0]
         assert text.kind == "text"
         assert text.text == "plain output"
+
+
+def test_detect_rate_limit_ignores_healthy_stream_frames_with_429_numbers():
+    healthy = "\n".join(
+        [
+            json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}}),
+            json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "port 4290"}]}}),
+            json.dumps(
+                {
+                    "type": "result",
+                    "subtype": "success",
+                    "is_error": False,
+                    "uuid": "abc-429-def",
+                    "usage": {"output_tokens": 429},
+                    "result": "done",
+                }
+            ),
+        ]
+    )
+    assert detect_rate_limit(healthy, 0) is None
+    assert detect_rate_limit("built 429 items cleanly", 0) is None
+
+    rejected = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 999}})
+    assert detect_rate_limit(rejected, 1) is not None
+    assert detect_rate_limit(json.dumps({"type": "result", "is_error": True, "result": "HTTP 429 error"}), 1) is not None
+    assert detect_rate_limit("Error 429: usage limit reached", 1) is not None

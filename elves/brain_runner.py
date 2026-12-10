@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .archil_client import redact_secrets
+from .brains.base import _extract_error_text
 from .models import LogEvent
 from .workshop import append_log_event
 
@@ -142,23 +143,32 @@ def _stop(proc: subprocess.Popen) -> None:
         proc.wait()
 
 
+_HTTP_429_REASON_RE = re.compile(
+    r"(?:http|status|code|error)[^\n]{0,16}\b429\b|\b429\s+(?:too many|rate|error)", re.IGNORECASE
+)
+
+
 def _default_rate_limit_reason(text: str, exit_code: int | None) -> str | None:
     """Return the first output line that looks like provider quota or rate limiting."""
+    del exit_code
     for line in text.splitlines():
-        lowered = line.lower()
+        candidate = _extract_error_text(line)
+        if not candidate:
+            continue
+        lowered = candidate.lower()
         normalized = lowered.replace("-", " ").replace("_", " ")
         quota_problem = "quota" in normalized and any(
             term in normalized for term in ("exceed", "exhaust", "insufficient", "limit", "out of")
         )
         if (
-            re.search(r"\b429\b", lowered)
+            _HTTP_429_REASON_RE.search(candidate)
             or "rate limit" in normalized
             or "ratelimit" in lowered
             or "too many requests" in normalized
             or "usage limit" in normalized
             or quota_problem
         ):
-            return line.strip()[:300]
+            return candidate.strip()[:300]
     return None
 
 
