@@ -1,0 +1,9 @@
+# Check out text files with LF on every platform, even where Git for Windows sets core.autocrlf=true:
+# CR characters break shell scripts (demo.sh, scripts/*.sh) and byte-exact tests on Windows.
+* text=auto eol=lf
+
+# Binary assets: never convert.
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
