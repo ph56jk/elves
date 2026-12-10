@@ -44,7 +44,6 @@ class CodexAdapter(BrainAdapter):
         "view_image",
         "plugins",
         "hooks",
-        "code_mode_host",
     )
 
     def env_allowlist(self, base: dict[str, str] | None = None) -> dict[str, str]:
