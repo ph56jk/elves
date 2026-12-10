@@ -79,7 +79,7 @@ from .preflight import (
     claude_notices,
     guard_cleanup_from_ctrl_c,
 )
-from .pull import BUNDLE_FILENAME, bundle_key
+from .pull import bundle_key, bundle_path_in_sandbox
 from .qa import (
     MAX_QA_ROUNDS,
     QA_REPORT_JSON_SCHEMA,
@@ -99,6 +99,7 @@ from .santa import (  # noqa: F401
     run_claude_json,
 )
 from .scheduler import TaskQueue, next_branch_name
+from .term import safe_text
 from .workshop import (
     post_chat,
     read_result,
@@ -196,12 +197,19 @@ def _sh(sandbox: Any, command: str, *, cwd: str | None = None, timeout: int = 12
     return res.stdout
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The app is agent-written: a redirect must not send the laptop's request to localhost or the LAN."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None  # urllib then raises HTTPError with the 3xx code: the app answered, which is all we check
+
+
 def http_check(url: str, tries: int = 6, delay: float = 2.0, expect: str | None = None) -> tuple[int | None, str]:
-    """GET ``url`` with retries; returns ``(status, body_or_error)``."""
+    """GET ``url`` with retries, never following redirects; returns ``(status, body_or_error)``."""
     last = ""
     for _ in range(tries):
         try:
-            with urllib.request.urlopen(url, timeout=15) as resp:
+            with urllib.request.build_opener(_NoRedirect).open(url, timeout=15) as resp:
                 body = resp.read(4000).decode("utf-8", "replace")
                 if expect is None or expect in body:
                     return resp.status, body
@@ -466,7 +474,10 @@ def _verify_contained_empty_dirs(
         slot = target["agent"]
         brain_kind = target["brain"]
         cwd_path = Path(target["cwd"])
-        entries = sorted(entry.name for entry in cwd_path.iterdir()) if cwd_path.is_dir() else []
+        if cwd_path.is_dir() and not cwd_path.is_symlink():
+            entries = sorted(entry.name for entry in cwd_path.iterdir())
+        else:  # removed or swapped for a file/link: that is a host write too, never a clean run
+            entries = ["<working directory missing or replaced>"]
         checks.append(
             {
                 "agent": slot,
@@ -481,7 +492,7 @@ def _verify_contained_empty_dirs(
                 f"empty working directory contains {len(entries)} unexpected item(s): "
                 + ", ".join(entries[:10])
             )
-            run.console.print(f"[red]{warning}[/red]")
+            run.console.print(safe_text(warning, style="red"), soft_wrap=True)  # file names the brain created
             try:
                 post_chat(run.disk, run.job_id, "santa", f"WARNING: {warning}")
             except Exception:
@@ -629,6 +640,22 @@ def _supports_fork_spawn(sandbox: Any) -> bool:
     return all(callable(getattr(sandbox, attr, None)) for attr in ("fork", "stop", "start"))
 
 
+def _bound_fork_lifetime(box: Any, slot: str, elf_ttl: int) -> None:
+    """Give a forked elf an elf's TTL and make sure Archil deletes it when that TTL ends, or refuse the fork.
+
+    ``fork()`` takes no TTL or ``on_timeout``: the child starts from Santa's settings, and Santa's TTL covers the whole
+    pipeline plus ``--keep-alive`` (hours). That TTL is the backstop when the CLI dies, so a failed ``set_timeout`` or
+    a fork that would be paused rather than deleted must not go unnoticed: raising makes ``run_job`` delete the forks
+    and create fresh elf sandboxes, which always get ``on_timeout="delete"``.
+    """
+    box.set_timeout(elf_ttl)
+    action = getattr(box, "on_timeout", None)
+    if isinstance(action, str) and action != "delete":
+        raise OrchestratorError(
+            f"{slot}: the forked sandbox has on_timeout={action!r}; Elves needs 'delete' so a leaked fork ends with its TTL"
+        )
+
+
 def _fork_one_elf(run: _Run, slot: str, elf_ttl: int) -> None:
     if run.cancel.is_set():
         return
@@ -643,11 +670,7 @@ def _fork_one_elf(run: _Run, slot: str, elf_ttl: int) -> None:
         return
     if getattr(box, "status", "running") == "stopped" and callable(getattr(box, "start", None)):
         box.start(wait=True)
-    if callable(getattr(box, "set_timeout", None)):
-        try:
-            box.set_timeout(elf_ttl)
-        except Exception:
-            pass
+    _bound_fork_lifetime(box, slot, elf_ttl)
     _sh(
         box,
         "git config --global --add safe.directory '*' "
@@ -1610,7 +1633,14 @@ def _run_qa_loop(
             )
             attributed = attribute_findings(report, plan)
         except Exception as exc:
-            console.print(f"[yellow]QA round {round_num} could not produce a report: {type(exc).__name__}: {exc}[/yellow]")
+            # QA output is shaped by the agent-built app: print it literally (no markup, no escape sequences).
+            console.print(
+                safe_text(
+                    f"QA round {round_num} could not produce a report: {type(exc).__name__}: {redact_secrets(str(exc))}",
+                    style="yellow",
+                ),
+                soft_wrap=True,
+            )
             break
 
         post_chat(run.disk, run.job_id, "qa-elf", format_qa_chat_message(attributed, round_num))
@@ -1671,7 +1701,7 @@ def _run_qa_loop(
                 effort=getattr(run.settings, "elves_santa_effort", None),
             )
             if not repair.ok:
-                console.print(f"[yellow]QA repair failed: {repair.error}[/yellow]")
+                console.print(safe_text(f"QA repair failed: {repair.error}", style="yellow"), soft_wrap=True)
                 break
             install = exec_with_retry(run.santa, plan.integration.install, cwd=WORK, timeout_seconds=300)
             tested = (
@@ -1708,12 +1738,18 @@ def _run_qa_loop(
                 status, body = http_check(url, tries=2, delay=0.5)
                 reachable = status is not None
                 if not reachable:
-                    console.print(f"[yellow]repaired app URL is not reachable: {body}[/yellow]")
+                    console.print(
+                        safe_text(f"repaired app URL is not reachable: {redact_secrets(body)}", style="yellow"),
+                        soft_wrap=True,
+                    )
             if reachable:
                 for finding in entry["findings"]:
                     finding["repaired"] = True
         except Exception as exc:
-            console.print(f"[yellow]QA repair round failed cleanly: {type(exc).__name__}: {exc}[/yellow]")
+            console.print(
+                safe_text(f"QA repair round failed cleanly: {type(exc).__name__}: {redact_secrets(str(exc))}", style="yellow"),
+                soft_wrap=True,
+            )
             break
     return app_proc
 
@@ -2077,7 +2113,7 @@ def run_job(
                 if isinstance(exc, KeyboardInterrupt) or run.cancel.is_set():
                     raise
                 console.print(
-                    Text(
+                    safe_text(
                         f"Fork spawn unavailable ({type(exc).__name__}: {redact_secrets(str(exc))[:160]}); "
                         "falling back to fresh sandboxes.",
                         style="yellow",
@@ -2161,11 +2197,13 @@ def run_job(
             + (f" (conflicts in {', '.join(result.merge_conflicts)}, repaired)" if result.merge_conflicts else "")
             + f". Tests {'PASSED' if result.tests_passed else 'FAILED'}.",
         )
-        bundle_path = f"{result_dir_in_sandbox(job_id, MOUNT)}/{BUNDLE_FILENAME}"
+        # Not under result/: that folder is served on the public dashboard port while Santa stays alive.
+        bundle_path = bundle_path_in_sandbox(MOUNT)
         try:
             bundle_res = exec_with_retry(
                 run.santa,
-                f"git bundle create {shlex.quote(bundle_path)} --all",
+                f"mkdir -p {shlex.quote(bundle_path.rsplit('/', 1)[0])} "
+                f"&& git bundle create {shlex.quote(bundle_path)} --all",
                 cwd=WORK,
                 timeout_seconds=60,
             )
@@ -2173,10 +2211,10 @@ def run_job(
                 result.bundle_key = bundle_key(job_id)
             else:
                 detail = redact_secrets((bundle_res.stderr or bundle_res.stdout or "").strip())[:200]
-                console.print(Text(f"Could not export git bundle ({detail}); continuing.", style="yellow"), soft_wrap=True)
+                console.print(safe_text(f"Could not export git bundle ({detail}); continuing.", style="yellow"), soft_wrap=True)
         except Exception as exc:
             console.print(
-                Text(f"Could not export git bundle ({type(exc).__name__}: {exc}); continuing.", style="yellow"),
+                safe_text(f"Could not export git bundle ({type(exc).__name__}: {exc}); continuing.", style="yellow"),
                 soft_wrap=True,
             )
         lap("integrate_s")
@@ -2246,9 +2284,9 @@ def run_job(
         result.status = "failed"
         result.error = redact_secrets(f"{type(exc).__name__}: {exc}")
         message, hint = format_friendly_error(exc)
-        console.print(Text(f"Job {job_id} failed. {message}", style="red"), soft_wrap=True)
+        console.print(safe_text(f"Job {job_id} failed. {message}", style="red"), soft_wrap=True)  # may quote agent output
         if hint:
-            console.print(Text(f"Hint: {hint}", style="yellow"), soft_wrap=True)
+            console.print(safe_text(f"Hint: {hint}", style="yellow"), soft_wrap=True)
         return result
     finally:
         run.cancel.set()

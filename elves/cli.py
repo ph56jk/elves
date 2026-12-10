@@ -20,6 +20,7 @@ from .config import (
     require_archil_key,
     require_disk_id,
 )
+from .term import safe_text, terminal_safe
 
 app = typer.Typer(name="elves", no_args_is_help=True, help="Santa's workshop for coding agents.")
 console = Console()
@@ -40,7 +41,7 @@ def main(
 
 
 def _fail(message: str, *, soft_wrap: bool = False) -> None:
-    err.print(Text(message, style="red"), soft_wrap=soft_wrap)
+    err.print(safe_text(message, style="red"), soft_wrap=soft_wrap)
     raise typer.Exit(1)
 
 
@@ -301,8 +302,13 @@ def jobs(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
     table = Table("Job", "Status", "Mode", "Task", "App", "Report")
     table.columns[0].no_wrap = True
     for j in found:
-        table.add_row(
-            j.job_id, j.status, j.mode, Text(j.task[:40]), Text((j.app_url or "-")[:36]), "yes" if j.report_url else "-"
+        table.add_row(  # meta.json is writable from every sandbox of the job: print it literally
+            safe_text(j.job_id),
+            safe_text(j.status),
+            safe_text(j.mode),
+            safe_text(j.task[:40]),
+            safe_text((j.app_url or "-")[:36]),
+            "yes" if j.report_url else "-",
         )
     console.print(table if found else "No jobs yet.")
 
@@ -364,7 +370,7 @@ def report(
     try:
         disk = open_workshop_disk(_checked_settings(env_file))
         if markdown:
-            console.out(render_report_markdown(collect_report_data(disk, job)), end="", highlight=False)
+            console.out(terminal_safe(render_report_markdown(collect_report_data(disk, job))), end="", highlight=False)
             return
         url = publish_report(disk, job)
     except ConfigError as exc:
@@ -395,17 +401,18 @@ def pull(
         _fail_friendly(exc, "Could not pull the job repository")
         return
     console.print(
-        Text(
+        safe_text(
             f"Pulled job {pulled.job_id} -> {pulled.dest} ({pulled.commits} commit(s), "
             f"{len(pulled.branches)} branch(es), {pulled.bundle_bytes} bytes).",
             style="bold green",
         ),
         soft_wrap=True,
     )
+    # Branch names and commit subjects were written by agents: strip terminal control sequences (OSC 52 etc.).
     if pulled.branches:
-        console.print(Text("Branches: " + ", ".join(pulled.branches)), soft_wrap=True)
+        console.print(safe_text("Branches: " + ", ".join(pulled.branches)), soft_wrap=True)
     if pulled.graph:
-        console.print(Text(pulled.graph), soft_wrap=False)
+        console.print(safe_text(pulled.graph), soft_wrap=False)
     console.print(
         Text("Security: zero agent code was executed locally; imported from Archil disk git bundle.", style="dim"),
         soft_wrap=True,
@@ -467,4 +474,4 @@ def disk(
     except Exception as exc:
         _fail_friendly(exc, "Could not inspect workshop disk")
         return
-    console.print(Text(tree), soft_wrap=False)
+    console.print(safe_text(tree), soft_wrap=False)  # object keys are file names agents chose

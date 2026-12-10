@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .archil_client import exec_with_retry, redact_secrets
+from .workshop import MAX_CHAT_MESSAGES, MAX_MESSAGE_BYTES, listed_size, read_object
 
 log = logging.getLogger("elves.bridge")
 
@@ -557,20 +558,23 @@ class BridgeCore:
     def _chat_rows(self, after_ms: int, *, include_lag: bool = True) -> list[tuple[int, str, str, bool]]:
         """``(ts, author, line, mentions_me)`` for new chat messages, oldest first."""
         listing = self.disk.list_objects(self._key("chat") + "/", recursive=True)
-        entries: list[tuple[int, str]] = []
+        entries: list[tuple[int, str, int | None]] = []
         for obj in listing.objects:
             m = re.match(r"^(\d+)-.+\.json$", obj.key.rsplit("/", 1)[-1])
             if not m:
                 continue
             ts = int(m.group(1))
             if ts > after_ms or (include_lag and ts > after_ms - CHAT_LAG_MS and obj.key not in self._seen_chat):
-                entries.append((ts, obj.key))
-        entries.sort()
-        self._seen_chat.update(key for _, key in entries)
+                entries.append((ts, obj.key, listed_size(obj)))
+        # Any sandbox can write chat files: read only the newest few, each one size-checked before it is downloaded.
+        entries = sorted(entries, key=lambda entry: entry[:2])[-MAX_CHAT_MESSAGES:]
+        self._seen_chat.update(key for _, key, _ in entries)
         rows = []
-        for ts, key in entries:
+        for ts, key, size in entries:
             try:
-                data = json.loads(self.disk.get_object(key).decode("utf-8"))
+                data = json.loads(read_object(self.disk, key, MAX_MESSAGE_BYTES, size=size).decode("utf-8"))
+                if not isinstance(data, dict):
+                    raise ValueError("not a chat message object")
             except Exception as exc:
                 rows.append((ts, "?", f"[{ts}] (unreadable message: {exc})", False))
                 continue

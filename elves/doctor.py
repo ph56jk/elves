@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from rich.table import Table
+from rich.text import Text
 
 from .archil_client import (
     cleanup_job_sandboxes,
@@ -29,6 +30,7 @@ from .brain_runner import BrainRunResult, BrainSpec, run_brain
 from .brains import get_adapter, list_enabled_adapters
 from .brains.base import BrainAdapter
 from .config import Settings
+from .term import safe_text
 from .workshop import write_task
 
 ELVES_MCP_TOOLS = frozenset(
@@ -553,8 +555,9 @@ def run_doctor(
     return DoctorReport(offline=offline, results=results, preflight=preflight_data)
 
 
-def _redacted_text(value: Any) -> str:
-    return redact_secrets(str(value))
+def _redacted_text(value: Any) -> Text:
+    """A table cell printed literally: details carry brain output, which must not be parsed as markup or escapes."""
+    return safe_text(redact_secrets(str(value)))
 
 
 def format_doctor_table(report: DoctorReport) -> Table:

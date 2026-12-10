@@ -12,13 +12,30 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .workshop import job_prefix
+from .workshop import ObjectTooLarge, job_prefix, read_object
 
 BUNDLE_FILENAME = "repo.bundle"
+# Any sandbox of the job can replace the bundle file, and get_object buffers it in memory: refuse anything bigger.
+MAX_BUNDLE_BYTES = 1024 * 1024 * 1024
+
+
+# The bundle lives outside result/: Santa's sandbox serves result/ on the public live-dashboard port, and the bundle
+# holds the whole repository (with --repo, every branch of a possibly private repository).
+BUNDLE_DIR = "export"
 
 
 def bundle_key(job_id: str) -> str:
+    return f"{job_prefix(job_id)}/{BUNDLE_DIR}/{BUNDLE_FILENAME}"
+
+
+def legacy_bundle_key(job_id: str) -> str:
+    """Where jobs from before the move kept their bundle (inside the publicly served result/ folder)."""
     return f"{job_prefix(job_id)}/result/{BUNDLE_FILENAME}"
+
+
+def bundle_path_in_sandbox(mount: str = "/workshop") -> str:
+    """The bundle path inside a sandbox that mounts ``jobs/<job_id>`` at ``mount`` (not under the served result/)."""
+    return f"{mount.rstrip('/')}/{BUNDLE_DIR}/{BUNDLE_FILENAME}"
 
 
 @dataclass
@@ -37,14 +54,22 @@ def _git_output(repo: Path, *args: str) -> str:
 
 
 def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
-    """Download ``jobs/<job_id>/result/repo.bundle`` and clone it cleanly into ``dest`` (or ``./<job_id>``)."""
+    """Download ``jobs/<job_id>/export/repo.bundle`` and clone it cleanly into ``dest`` (or ``./<job_id>``)."""
     key = bundle_key(job_id)
-    try:
-        bundle_bytes = bytes(disk.get_object(key))
-    except Exception as exc:
+    bundle_bytes = None
+    missing: Exception | None = None
+    for candidate in (key, legacy_bundle_key(job_id)):
+        try:
+            bundle_bytes = read_object(disk, candidate, MAX_BUNDLE_BYTES)
+            break
+        except ObjectTooLarge as exc:
+            raise ValueError(f"The git bundle of job {job_id} is too large to pull: {exc}") from exc
+        except Exception as exc:
+            missing = missing or exc
+    if bundle_bytes is None:
         raise FileNotFoundError(
             f"No git bundle found for job {job_id} ({key}). Only jobs finished with bundle export can be pulled."
-        ) from exc
+        ) from missing
 
     target = Path(dest).resolve() if dest is not None else (Path.cwd() / job_id).resolve()
     if target.exists():
