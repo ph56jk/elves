@@ -11,7 +11,13 @@ from typing import Any, Callable
 
 from pydantic import ValidationError
 
-from .brain_runner import BrainRunResult, BrainSpec, build_claude_brain_cmd, clean_claude_env, run_brain
+from .brain_runner import (
+    BrainRunResult,
+    BrainSpec,
+    build_claude_brain_cmd,
+    clean_claude_env,
+    run_brain,
+)
 from .models import WorkshopPlan
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
@@ -75,12 +81,24 @@ def _loads_loose(text: str) -> Any:
             return json.loads(fenced.group(1))
         except ValueError:
             pass
-    first, last = text.find("{"), text.rfind("}")
-    if first != -1 and last > first:
+    decoder = json.JSONDecoder()
+    objects: list[dict[str, Any]] = []
+    preferred: list[dict[str, Any]] = []
+    for index, char in enumerate(text):
+        if char != "{":
+            continue
         try:
-            return json.loads(text[first : last + 1])
+            value, _ = decoder.raw_decode(text, index)
         except ValueError:
-            pass
+            continue
+        if isinstance(value, dict):
+            objects.append(value)
+            if any(key in value for key in ("structured_output", "result", "tasks")):
+                preferred.append(value)
+    if preferred:
+        return preferred[-1]
+    if objects:
+        return objects[-1]
     raise PlanningError(f"Santa's answer is not valid JSON: {text[:200]!r}")
 
 
@@ -108,9 +126,10 @@ def extract_structured_json(raw_stdout: str) -> dict[str, Any]:
 
 def _norm_path(path: str) -> str:
     p = path.strip().replace("\\", "/")
-    while p.startswith("./"):
-        p = p[2:]
-    return p.rstrip("/")
+    rooted = p.startswith("/")
+    parts = [part for part in p.split("/") if part not in ("", ".")]
+    normalized = "/".join(parts)
+    return f"/{normalized}" if rooted else normalized
 
 
 def _looks_like_root_node_package(plan: WorkshopPlan, owned: list[tuple[str, str]]) -> bool:
@@ -187,12 +206,21 @@ def validate_plan(plan: WorkshopPlan, elves_count: int, *, require_package_json:
 Runner = Callable[[str, str, str, int], str]
 
 
-def run_claude_json(prompt: str, schema_json: str, model: str, timeout_seconds: int) -> str:
+def run_claude_json(
+    prompt: str,
+    schema_json: str,
+    model: str,
+    timeout_seconds: int,
+    *,
+    effort: str | None = None,
+) -> str:
     """One non-interactive Claude Code call with a JSON schema and no tools. Never uses ``--bare``."""
     cmd = [
         "claude", "-p", prompt, "--tools", "", "--output-format", "json",
         "--json-schema", schema_json, "--model", model,
     ]
+    if effort:
+        cmd += ["--effort", effort]
     try:
         done = subprocess.run(
             cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout_seconds, env=clean_claude_env()
@@ -212,9 +240,9 @@ def plan_with_santa(
     *,
     runner: Runner | None = None,
     timeout_seconds: int = 600,
+    effort: str | None = None,
 ) -> WorkshopPlan:
     """Ask Santa for a plan; if it is invalid, ask once more with the problems listed."""
-    runner = runner or run_claude_json
     names = ", ".join(f"elf-{i}" for i in range(1, elves_count + 1))
     base = render_prompt("santa_plan.md", task=task, repo_tree=repo_tree, elves_count=elves_count, elf_names=names)
     schema = json.dumps(PLAN_JSON_SCHEMA)
@@ -222,7 +250,11 @@ def plan_with_santa(
     problems: list[str] = []
     for attempt in range(2):
         try:
-            data = extract_structured_json(runner(prompt, schema, model, timeout_seconds))
+            if runner is None:
+                raw = run_claude_json(prompt, schema, model, timeout_seconds, effort=effort)
+            else:
+                raw = runner(prompt, schema, model, timeout_seconds)
+            data = extract_structured_json(raw)
             plan = WorkshopPlan.model_validate(data)
             problems = validate_plan(plan, elves_count, require_package_json=True)
         except (PlanningError, ValidationError) as exc:
@@ -248,11 +280,15 @@ def heal_with_santa(
     cwd: str,
     timeout_seconds: int = 600,
     cancel_event: threading.Event | None = None,
+    effort: str | None = None,
 ) -> BrainRunResult:
     """Run Santa's real brain (bridge pointed at Santa's sandbox) to repair a merge or failing tests."""
+    command = build_claude_brain_cmd(prompt, mcp_config, model)
+    if effort and "--effort" not in command:
+        command += ["--effort", effort]
     spec = BrainSpec(
         agent="santa",
-        command=build_claude_brain_cmd(prompt, mcp_config, model),
+        command=command,
         cwd=cwd,
         timeout_seconds=timeout_seconds,
         env=clean_claude_env(),

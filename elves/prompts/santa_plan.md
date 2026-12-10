@@ -15,8 +15,9 @@ sandbox and on its own git branch, and you merge their branches afterwards.
 Return one JSON object that follows the provided schema:
 
 - `summary`: one or two sentences describing the plan.
-- `contract`: the full text of CONTRACT.md (Markdown). It is the single source of truth every elf reads, so it must be
-  concrete enough for the pieces to fit together without any further talking:
+- `contract`: the full text of CONTRACT.md (Markdown). It is the single source of truth every elf reads. Keep it
+  crisp, concise, and concrete -- exact routes, JSON shapes, exports, DOM ids, and commands; avoid bloated prose --
+  so the pieces fit together and planning finishes faster:
   - every HTTP route with method, path, request JSON, response JSON and status codes (use real example payloads);
   - the exact data shapes (field names and types) and how errors are reported;
   - for the frontend: the element ids and the fetch calls it makes;
