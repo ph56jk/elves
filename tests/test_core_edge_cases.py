@@ -67,6 +67,37 @@ def test_validate_plan_still_rejects_invalid_absolute_parent_and_contract_paths(
     assert any("CONTRACT.md" in problem for problem in contract_problem)
 
 
+def test_validate_plan_accepts_sequential_tasks_assigned_to_the_same_elf():
+    layered = ownership_plan(["package.json", "src/api.js"], ["public/app.js"])
+    layered.tasks.append(
+        TaskSpec(
+            id="api-polish",
+            agent="elf-1",
+            title="API polish",
+            instructions="polish the API after the first implementation",
+            owns=["src/polish.js"],
+            depends_on=["api"],
+        )
+    )
+    assert validate_plan(layered, 2) == []
+
+
+def test_validate_plan_rejects_overlapping_ownership_even_on_the_same_elf():
+    layered = ownership_plan(["package.json", "src/api.js"], ["public/app.js"])
+    layered.tasks.append(
+        TaskSpec(
+            id="api-polish",
+            agent="elf-1",
+            title="API polish",
+            instructions="polish the API after the first implementation",
+            owns=["src/api.js"],
+            depends_on=["api"],
+        )
+    )
+    problems = validate_plan(layered, 2)
+    assert any("overlapping ownership" in problem for problem in problems), problems
+
+
 # ----------------------------------------------------------------------------- sandbox names
 NAME_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 
