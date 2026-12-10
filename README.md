@@ -18,9 +18,10 @@ Built for the Archil Holiday Hackathon (Dec 2026).
 - [Security model](docs/SECURITY.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Demo guide](docs/DEMO.md)
+- [Video script and recording guide](docs/VIDEO.md)
 - [Archil and MCP notes](docs/ARCHIL_NOTES.md)
 - [Code review, pre-hardening snapshot](docs/CODE_REVIEW.md) (with current status per finding)
-- [Example task files](examples/) (use them with `--task-file`)
+- [Example task files](examples/) (use them with `--task-file`, including [examples/north-pole.md](examples/north-pole.md))
 
 ## Why Elves exists
 
