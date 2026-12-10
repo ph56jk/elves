@@ -1,7 +1,7 @@
 import json
 import re
 
-from elves.models import BoardEntry, ChatMessage, JobMetadata, LogEvent, TaskSpec, WorkshopPlan
+from elves.models import BoardEntry, ChatMessage, IntegrationConfig, JobMetadata, LogEvent, TaskSpec, WorkshopPlan
 from elves.report import CSS, ReportData, collect_report_data, publish_report, render_report_html
 from elves.report_styles import ENHANCED_CSS, WORKSHOP_SVG
 from elves.workshop import (
@@ -64,7 +64,8 @@ def test_report_is_self_contained_and_themed():
     assert "@media (prefers-color-scheme: dark)" in html
     assert "@media print" in html
     assert "<style>" in html and "<link" not in html and "<script" not in html.replace("&lt;script", "")
-    assert not re.search(r"(src|href)=\"(?!https://app\.example)(https?:)?//", html)
+    assert not re.search(r"(src|href)=\"(https?:)?//", html)
+    assert "<a href=" not in html
     assert "@import" not in html and "url(http" not in html and "cdn" not in html.lower()
 
 
@@ -85,7 +86,8 @@ def test_report_sections_and_numbers():
                    "abc1234 feat: api", "def5678 Merge elf-1", "npm test", "server.js", "failed", "init 5s", "work 200s",
                    "POST /api/groups"):
         assert needle in html, needle
-    assert '<a href="https://app.example"' in html
+    assert "https://app.example" in html
+    assert '<a href="https://app.example"' not in html
 
 
 def test_report_highlights_mentions_with_agent_colors():
@@ -121,6 +123,53 @@ def test_report_includes_error_for_failed_runs():
 def test_report_renders_zero_duration_as_zero_seconds():
     html = render_report_html(data(summary={"duration_seconds": 0}))
     assert '<div class="k">Time</div><div class="v">0s</div>' in html
+
+
+def test_report_redacts_secrets_and_url_userinfo_in_every_free_text_field():
+    secret = "sk-ant-api03-reportsecret"
+    password = "pw12345"
+    url = f"https://user:{password}@example.test/path"
+    plan = WorkshopPlan(
+        summary=f"plan {secret}",
+        contract=f"# Contract\n{secret}\n{url}",
+        tasks=[
+            TaskSpec(
+                id="api",
+                agent="elf-1",
+                title=f"title {secret}",
+                instructions=f"instructions {url}",
+                owns=["server.js"],
+            )
+        ],
+        integration=IntegrationConfig(install=f"install {secret}", test=f"test {url}", start="npm start", port=3000),
+    )
+    report = ReportData(
+        job_id="redact-html",
+        task=f"task {secret}",
+        plan=plan,
+        summary={
+            "status": "failed",
+            "error": f"error {secret} {url}",
+            "app_url": url,
+            "commits_by_agent": {"elf-1": [f"commit {secret}"]},
+        },
+        board=[BoardEntry(agent="elf-1", status="done", summary=f"board {secret}")],
+        chat=[ChatMessage(ts_ms=1_700_000_000_000, agent="elf-1", message=f"chat {secret} {url}")],
+        tool_logs={
+            "elf-1": [
+                LogEvent(ts_ms=1, agent="elf-1", tool="bash", args={"command": f"echo {secret} {url}"}),
+                LogEvent(ts_ms=2, agent="elf-1", tool="bash", args={"command": "x" * 90 + url}),
+            ]
+        },
+    )
+
+    html = render_report_html(report)
+
+    assert secret not in html
+    assert password not in html
+    assert "https://[REDACTED]@example.test/path" in html
+    assert '<div class="k">App</div><div class="v">https://[REDACTED]@example.test/path</div>' in html
+    assert html.count("[REDACTED]") >= 12
 
 
 def seeded_disk():

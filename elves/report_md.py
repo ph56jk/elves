@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from .models import LogEvent
-from .report import ReportData
+from .report import ReportData, public_text
 
 _NOTABLE_MARKDOWN_TOOLS = {"bash", "write_file", "edit_file", "read_file", "grep"}
 _MAX_TOOL_EVENTS_PER_AGENT = 40
@@ -17,8 +17,8 @@ _BACKTICK_RUN = re.compile(r"`+")
 
 
 def _escape_inline(value: Any) -> str:
-    """Escape inline Markdown punctuation so user text stays literal."""
-    escaped = _INLINE_SPECIALS.sub(r"\\\1", str(value))
+    """Redact sensitive text and escape inline Markdown punctuation so user text stays literal."""
+    escaped = _INLINE_SPECIALS.sub(r"\\\1", public_text(str(value)))
     return _UNDERSCORE_EDGE.sub(r"\\\g<0>", escaped)
 
 
@@ -44,11 +44,12 @@ def _table(headers: list[str], rows: list[list[Any]]) -> list[str]:
 def _arg_preview(ev: LogEvent) -> str:
     for key in ("command", "path", "pattern", "message", "status"):
         if key in ev.args:
-            return str(ev.args[key]).replace("\n", " ")[:110]
+            return public_text(str(ev.args[key]).replace("\n", " "))[:110]
     return ""
 
 
 def _fenced_block(text: str) -> str:
+    text = public_text(text)
     longest = max((len(match.group(0)) for match in _BACKTICK_RUN.finditer(text)), default=0)
     fence = "`" * max(3, longest + 1)
     ending = "" if text.endswith("\n") else "\n"
@@ -100,7 +101,9 @@ def render_report_markdown(data: ReportData) -> str:
 
     lines.extend(["## Step timings", ""])
     if timings:
-        lines.append(" · ".join(f"{key.replace('_s', '')} {value:.0f}s" for key, value in timings.items()))
+        lines.append(
+            " · ".join(f"{_escape_inline(key.replace('_s', ''))} {value:.0f}s" for key, value in timings.items())
+        )
     else:
         lines.append("no step timings recorded")
     lines.append("")

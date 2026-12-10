@@ -1,7 +1,7 @@
 import re
 from datetime import datetime
 
-from elves.models import BoardEntry, ChatMessage, JobMetadata, LogEvent, TaskSpec, WorkshopPlan
+from elves.models import BoardEntry, ChatMessage, IntegrationConfig, JobMetadata, LogEvent, TaskSpec, WorkshopPlan
 from elves.report import ReportData
 from elves.report_md import render_report_markdown
 
@@ -251,3 +251,51 @@ def test_error_is_included_in_a_safe_fenced_block():
 
     assert "## Error" in md
     assert "````\nboom ```\noh no\n````" in md
+
+
+def test_markdown_redacts_secrets_and_url_userinfo_in_every_free_text_field():
+    secret = "sk-ant-api03-reportsecret"
+    password = "pw12345"
+    url = f"https://user:{password}@example.test/path"
+    plan = WorkshopPlan(
+        summary=f"plan {secret}",
+        contract=f"# Contract\n{secret}\n{url}",
+        tasks=[
+            TaskSpec(
+                id="api",
+                agent="elf-1",
+                title=f"title {secret}",
+                instructions=f"instructions {url}",
+                owns=["server.js"],
+            )
+        ],
+        integration=IntegrationConfig(install=f"install {secret}", test=f"test {url}", start="npm start", port=3000),
+    )
+    report = ReportData(
+        job_id="redact-markdown",
+        task=f"task {secret}",
+        plan=plan,
+        summary={
+            "status": "failed",
+            "error": f"error {secret} {url}",
+            "app_url": url,
+            "step_timings": {f"init {secret}_s": 1.0},
+            "commits_by_agent": {"elf-1": [f"commit {secret}"]},
+        },
+        board=[BoardEntry(agent="elf-1", status="done", summary=f"board {secret}")],
+        chat=[ChatMessage(ts_ms=1_700_000_000_000, agent="elf-1", message=f"chat {secret} {url}")],
+        tool_logs={
+            "elf-1": [
+                LogEvent(ts_ms=1, agent="elf-1", tool="bash", args={"command": f"echo {secret} {url}"}),
+                LogEvent(ts_ms=2, agent="elf-1", tool="bash", args={"command": "x" * 90 + url}),
+            ]
+        },
+    )
+
+    md = render_report_markdown(report)
+
+    assert secret not in md
+    assert password not in md
+    assert "https://[REDACTED]@example.test/path" in md
+    assert "| App URL | https://\\[REDACTED\\]@example.test/path |" in md
+    assert md.count("REDACTED") >= 12
