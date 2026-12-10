@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .archil_client import redact_secrets
-from .brains.base import _extract_error_text
+from .brains.base import _extract_error_text, _is_secret_env_name
 from .models import LogEvent
 from .workshop import append_log_event
 
@@ -50,7 +50,8 @@ _KEEP_ENV_PREFIXES = ("LC_", "XDG_", "ELVES_")
 
 
 def _keep_env_var(name: str) -> bool:
-    return name in _KEEP_ENV_EXACT or name.startswith(_KEEP_ENV_PREFIXES)
+    # Secret-looking names lose even when an allow rule matches (for example ELVES_*_API_KEY), as in filter_env().
+    return (name in _KEEP_ENV_EXACT or name.startswith(_KEEP_ENV_PREFIXES)) and not _is_secret_env_name(name)
 
 
 def clean_claude_env(base: dict[str, str] | None = None) -> dict[str, str]:

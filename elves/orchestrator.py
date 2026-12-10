@@ -474,7 +474,10 @@ def _verify_contained_empty_dirs(
         slot = target["agent"]
         brain_kind = target["brain"]
         cwd_path = Path(target["cwd"])
-        entries = sorted(entry.name for entry in cwd_path.iterdir()) if cwd_path.is_dir() else []
+        if cwd_path.is_dir() and not cwd_path.is_symlink():
+            entries = sorted(entry.name for entry in cwd_path.iterdir())
+        else:  # removed or swapped for a file/link: that is a host write too, never a clean run
+            entries = ["<working directory missing or replaced>"]
         checks.append(
             {
                 "agent": slot,
