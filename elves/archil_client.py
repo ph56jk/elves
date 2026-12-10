@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import re
+import time
 from typing import Any
 
 import archil
@@ -59,6 +61,80 @@ def create_elf_sandbox(
         labels=labels,
         mounts=[archil.SandboxMountSpec(disk=disk, path=mount_path)],
     )
+
+
+_SECRET_PATTERNS = [
+    re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"\bkey-[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]{8,}"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{8,}"),
+]
+
+
+def redact_secrets(text: str) -> str:
+    """Replace anything that looks like a token or API key with ``[REDACTED]``."""
+    for pattern in _SECRET_PATTERNS:
+        text = pattern.sub("[REDACTED]", text)
+    return text
+
+
+_TRANSIENT_MARKERS = ("connection_closed", "process connection closed", "reset by peer", "connection reset")
+
+
+def is_transient_error(exc: BaseException) -> bool:
+    if isinstance(exc, (ConnectionError, TimeoutError)):
+        return True
+    message = str(exc).lower()
+    return any(marker in message for marker in _TRANSIENT_MARKERS)
+
+
+def exec_with_retry(
+    sandbox: Any,
+    command: str,
+    *,
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+    timeout_seconds: int | None = None,
+    retries: int = 3,
+    backoff_seconds: float = 1.0,
+) -> Any:
+    """``sandbox.exec`` that retries transient connection errors (never a plain non-zero exit)."""
+    kwargs: dict[str, Any] = {}
+    if cwd is not None:
+        kwargs["cwd"] = cwd
+    if env is not None:
+        kwargs["env"] = env
+    if timeout_seconds is not None:
+        kwargs["timeout_seconds"] = timeout_seconds
+    attempt = 0
+    while True:
+        try:
+            return sandbox.exec(command, **kwargs)
+        except Exception as exc:
+            attempt += 1
+            if attempt >= retries or not is_transient_error(exc):
+                raise
+            time.sleep(backoff_seconds * (2 ** (attempt - 1)))
+
+
+def safe_delete_sandbox(sandbox: Any) -> bool:
+    """Stop (ignoring errors) then delete a sandbox. Returns True when the delete succeeded."""
+    try:
+        sandbox.stop()
+    except Exception as exc:
+        log.debug("stop failed: %s", exc)
+    try:
+        sandbox.delete()
+        return True
+    except Exception as exc:
+        log.warning("could not delete sandbox: %s", exc)
+        return False
+
+
+def expose_port_url(sandbox: Any, port: int) -> str:
+    """Expose a port and return a full https URL (the SDK returns a bare hostname)."""
+    host = sandbox.expose_port(port)
+    return host if host.startswith(("http://", "https://")) else f"https://{host}"
 
 
 def cleanup_sandboxes(client: archil.Archil, *, job_id: str | None = None) -> list[str]:

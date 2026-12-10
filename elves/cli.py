@@ -100,29 +100,90 @@ def cleanup(
     console.print(f"Deleted {len(deleted)} sandbox(es).")
 
 
-def _phase2(name: str) -> None:
-    console.print(f"[yellow]`elves {name}` arrives in phase 2.[/yellow]")
+def _phase3(name: str) -> None:
+    console.print(f"[yellow]`elves {name}` arrives in a later phase.[/yellow]")
 
 
 @app.command()
-def run(task: str = typer.Argument(..., help="The coding task."), elves: int = typer.Option(3, "--elves")) -> None:
-    """Hand a task to Santa and a team of elves (phase 2)."""
-    _phase2("run")
+def run(
+    task: str = typer.Argument(..., help="The coding task."),
+    elves: int = typer.Option(3, "--elves", min=1, max=10, help="Number of elves."),
+    repo: Optional[str] = typer.Option(None, "--repo", help="Git URL to start from (default: a fresh repo)."),
+    mock: bool = typer.Option(False, "--mock", help="Use scripted mock elves instead of Claude (no LLM calls)."),
+    keep_alive: int = typer.Option(30, "--keep-alive", help="Minutes Santa's sandbox (and the app) stays up."),
+    timeout: int = typer.Option(1200, "--timeout", help="Per-elf brain timeout in seconds."),
+    env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
+) -> None:
+    """Hand a task to Santa and a team of elves."""
+    from .orchestrator import OrchestratorError, run_job
+
+    try:
+        settings = load_settings(env_file)
+        require_archil_key(settings)
+        require_disk_id(settings)
+        result = run_job(
+            settings,
+            task,
+            elves=elves,
+            repo_url=repo,
+            mock=mock,
+            keep_alive_minutes=keep_alive,
+            brain_timeout=timeout,
+            env_file=env_file.resolve(),
+            console=console,
+        )
+    except (ConfigError, OrchestratorError) as exc:
+        _fail(str(exc))
+        return
+    console.print(
+        f"Job [bold]{result.job_id}[/bold]: {result.status} in {result.duration_seconds:.0f}s"
+        + (f" | {result.app_url}" if result.app_url else "")
+    )
+    if result.status != "done":
+        raise typer.Exit(1)
 
 
 @app.command()
-def watch(job: str = typer.Argument(..., help="Job id.")) -> None:
-    """Live view of a job (phase 2)."""
-    _phase2("watch")
+def watch(
+    job: str = typer.Argument(..., help="Job id."),
+    interval: float = typer.Option(1.5, "--interval", help="Refresh interval in seconds."),
+    once: bool = typer.Option(False, "--once", help="Print one frame and exit."),
+    until_done: bool = typer.Option(False, "--until-done", help="Exit when the job finishes."),
+    env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
+) -> None:
+    """Live view of a job (reads the shared disk only)."""
+    from .archil_client import open_workshop_disk
+    from .watch import watch_job
+
+    try:
+        disk = open_workshop_disk(load_settings(env_file))
+        watch_job(disk, job, interval=interval, once=once, until_done=until_done, console=console)
+    except ConfigError as exc:
+        _fail(str(exc))
+    except KeyboardInterrupt:
+        pass
 
 
 @app.command()
-def jobs() -> None:
-    """List jobs on the workshop disk (phase 2)."""
-    _phase2("jobs")
+def jobs(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file.")) -> None:
+    """List jobs stored on the workshop disk."""
+    from rich.table import Table
+
+    from .archil_client import open_workshop_disk
+    from .workshop import list_jobs
+
+    try:
+        found = list_jobs(open_workshop_disk(load_settings(env_file)))
+    except ConfigError as exc:
+        _fail(str(exc))
+        return
+    table = Table("Job", "Status", "Mode", "Task", "App")
+    for j in found:
+        table.add_row(j.job_id, j.status, j.mode, j.task[:50], j.app_url or "-")
+    console.print(table if found else "No jobs yet.")
 
 
 @app.command()
 def report(job: str = typer.Argument(..., help="Job id.")) -> None:
-    """Show the report of a job (phase 2)."""
-    _phase2("report")
+    """Show the report of a job (later phase)."""
+    _phase3("report")

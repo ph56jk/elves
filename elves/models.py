@@ -1,0 +1,83 @@
+"""Shared data models for Elves."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class TaskSpec(BaseModel):
+    id: str
+    agent: str
+    title: str
+    instructions: str
+    owns: list[str] = Field(default_factory=list)
+    depends_on: list[str] = Field(default_factory=list)
+
+
+class IntegrationConfig(BaseModel):
+    install: str = "npm install"
+    test: str = "npm test"
+    start: str = "npm start"
+    port: int = 3000
+
+
+class WorkshopPlan(BaseModel):
+    summary: str
+    contract: str
+    tasks: list[TaskSpec]
+    integration: IntegrationConfig = Field(default_factory=IntegrationConfig)
+
+
+class ChatMessage(BaseModel):
+    ts_ms: int
+    agent: str
+    message: str
+    mentions: list[str] = Field(default_factory=list)
+
+
+class BoardEntry(BaseModel):
+    agent: str
+    status: str
+    summary: str = ""
+    updated_ms: int = 0
+    task_id: str | None = None
+    title: str | None = None
+
+
+class LogEvent(BaseModel):
+    ts_ms: int
+    agent: str
+    tool: str = ""
+    duration_ms: int = 0
+    ok: bool = True
+    args: dict[str, Any] = Field(default_factory=dict)
+    error: str | None = None
+    kind: str = "tool"
+
+
+class JobMetadata(BaseModel):
+    job_id: str
+    task: str
+    created_at: str
+    mode: str = "mock"
+    elves_count: int = 2
+    status: str = "running"
+    app_url: str | None = None
+    santa_sandbox_id: str | None = None
+    duration_seconds: float | None = None
+    tests_passed: bool | None = None
+
+
+class RunResult(BaseModel):
+    job_id: str
+    status: str
+    app_url: str | None = None
+    santa_sandbox_id: str | None = None
+    duration_seconds: float = 0.0
+    tests_passed: bool | None = None
+    test_output: str = ""
+    elf_results: dict[str, Any] = Field(default_factory=dict)
+    merged_branches: list[str] = Field(default_factory=list)
+    error: str | None = None

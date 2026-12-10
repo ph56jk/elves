@@ -1,0 +1,151 @@
+"""``elves watch``: a live terminal view of a job, built only from object-API reads of the workshop disk."""
+
+from __future__ import annotations
+
+import re
+import time
+from datetime import datetime
+from typing import Any
+
+from rich.console import Console, Group
+from rich.live import Live
+from rich.panel import Panel
+from rich.table import Table
+from rich.text import Text
+
+from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent
+from .workshop import read_board, read_chat, read_job_meta, read_latest_logs, read_task
+
+TERMINAL_STATUSES = {"done", "failed", "cancelled"}
+_PALETTE = ["bright_cyan", "bright_green", "bright_yellow", "bright_magenta", "bright_blue", "orange1"]
+_STATUS_STYLE = {
+    "queued": "dim",
+    "working": "yellow",
+    "done": "bold green",
+    "failed": "bold red",
+    "planning": "cyan",
+    "blocked": "red",
+}
+
+
+def fetch_watch_snapshot(disk: Any, job_id: str) -> dict[str, Any]:
+    return {
+        "job_id": job_id,
+        "meta": read_job_meta(disk, job_id),
+        "task": read_task(disk, job_id).replace("# Task", "").strip(),
+        "board": read_board(disk, job_id),
+        "chat": read_chat(disk, job_id),
+        "logs": read_latest_logs(disk, job_id),
+    }
+
+
+def agent_style(agent: str, agents: list[str]) -> str:
+    if agent == "santa":
+        return "bold red"
+    ordered = sorted(a for a in set(agents) if a != "santa")
+    return _PALETTE[ordered.index(agent) % len(_PALETTE)] if agent in ordered else "white"
+
+
+def _mentions_text(message: str, style_for: Any) -> Text:
+    text = Text()
+    pos = 0
+    for m in re.finditer(r"@[a-zA-Z0-9_-]+", message):
+        text.append(message[pos : m.start()])
+        text.append(m.group(0), style=f"bold underline {style_for(m.group(0)[1:])}")
+        pos = m.end()
+    text.append(message[pos:])
+    return text
+
+
+def _latest_tool(events: list[LogEvent] | None) -> str:
+    if not events:
+        return "-"
+    ev = events[-1]
+    arg = ""
+    for key in ("command", "path", "message", "pattern", "status"):
+        if key in ev.args:
+            arg = str(ev.args[key]).replace("\n", " ")[:38]
+            break
+    mark = "" if ev.ok else " (failed)"
+    return f"{ev.tool}({arg}) {ev.duration_ms}ms{mark}"
+
+
+def render_watch_view(snapshot: dict[str, Any], chat_lines: int = 12) -> Group:
+    meta: JobMetadata | None = snapshot.get("meta")
+    board: list[BoardEntry] = snapshot.get("board", [])
+    chat: list[ChatMessage] = snapshot.get("chat", [])
+    logs: dict[str, list[LogEvent]] = snapshot.get("logs", {})
+    agents = sorted({b.agent for b in board} | {m.agent for m in chat} | set(logs))
+    style_for = lambda a: agent_style(a, agents)  # noqa: E731
+
+    header = Text()
+    header.append(f"Job {snapshot['job_id']}\n", style="bold")
+    header.append(f"Task:   {snapshot.get('task') or (meta.task if meta else '?')}\n")
+    status = meta.status if meta else "unknown"
+    header.append("Status: ")
+    header.append(status, style=_STATUS_STYLE.get(status, "white"))
+    if meta:
+        header.append(f"   mode={meta.mode}  elves={meta.elves_count}")
+        if meta.duration_seconds is not None:
+            header.append(f"   elapsed={meta.duration_seconds:.0f}s")
+        if meta.tests_passed is not None:
+            header.append("   tests=" + ("pass" if meta.tests_passed else "FAIL"))
+        if meta.app_url:
+            header.append(f"\nApp:    {meta.app_url}", style="bold green")
+
+    table = Table(expand=True, title="Board", title_justify="left")
+    table.add_column("Agent", no_wrap=True)
+    table.add_column("Status", no_wrap=True)
+    table.add_column("Summary", ratio=2, overflow="ellipsis")
+    table.add_column("Latest tool call", ratio=3, overflow="ellipsis")
+    for entry in board:
+        table.add_row(
+            Text(entry.agent, style=style_for(entry.agent)),
+            Text(entry.status, style=_STATUS_STYLE.get(entry.status, "white")),
+            entry.summary,
+            _latest_tool(logs.get(entry.agent)),
+        )
+    if not board:
+        table.add_row("-", "-", "no board entries yet", "-")
+
+    feed = Text()
+    for msg in chat[-chat_lines:]:
+        stamp = datetime.fromtimestamp(msg.ts_ms / 1000).strftime("%H:%M:%S")
+        feed.append(f"{stamp} ", style="dim")
+        feed.append(f"{msg.agent}: ", style=style_for(msg.agent))
+        feed.append_text(_mentions_text(msg.message, style_for))
+        feed.append("\n")
+    if not chat:
+        feed.append("no messages yet", style="dim")
+
+    return Group(Panel(header, title="Elves workshop"), table, Panel(feed, title="Chat", title_align="left"))
+
+
+def watch_job(
+    disk: Any,
+    job_id: str,
+    *,
+    interval: float = 1.5,
+    once: bool = False,
+    until_done: bool = False,
+    console: Console | None = None,
+    max_seconds: float | None = None,
+) -> dict[str, Any]:
+    """Show the job. ``once`` prints a single frame; otherwise refresh until Ctrl+C (or done with ``until_done``)."""
+    console = console or Console()
+    snapshot = fetch_watch_snapshot(disk, job_id)
+    if once:
+        console.print(render_watch_view(snapshot))
+        return snapshot
+    started = time.monotonic()
+    with Live(render_watch_view(snapshot), console=console, refresh_per_second=4, transient=False) as live:
+        while True:
+            time.sleep(interval)
+            snapshot = fetch_watch_snapshot(disk, job_id)
+            live.update(render_watch_view(snapshot))
+            meta = snapshot.get("meta")
+            if until_done and meta and meta.status in TERMINAL_STATUSES:
+                break
+            if max_seconds is not None and time.monotonic() - started > max_seconds:
+                break
+    return snapshot

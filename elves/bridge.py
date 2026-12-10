@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .archil_client import exec_with_retry, redact_secrets
+
 log = logging.getLogger("elves.bridge")
 
 MAX_OUTPUT_CHARS = 30_000
@@ -117,7 +119,10 @@ class BridgeCore:
         return "/".join(("jobs", self.job_id, *parts))
 
     def _audit(self, tool: str, args: dict[str, Any], duration_ms: int, ok: bool, error: str | None) -> None:
-        safe_args = {k: (v if not isinstance(v, str) or len(v) <= 500 else v[:500] + "...") for k, v in args.items()}
+        safe_args = {
+            k: (redact_secrets(v if len(v) <= 500 else v[:500] + "...") if isinstance(v, str) else v)
+            for k, v in args.items()
+        }
         entry = {
             "ts_ms": int(time.time() * 1000),
             "agent": self.agent,
@@ -125,7 +130,7 @@ class BridgeCore:
             "duration_ms": duration_ms,
             "ok": ok,
             "args": safe_args,
-            "error": error,
+            "error": redact_secrets(error) if error else error,
         }
         try:
             line = json.dumps(entry, ensure_ascii=False) + "\n"
@@ -160,7 +165,7 @@ class BridgeCore:
         """Run a shell command in your sandbox. Returns exit code, stdout and stderr."""
 
         def go() -> str:
-            res = self.sandbox.exec(command, cwd=self.cwd, timeout_seconds=timeout_seconds)
+            res = exec_with_retry(self.sandbox, command, cwd=self.cwd, timeout_seconds=timeout_seconds)
             text = f"exit_code: {res.exit_code}\nstatus: {res.status}\n--- stdout ---\n{res.stdout}"
             if res.stderr:
                 text += f"\n--- stderr ---\n{res.stderr}"
@@ -217,7 +222,8 @@ class BridgeCore:
 
         def go() -> str:
             target = resolve_sandbox_path(self.cwd, path)
-            res = self.sandbox.exec(
+            res = exec_with_retry(
+                self.sandbox,
                 'python3 -c "$ELVES_SCRIPT"',
                 cwd=self.cwd,
                 env={"ELVES_SCRIPT": _LIST_SCRIPT, "ELVES_PATH": target, "ELVES_SKIP": ",".join(_SKIP_DIRS)},
@@ -234,7 +240,8 @@ class BridgeCore:
 
         def go() -> str:
             target = resolve_sandbox_path(self.cwd, path)
-            res = self.sandbox.exec(
+            res = exec_with_retry(
+                self.sandbox,
                 'python3 -c "$ELVES_SCRIPT"',
                 cwd=self.cwd,
                 env={
