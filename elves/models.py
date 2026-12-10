@@ -13,7 +13,8 @@ class TaskSpec(BaseModel):
     title: str
     instructions: str
     owns: list[str] = Field(default_factory=list)
-    depends_on: list[str] = Field(default_factory=list)
+    depends_on: list[str] = Field(default_factory=list)  # elf names whose pushed code this task runs
+    provides: str = ""  # what this task hands to the elves that depend on it
 
 
 class IntegrationConfig(BaseModel):

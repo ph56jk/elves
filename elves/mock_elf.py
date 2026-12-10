@@ -336,6 +336,7 @@ def build_mock_plan(task: str, elves_count: int = 2) -> WorkshopPlan:
             title="HTTP API and server",
             instructions="Implement the JSON API and static file serving from the contract, with node:test tests.",
             owns=["package.json", "server.js", "src/api.js", "tests/api.test.js"],
+            provides="the /api/items routes from CONTRACT.md, served by server.js" if elves_count >= 2 else "",
         )
     ]
     if elves_count >= 2:
@@ -346,6 +347,7 @@ def build_mock_plan(task: str, elves_count: int = 2) -> WorkshopPlan:
                 title="Festive single-page UI",
                 instructions="Build public/index.html and public/app.js against the contract, with node:test tests.",
                 owns=["public/index.html", "public/app.js", "tests/ui.test.js"],
+                depends_on=["elf-1"],
             )
         )
     for n in range(3, elves_count + 1):

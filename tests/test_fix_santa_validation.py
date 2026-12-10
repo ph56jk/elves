@@ -21,8 +21,8 @@ def make_plan(
         summary="s",
         contract=CONTRACT,
         tasks=[
-            TaskSpec(id=task_id, agent="elf-1", title="api", instructions="i", owns=list(owns_a)),
-            TaskSpec(id="ui", agent="elf-2", title="ui", instructions="i", owns=list(owns_b)),
+            TaskSpec(id=task_id, agent="elf-1", title="api", instructions="i", owns=list(owns_a), provides="the API"),
+            TaskSpec(id="ui", agent="elf-2", title="ui", instructions="i", owns=list(owns_b), depends_on=["elf-1"]),
         ],
         integration=integration or IntegrationConfig(),
     )

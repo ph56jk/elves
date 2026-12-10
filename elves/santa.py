@@ -36,8 +36,9 @@ PLAN_JSON_SCHEMA: dict[str, Any] = {
                     "instructions": {"type": "string"},
                     "owns": {"type": "array", "items": {"type": "string"}},
                     "depends_on": {"type": "array", "items": {"type": "string"}},
+                    "provides": {"type": "string"},
                 },
-                "required": ["id", "agent", "title", "instructions", "owns"],
+                "required": ["id", "agent", "title", "instructions", "owns", "depends_on", "provides"],
             },
         },
         "integration": {
@@ -128,8 +129,66 @@ def _looks_like_root_node_package(plan: WorkshopPlan, owned: list[tuple[str, str
     )
 
 
-def validate_plan(plan: WorkshopPlan, elves_count: int, *, require_package_json: bool | None = None) -> list[str]:
-    """Return plan problems; by default infer whether a root Node package is required."""
+def normalize_depends_on(plan: WorkshopPlan) -> None:
+    """Accept task ids as well as elf names in ``depends_on``; store elf names (they are what elves @mention)."""
+    by_id = {t.id: t.agent for t in plan.tasks}
+    for t in plan.tasks:
+        t.depends_on = sorted({by_id.get(d.strip(), d.strip()) for d in t.depends_on if d.strip()})
+
+
+def _dependency_cycle(plan: WorkshopPlan) -> bool:
+    deps = {t.agent: [d for d in t.depends_on if d != t.agent] for t in plan.tasks}
+    state: dict[str, int] = {}  # 1 = visiting, 2 = done
+
+    def visit(agent: str) -> bool:
+        if state.get(agent) == 1:
+            return True
+        if state.get(agent) == 2:
+            return False
+        state[agent] = 1
+        if any(visit(d) for d in deps.get(agent, []) if d in deps):
+            return True
+        state[agent] = 2
+        return False
+
+    return any(visit(agent) for agent in deps)
+
+
+def _dependency_problems(plan: WorkshopPlan, *, require_handoff: bool) -> list[str]:
+    problems: list[str] = []
+    agents = {t.agent for t in plan.tasks}
+    for t in plan.tasks:
+        for dep in t.depends_on:
+            if dep == t.agent:
+                problems.append(f"{t.agent} cannot depend on itself")
+            elif dep not in agents:
+                problems.append(f"{t.agent} depends_on unknown elf {dep!r}; use elf names such as 'elf-1'")
+    if _dependency_cycle(plan):
+        problems.append("depends_on must not form a cycle")
+    if require_handoff and len(plan.tasks) >= 2:
+        for t in plan.tasks:
+            dependents = [o.agent for o in plan.tasks if t.agent in o.depends_on]
+            if not t.depends_on and not dependents:
+                problems.append(f"{t.agent} neither depends on nor provides for another elf; connect every elf")
+            if dependents and not t.provides.strip():
+                problems.append(
+                    f"{t.agent} has dependents ({', '.join(dependents)}), so `provides` must say what it hands over"
+                )
+    return problems
+
+
+def validate_plan(
+    plan: WorkshopPlan,
+    elves_count: int,
+    *,
+    require_package_json: bool | None = None,
+    require_handoff: bool = False,
+) -> list[str]:
+    """Return plan problems; by default infer whether a root Node package is required.
+
+    ``require_handoff`` (used for real Claude plans) also demands that every elf hands work to, or takes work
+    from, another elf through ``depends_on``/``provides``.
+    """
     problems: list[str] = []
     expected = [f"elf-{i}" for i in range(1, elves_count + 1)]
     agents = [t.agent for t in plan.tasks]
@@ -181,6 +240,7 @@ def validate_plan(plan: WorkshopPlan, elves_count: int, *, require_package_json:
         for agent_b, b in owned[i + 1 :]:
             if a == b or a.startswith(b + "/") or b.startswith(a + "/"):
                 problems.append(f"overlapping ownership: {agent_a} owns {a!r} and {agent_b} owns {b!r}")
+    problems += _dependency_problems(plan, require_handoff=require_handoff)
     return problems
 
 
@@ -224,7 +284,8 @@ def plan_with_santa(
         try:
             data = extract_structured_json(runner(prompt, schema, model, timeout_seconds))
             plan = WorkshopPlan.model_validate(data)
-            problems = validate_plan(plan, elves_count, require_package_json=True)
+            normalize_depends_on(plan)
+            problems = validate_plan(plan, elves_count, require_package_json=True, require_handoff=True)
         except (PlanningError, ValidationError) as exc:
             problems = [str(exc)[:500]]
         else:

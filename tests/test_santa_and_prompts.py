@@ -8,6 +8,7 @@ from elves.santa import (
     PLAN_JSON_SCHEMA,
     PlanningError,
     extract_structured_json,
+    normalize_depends_on,
     plan_with_santa,
     render_prompt,
     validate_plan,
@@ -21,8 +22,8 @@ def plan(owns_a=("package.json", "server.js"), owns_b=("public/index.html",), co
         summary="s",
         contract=contract,
         tasks=[
-            TaskSpec(id="api", agent=agents[0], title="api", instructions="i", owns=list(owns_a)),
-            TaskSpec(id="ui", agent=agents[1], title="ui", instructions="i", owns=list(owns_b)),
+            TaskSpec(id="api", agent=agents[0], title="api", instructions="i", owns=list(owns_a), provides="the API"),
+            TaskSpec(id="ui", agent=agents[1], title="ui", instructions="i", owns=list(owns_b), depends_on=[agents[0]]),
         ],
         integration=IntegrationConfig(),
     )
@@ -139,6 +140,60 @@ def test_santa_plan_prompt_demands_a_concrete_contract():
     text = render_prompt("santa_plan.md", task="T", repo_tree="README.md", elves_count=3, elf_names="elf-1, elf-2, elf-3")
     for needle in ("CONTRACT.md", "CommonJS", "package.json", "overlap", "3", "npm test", "3000", "element ids"):
         assert needle in text, needle
+
+
+def test_santa_plan_prompt_asks_for_a_short_contract_and_a_dependency_chain():
+    text = render_prompt("santa_plan.md", task="T", repo_tree="R", elves_count=3, elf_names="elf-1, elf-2, elf-3")
+    for needle in ("depends_on", "provides", "at most about 50 lines", "Plan fast", '{"error": "message"}',
+                   "listen on port 0"):
+        assert needle in text, needle
+    assert "independent work packages" not in text and "without any further talking" not in text
+
+
+# ------------------------------------------------------------------ handoffs (depends_on / provides)
+def test_handoff_rules_apply_only_when_required():
+    flat = plan()
+    flat.tasks[1].depends_on = []
+    assert validate_plan(flat, 2) == []  # default: dependencies are optional (mock plans, older callers)
+    assert any("neither depends on nor provides" in p for p in validate_plan(flat, 2, require_handoff=True))
+    assert validate_plan(plan(), 2, require_handoff=True) == []
+    assert validate_plan(build_mock_plan("x", 2), 2, require_handoff=True) == []
+
+
+def test_handoff_rules_catch_unknown_self_cycle_and_missing_provides():
+    p = plan()
+    p.tasks[1].depends_on = ["api", " "]  # a task id is accepted and normalised to the elf name; blanks dropped
+    normalize_depends_on(p)
+    assert p.tasks[1].depends_on == ["elf-1"]
+    p.tasks[0].provides = ""
+    assert any("`provides` must say" in x for x in validate_plan(p, 2, require_handoff=True))
+    p.tasks[1].depends_on = ["elf-9"]
+    assert any("unknown elf 'elf-9'" in x for x in validate_plan(p, 2))
+    p.tasks[1].depends_on = ["elf-2"]
+    assert any("cannot depend on itself" in x for x in validate_plan(p, 2))
+    p.tasks[0].depends_on, p.tasks[1].depends_on = ["elf-2"], ["elf-1"]
+    assert any("cycle" in x for x in validate_plan(p, 2))
+
+
+def test_plan_with_santa_replans_when_elves_are_not_connected():
+    flat = plan()
+    flat.tasks[1].depends_on = []
+    answers = [envelope(flat), envelope(plan())]
+    prompts = []
+
+    def runner(prompt, schema, model, timeout):
+        prompts.append(prompt)
+        return answers.pop(0)
+
+    got = plan_with_santa("Build X", "", 2, "opus", runner=runner)
+    assert got.tasks[1].depends_on == ["elf-1"] and len(prompts) == 2
+    assert "neither depends on nor provides" in prompts[1]
+
+
+def test_plan_schema_requires_depends_on_and_provides():
+    task_schema = PLAN_JSON_SCHEMA["properties"]["tasks"]["items"]
+    assert task_schema["properties"]["provides"] == {"type": "string"}
+    assert {"depends_on", "provides"} <= set(task_schema["required"])
 
 
 def test_elf_prompt_contains_the_protocol():
