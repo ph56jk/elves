@@ -16,6 +16,7 @@ from typing import Any
 from rich.table import Table
 
 from .archil_client import (
+    cleanup_job_sandboxes,
     create_client,
     create_elf_sandbox,
     exec_with_retry,
@@ -27,6 +28,7 @@ from .brain_runner import BrainRunResult, BrainSpec, run_brain
 from .brains import get_adapter, list_enabled_adapters
 from .brains.base import BrainAdapter
 from .config import Settings
+from .workshop import write_task
 
 ELVES_MCP_TOOLS = frozenset(
     {
@@ -517,6 +519,8 @@ def run_doctor(
                 probe_disk = probe_disk or open_workshop_disk(settings)
                 run_tok = secrets.token_hex(4)
                 job_id = f"doctor-{run_tok}"
+                if callable(getattr(probe_disk, "put_object", None)):
+                    write_task(probe_disk, job_id, "elves doctor isolation probe")
                 box = create_elf_sandbox(
                     probe_client,
                     probe_disk,
@@ -541,6 +545,10 @@ def run_doctor(
     finally:
         if box is not None:
             safe_delete_sandbox(box)
+        if probe_client is not None and job_id and (
+            hasattr(getattr(probe_client, "sandboxes", None), "list") or hasattr(probe_client, "created")
+        ):
+            cleanup_job_sandboxes(probe_client, job_id, keep_ids={box.id} if box is not None and getattr(box, "deleted", False) else None)
     return DoctorReport(offline=offline, results=results, preflight=preflight_data)
 
 

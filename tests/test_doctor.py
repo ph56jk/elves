@@ -502,3 +502,32 @@ def test_format_doctor_table_redacts_detail_and_returns_rich_table():
     assert secret not in rendered
     assert "[REDACTED]" in rendered
     assert "2 / 0" in rendered
+
+
+def test_run_doctor_creates_job_dir_before_sandbox_and_cleans_up_on_start_failure(
+    installed_binaries, monkeypatch
+):
+    from fakes import MemDisk
+
+    disk = MemDisk()
+    created_boxes = []
+    client = SimpleNamespace(created=created_boxes)
+
+    def failing_create_sandbox(c, d, *, job_id, agent, name, **kwargs):
+        assert f"jobs/{job_id}/task.md" in d.store
+        failed = SimpleNamespace(
+            id="sbx-failed-doctor",
+            deleted=False,
+            kwargs={"labels": {"app": "elves", "job": job_id, "agent": agent}},
+            stop=lambda: None,
+            delete=lambda: setattr(failed, "deleted", True),
+        )
+        c.created.append(failed)
+        raise RuntimeError("start failed")
+
+    monkeypatch.setattr(doctor, "create_elf_sandbox", failing_create_sandbox)
+    with pytest.raises(RuntimeError, match="start failed"):
+        run_doctor(settings(), brains=["claude"], client=client, disk=disk, auth_runner=auth_runner)
+
+    assert len(created_boxes) == 1
+    assert created_boxes[0].deleted is True
