@@ -197,12 +197,19 @@ def _sh(sandbox: Any, command: str, *, cwd: str | None = None, timeout: int = 12
     return res.stdout
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The app is agent-written: a redirect must not send the laptop's request to localhost or the LAN."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None  # urllib then raises HTTPError with the 3xx code: the app answered, which is all we check
+
+
 def http_check(url: str, tries: int = 6, delay: float = 2.0, expect: str | None = None) -> tuple[int | None, str]:
-    """GET ``url`` with retries; returns ``(status, body_or_error)``."""
+    """GET ``url`` with retries, never following redirects; returns ``(status, body_or_error)``."""
     last = ""
     for _ in range(tries):
         try:
-            with urllib.request.urlopen(url, timeout=15) as resp:
+            with urllib.request.build_opener(_NoRedirect).open(url, timeout=15) as resp:
                 body = resp.read(4000).decode("utf-8", "replace")
                 if expect is None or expect in body:
                     return resp.status, body
