@@ -36,9 +36,9 @@ Hands a task to Santa and a team of elves. Pass the task either inline or with `
 | `--task-file PATH` | none | Read the task from a UTF-8 file of at most 20,000 characters, for example `examples/secret-santa.md`. |
 | `--elves VALUE` | `auto` | Number of elves (`1-19`) or `auto` for Santa to decide based on task complexity and Archil sandbox capacity. |
 | `--team SPEC` | none | Comma-separated brain team spec, e.g. `claude:2,codex:2`. |
-| `--santa BRAIN` | `claude` | Planner brain to use for Santa. |
+| `--santa BRAIN` | `claude` | Planner brain to use for Santa. Only `claude` is accepted today; any other value is rejected before a sandbox is created. |
 | `--allow-contained` | off | Allow brains classified as `contained` (such as `codex`) instead of `isolated`. |
-| `--no-qa` | off | Skip the post-showtime automated QA verification loop. |
+| `--no-qa` | off | Skip the post-showtime QA elf. Without this flag, real (non-mock) runs check the live app with a QA elf for up to 2 rounds, with one Santa repair between them; mock runs never run it. QA findings never fail a finished job. |
 | `--repo URL` | a fresh repository | Git URL to start from. It is cloned inside Santa's sandbox, so local SSH keys and credential helpers are not available. Credentials embedded in an HTTPS URL are scrubbed from the stored remote after the clone. |
 | `--mock` | off | Use scripted mock elves: no Claude calls and no Claude quota. Real Archil sandboxes are still used, and the task text is ignored in favour of a fixed tiny Node app. |
 | `--keep-alive MINUTES` | `30` | How long Santa's sandbox, the app, and the live dashboard stay up after a successful run. `0` deletes Santa immediately, so the printed URLs stop working. |
@@ -70,7 +70,7 @@ Runs example tasks one after another through the same pipeline as `elves run`. A
 
 ## `elves hands [PROMPT]`
 
-Safe-hands mode ([guide](SAFE_HANDS.md)): creates one labelled, TTL-limited Archil sandbox and starts Claude Code interactively with no local tools (`--tools ""`, `--strict-mcp-config`, `--allowedTools "mcp__elves__*"`), so the Elves MCP bridge in that sandbox is its only pair of hands. When Claude Code exits, `/work` is saved as branch `hands-snapshot` in `jobs/<job>/result/repo.bundle` (import it with `elves pull`) and the sandbox is deleted. Needs a terminal and a `claude.ai` login. The exit status is Claude Code's, `130` after Ctrl+C or SIGTERM, and `1` if the sandbox could not be deleted.
+Safe-hands mode ([guide](SAFE_HANDS.md)): creates one labelled, TTL-limited Archil sandbox and starts Claude Code interactively with no local tools (`--tools ""`, `--strict-mcp-config`, `--allowedTools "mcp__elves__*"`), so the Elves MCP bridge in that sandbox is its only pair of hands. When Claude Code exits, `/work` is saved as branch `hands-snapshot` in `jobs/<job>/export/repo.bundle` (import it with `elves pull`) and the sandbox is deleted. Needs a terminal and a `claude.ai` login. The exit status is Claude Code's, `130` after Ctrl+C or SIGTERM, and `1` if the sandbox could not be deleted.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -122,7 +122,7 @@ Displays the shared-disk object hierarchy for one job (`task.md`, `plan.json`, `
 
 ## `elves pull JOB [DEST]`
 
-Imports the finished repository from the shared disk git bundle (`jobs/<job>/export/repo.bundle`, kept out of the publicly served `result/` folder, capped at 1 GiB, and re-exported after QA repairs; jobs from older versions are read from `result/repo.bundle`) into `DEST` (or `./<job>`) via `disk.get_object` and `git clone` without executing any agent code locally. Git runs with your user and system git config switched off (no filter drivers such as git-lfs, no hooks, no fsmonitor), objects are fsck-checked, trees with case-colliding paths or `.git` look-alikes are refused, symlinks are checked out as plain files (listed as warnings, flagged when they point outside the repository) and submodules are never fetched. On any failure the destination is left as it was.
+Imports the finished repository from the shared disk git bundle (`jobs/<job>/export/repo.bundle`, kept out of the publicly served `result/` folder, capped at 1 GiB, and re-exported after QA repairs; jobs from older versions are read from `result/repo.bundle`) into `DEST` (or `./<job>`) via `disk.get_object` and `git clone` without executing any agent code locally. Git runs with your user and system git config switched off (no filter drivers such as git-lfs, no hooks, no fsmonitor), objects are fsck-checked, trees with case-colliding paths or `.git` look-alikes are refused, symlinks are checked out as plain files (listed as warnings, flagged when they point outside the repository) and submodules are never fetched. On any failure the destination is left as it was. The pulled files are agent-written code: inspect them before running commands from the folder on your laptop.
 
 | Option | Default | Meaning |
 |---|---|---|

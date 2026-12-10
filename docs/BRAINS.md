@@ -1,4 +1,21 @@
-# Brain CLI reconnaissance
+# Brains: current status and CLI reconnaissance
+
+## Current status (read this first)
+
+| Brain | Status in Elves | How it runs | Verified by live `elves doctor` |
+|---|---|---|---|
+| `claude` | **enabled**, `isolated`; the default for Santa and every elf | `claude -p --tools "" --strict-mcp-config --allowedTools "mcp__elves__*"`; `claude.ai` subscription login only | `0` local tool calls, `1` MCP call, laptop untouched |
+| `codex` | **enabled**, `contained`; only with `--allow-contained` (for example `--team claude:2,codex:1 --allow-contained`) | `codex exec` with 10 `--disable` flags, `--ignore-user-config --ignore-rules -s read-only -C <empty dir>`; ChatGPT login | `1` MCP write succeeded; built-in `apply_patch` is still visible to the model and was blocked locally, hence `contained` |
+| `devin`, `pi`, `agy`, `opencode`, `hermes` | **not enabled** | `devin` and `pi` have adapter code in `elves/brains/`, but policy disables them | no live inference run |
+
+Further notes:
+- **Santa:** planning and repair always use `claude` (`--santa` accepts no other value).
+- **Codex:** after every run, Elves checks that the codex brain's empty working directory stayed empty. Reports show a "Contained mode" banner.
+- **Details:** the policy table and the doctor results are at the end of this file ([Multi-Brain Enablement Policy](#multi-brain-enablement-policy)).
+
+Everything from here to that section is the **reconnaissance written before implementation**. Read it as background. Some of its open questions were answered later, for example the `authMethod` label in the [host re-verification addendum](#host-re-verification-addendum-clean_claude_env--codex-features-list).
+
+## Reconnaissance (before implementation)
 
 This document is a read-only reconnaissance of the seven agent CLIs installed on the hackathon machine. It is based only on `--version`, `--help`, subcommand `--help`, and non-secret auth/quota status commands. No model inference turn was run, no paid API was called intentionally, no MCP server configuration was changed, and no secret value was inspected or copied. Home-directory paths are written as `$HOME`.
 

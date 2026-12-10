@@ -104,7 +104,7 @@ A stricter check is the regular expression `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
 
 ### Symptoms
 
-- Elf setup ends with `repo or CONTRACT.md not visible`.
+- Elf setup ends with `repo or CONTRACT.md not visible`. This wait exists only on the fresh-sandbox fallback. Forked elves inherit Santa's `/work` clone and never wait for the repository.
 - A clone from `/workshop/repo.git` (which maps to `jobs/<job>/repo.git` on the shared disk) says the repository or `CONTRACT.md` does not exist, even though Santa's sandbox just wrote it.
 - The failure happens immediately after the PLAN phase and often disappears when retried.
 
@@ -119,6 +119,42 @@ Wait and retry; do not create a second repository. The orchestrator already poll
 1. Run the same `uv run elves run ...` command again.
 2. Watch progress from another terminal with `uv run elves watch <job>`.
 3. If it happens every time rather than rarely, verify that every command uses the same `ELVES_DISK_ID` and `ARCHIL_REGION`.
+
+## `Fork spawn unavailable (...); falling back to fresh sandboxes.`
+
+### Symptom
+
+A yellow line appears after `>> Forking Santa into N elf sandbox(es) in parallel`, and the run continues with `>> Spawning N elf sandbox(es) in parallel`.
+
+### Cause
+
+Elves first tries to stop Santa's sandbox, fork it once per elf, and start it again. Any error in that path is caught: an Archil error, a fork that could not be started, or a failed git setup inside a fork. Elves then deletes the forks it made and creates fresh elf sandboxes instead. The job's `summary.json` records `spawn_mode: "create"`.
+
+### Fix
+
+Nothing is required: the fallback is the original, tested spawn path. If it happens on every run, note the error text in the yellow line and check `uv run elves ps --job <job-id>` for leftover forks after the job ends (the job's own cleanup and `uv run elves cleanup --job <job-id>` delete them by label).
+
+## `live dashboard unavailable (...); the job continues without it`
+
+### Cause
+
+Starting `python3 -m http.server 8080` in Santa's sandbox, or exposing port 8080, failed. The dashboard is best effort and never fails a job.
+
+### Fix
+
+Follow the run with `uv run elves watch <job-id>` instead. The report link at the end still works. After a fork spawn, the dashboard server is restarted together with Santa; if the dashboard URL stops answering only after the spawn, use `elves watch` for the rest of that run.
+
+## `No git bundle found for job ...` from `elves pull`
+
+### Cause
+
+`export/repo.bundle` (previously `result/repo.bundle`) is written only after a successful integration (merge plus passing tests). These jobs have no bundle:
+- jobs that failed or were cancelled before integration finished;
+- jobs from before `elves pull` existed. A yellow `Could not export git bundle` line during the run means the export itself failed.
+
+### Fix
+
+Pull a job that got past integration, normally one that ended with `done`. Elves cannot export the code of a job that failed earlier. To see what such a job did, use `uv run elves report <job-id>`: it lists commits and tool calls.
 
 ## Claude Code is not logged in
 

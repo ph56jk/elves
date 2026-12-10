@@ -185,8 +185,14 @@ def _source(relative: str) -> str:
 # (text quoted in docs/VIDEO.md, file that must produce it, fragments that file must contain)
 QUOTED_OUTPUT = [
     (">> Job <job-id> (Claude): creating Santa's sandbox", "elves/orchestrator.py", ["'Claude'", "): creating Santa's sandbox"]),
-    (">> Santa is planning with Claude (opus)", "elves/orchestrator.py", ["Santa is planning with Claude ("]),
+    (">> Santa is planning with Claude (opus, effort medium)", "elves/orchestrator.py", ["Santa is planning with Claude (", ", effort {santa_effort})"]),
+    ("planning... Ns elapsed", "elves/orchestrator.py", ['f"planning... {elapsed}s elapsed"']),
+    (">> Forking Santa into 3 elf sandbox(es) in parallel", "elves/orchestrator.py", ["Forking Santa into ", " elf sandbox(es) in parallel"]),
+    ("Forked myself into @elf-1 @elf-2 @elf-3 in", "elves/orchestrator.py", ['f"Forked myself into {']),
+    ("Fork spawn unavailable (…); falling back to fresh sandboxes.", "elves/orchestrator.py", ['f"Fork spawn unavailable (', "falling back to fresh sandboxes."]),
     (">> Spawning 3 elf sandbox(es) in parallel", "elves/orchestrator.py", ["Spawning ", " elf sandbox(es) in parallel"]),
+    (">> QA elf round 1/2: verifying https://", "elves/orchestrator.py", ['f"QA elf round {round_num}/{MAX_QA_ROUNDS}: verifying ']),
+    ("Pull       uv run elves pull <job-id>", "elves/run_summary.py", ['("Pull", f"uv run elves pull ']),
     (">> Elves are working (Claude sonnet)", "elves/orchestrator.py", ["Elves are working", " (Claude {settings.elves_model})"]),
     (">> Santa is merging the elf branches", "elves/orchestrator.py", ["Santa is merging the elf branches"]),
     (">> Starting the app", "elves/orchestrator.py", ["Starting the app"]),
