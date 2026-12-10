@@ -42,7 +42,7 @@ Elves separates the part that thinks from the part that executes:
 
 - **Brains on your laptop (`isolated` vs `contained`).**
   - **Claude Code (`isolated`):** Santa and default elves run via `claude -p` with `--tools ""`, `--strict-mcp-config`, and `--allowedTools "mcp__elves__*"`, so built-in local shell and file tools are completely absent (`0` local tool calls verified live by `elves doctor`).
-  - **Codex CLI (`contained`, opt-in):** Codex supports multi-brain teams via `--team` (for example `--team claude:3,codex:3`). It runs with 10 local-execution `--disable` feature flags (including `shell_tool`, `unified_exec`, `apps`, `plugins`, and `hooks`), `--ignore-user-config`, `--ignore-rules`, `-s read-only`, and an empty `-C` directory, with scoped approval for `mcp_servers.elves`. Because `codex-cli 0.175.0` still leaves built-in `apply_patch` (`file_change`) visible to the model (blocked locally by `-s read-only` and exec-mode approval refusal), Elves classifies Codex as **`contained`** rather than `isolated`, refuses to run it unless `--allow-contained` is passed explicitly, verifies after every run that the empty working directory remained untouched (`0` host files written), and displays a Contained Mode banner in the HTML and Markdown reports.
+  - **Codex CLI (`isolated`, verified live by `elves doctor`):** Codex supports multi-brain teams via `--team` (for example `--team claude:3,codex:3`, no `--allow-contained` needed). It starts with an ephemeral stripped `-c model_catalog_json=...` (removing built-in `apply_patch_tool_type`, `shell_type`, searches, and experimental tools, verified fail-closed in `check_auth`), 10 local-execution `--disable` feature flags (`shell_tool`, `unified_exec`, `unified_exec_tty`, `shell_snapshot`, `apps`, `browser_use`, `computer_use`, `view_image`, `plugins`, and `hooks`), `--ignore-user-config`, `--ignore-rules`, `-s read-only`, and an empty `-C` directory (`0` local tool calls, `2` MCP calls, laptop untouched in live `elves doctor --brains codex`). Historical live Runs `#2–#10` ran earlier when Codex required `--allow-contained` (`contained_dir_clean=true`, `0` host files written); Elves keeps `--allow-contained` and the post-run empty-directory check for any future contained adapter.
   - **Other local CLIs (`not enabled`):** `devin`, `pi`, `agy`, `opencode`, and `hermes` remain disabled by project policy (`contained` only or API-key / metered billing boundaries); see [docs/BRAINS.md](docs/BRAINS.md).
 - **Hands in Archil sandboxes.** The only agent-facing tools are nine MCP tools exposed by `elves bridge` (`bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, `board_update`). Commands, file edits, dependency installs, tests, git work, and the finished app all execute in each agent's ephemeral Archil sandbox.
 - **One shared workbench.** One Archil disk carries the bare git remote and all observable job state: `task.md`, `plan.json`, `meta.json`, `board/`, `chat/`, `logs/`, `result/summary.json`, `result/report.html`, and `result/report.md`. Reports include an inline SVG timeline swimlane, `git log --graph` merge graph, parsed `node:test` pass/fail/skip counts, and terminal and report QR codes for the live `app_url`.
@@ -230,14 +230,14 @@ uv run elves doctor --offline --json           # check CLI install, env filterin
 uv run elves doctor --brains claude,codex      # run live Archil + host probe verification
 ```
 
-On the hackathon environment (`codex-cli 0.175.0`), live `elves doctor` verified `claude` as **`isolated`** (`0` local tool calls, `1` MCP tool call, laptop untouched) and `codex` as **`contained`** (`1` MCP write succeeded, laptop untouched thanks to `-s read-only`, `1` built-in `file_change` attempt blocked at exec-mode approval). Use `--brains` to check a comma-separated subset or `--json` for machine-readable output.
+On the hackathon environment (`codex-cli 0.175.0`), live `elves doctor` verified both `claude` (`isolated`: `0` local tool calls, `1` MCP call, laptop untouched) and `codex` (`isolated`: `0` local tool calls, `2` MCP calls, laptop untouched after stripping `apply_patch` via `model_catalog_json`). Use `--brains` to check a comma-separated subset or `--json` for machine-readable output.
 
 ### Run with real Claude or mixed Claude + Codex teams
 
 ```bash
 uv run elves run "Build a tiny Secret Santa wish-list web app where users can add and list wishes" --elves 2
 uv run elves run --task-file examples/secret-santa.md --elves 3
-uv run elves run "Build a multi-service workshop dashboard" --team claude:3,codex:3 --allow-contained
+uv run elves run "Build a multi-service workshop dashboard" --team claude:3,codex:3
 ```
 
 The command prints a numbered header per phase (`2/6 PLAN · 10s`) with short progress lines (plan, fork timing, each wave, merge and tests, app URL), and ends with a summary box (example from live Run `#8`; interactive terminals also print a black-on-white QR code of the live app):
@@ -309,7 +309,7 @@ Elves is a hackathon demonstration, not a production orchestrator.
 - File ownership is validated in the plan and emphasized in prompts, but it is not a per-file access-control mechanism inside a checkout.
 - An elf team is capped at `19` concurrent sandboxes (leaving `1` of Archil's default `20` account sandboxes for Santa); larger `depends_on` task DAGs reuse those sandboxes across waves.
 - Each planning call is recorded in `result/summary.json` (`plan_attempts`: seconds, output tokens, turns, rejections) and in the report's Planning entry, so a slow or repeated plan is visible.
-- Only `claude` (`isolated`) and `codex` (`contained`, requiring explicit `--allow-contained`) are enabled as brains; other local CLIs (`devin`, `pi`, `agy`, `opencode`, `hermes`) remain disabled due to containment or API-key/credit billing policies.
+- Only `claude` (`isolated`) and `codex` (`isolated` via `model_catalog_json` stripping `apply_patch`, 10 `--disable` flags, and `-s read-only`) are enabled as brains; other local CLIs (`devin`, `pi`, `agy`, `opencode`, `hermes`) remain disabled due to containment or API-key/credit billing policies.
 - Santa has at most two repair rounds; difficult conflicts or failing tests still fail the job.
 - Secret redaction is regex-based and incomplete for unknown, split, or encoded secret formats.
 - Cleanup is best-effort at the application layer. Labels, TTL deletion, reconciliation, and `elves cleanup` are safety nets, but a hard crash or power loss can leave cleanup to Archil TTLs.

@@ -79,6 +79,8 @@ def test_invalid_elves_and_team_mismatch_are_rejected_before_sandboxes(monkeypat
 
 def test_contained_team_requires_explicit_opt_in(monkeypatch):
     wire(monkeypatch)
+    monkeypatch.setattr(ADAPTERS["codex"], "isolation", "contained")
+    monkeypatch.setattr(ADAPTERS["codex"], "requires_allow_contained", True)
     client = ScriptedClient({})
     with pytest.raises(OrchestratorError, match="require --allow-contained"):
         run_with(client, team="claude,codex")
@@ -177,6 +179,9 @@ def test_qa_runner_round_is_recorded_without_a_live_brain(monkeypatch):
 
 
 def test_contained_empty_dir_check_records_clean_and_dirty_runs(monkeypatch):
+    monkeypatch.setattr(ADAPTERS["codex"], "isolation", "contained")
+    monkeypatch.setattr(ADAPTERS["codex"], "requires_allow_contained", True)
+
     def run_team(specs, state):
         for s in specs:
             if s.brain_kind == "codex" and len(state["batches"]) == 1:

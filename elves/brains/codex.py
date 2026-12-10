@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -20,15 +21,62 @@ from .base import (
     strip_elves_prefix,
 )
 
+_CACHED_STRIPPED_CATALOG: str | None = None
+
+
+def strip_model_catalog(raw_json: str) -> str:
+    """Return a Codex model catalog JSON string with local patch, shell, and search tools stripped."""
+    data = json.loads(raw_json)
+    models = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(models, list):
+        raise ValueError("Codex model catalog JSON has no models list")
+    for model in models:
+        if not isinstance(model, dict):
+            continue
+        model["apply_patch_tool_type"] = None
+        model["shell_type"] = "disabled"
+        model["supports_search_tool"] = False
+        model["experimental_supported_tools"] = []
+        if "node_repl_disabled" in model:
+            model["node_repl_disabled"] = True
+    return json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+
+
+def load_isolated_model_catalog(*, env: dict[str, str] | None = None, runner: Any = None) -> str | None:
+    """Query `codex debug models` once and return the stripped catalog JSON, or None if unavailable."""
+    global _CACHED_STRIPPED_CATALOG
+    if runner is None and _CACHED_STRIPPED_CATALOG is not None:
+        return _CACHED_STRIPPED_CATALOG
+
+    run = runner or (
+        lambda cmd, *, env, timeout: subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout, check=False)
+    )
+    try:
+        res = run(["codex", "debug", "models"], env=env, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if getattr(res, "returncode", 1) != 0:
+        return None
+    stdout = getattr(res, "stdout", "") or ""
+    if not stdout.strip():
+        return None
+    try:
+        stripped = strip_model_catalog(stdout)
+    except (ValueError, TypeError):
+        return None
+    if runner is None:
+        _CACHED_STRIPPED_CATALOG = stripped
+    return stripped
+
 
 class CodexAdapter(BrainAdapter):
-    """Hardened Codex integration using invocation-scoped feature disables and MCP overrides."""
+    """Isolated Codex integration using model_catalog_json tool stripping, --disable flags, and MCP overrides."""
 
     name = "codex"
     default_model = ""
     binary_name = "codex"
-    isolation = "contained"
-    requires_allow_contained = True
+    isolation = "isolated"
+    requires_allow_contained = False
     supports_json_schema = True
     enabled = True
     disabled_reason = None
@@ -65,6 +113,13 @@ class CodexAdapter(BrainAdapter):
                 detail="Codex API-key auth can incur pay-per-use billing",
             )
         if "chatgpt" in lower and "logged in" in lower and "not logged in" not in lower:
+            if runner is None and load_isolated_model_catalog(env=self.env_allowlist()) is None:
+                return AuthStatus(
+                    False,
+                    auth_method="chatgpt",
+                    billing_risk=False,
+                    detail="codex debug models failed; cannot strip built-in apply_patch tool",
+                )
             return AuthStatus(True, auth_method="chatgpt", billing_risk=False, detail="ChatGPT subscription login")
         return AuthStatus(False, detail=output or "Codex is not logged in")
 
@@ -84,7 +139,9 @@ class CodexAdapter(BrainAdapter):
         team: list[str] | None = None,
     ) -> BrainInvocation:
         workdir.mkdir(parents=True, exist_ok=True)
+        env = self.env_allowlist()
         empty_dir = Path(tempfile.mkdtemp(prefix=f"codex-empty-{agent}-", dir=workdir))
+        cleanup_paths: list[Path] = [empty_dir]
         args = bridge_args(job_id, agent, sandbox_id, sandbox_cwd, env_file, team=team)
         command = [
             "codex",
@@ -108,13 +165,21 @@ class CodexAdapter(BrainAdapter):
             "-c",
             f"mcp_servers.elves.default_tools_approval_mode={json.dumps('approve')}",
         ]
+        catalog_json = load_isolated_model_catalog(env=env)
+        if catalog_json is not None:
+            catalog_path = workdir / f"codex-isolated-catalog-{agent}.json"
+            catalog_path.write_text(catalog_json, encoding="utf-8")
+            if os.name != "nt":
+                os.chmod(catalog_path, 0o600)
+            cleanup_paths.append(catalog_path)
+            command += ["-c", f"model_catalog_json={json.dumps(str(catalog_path))}"]
         chosen_model = model or self.default_model
         if chosen_model:
             command += ["-m", chosen_model]
         if effort:
             command += ["-c", f"model_reasoning_effort={json.dumps(effort)}"]
         command.append(prompt)
-        return BrainInvocation(command=command, env=self.env_allowlist(), cwd=str(empty_dir), cleanup_paths=[empty_dir])
+        return BrainInvocation(command=command, env=env, cwd=str(empty_dir), cleanup_paths=cleanup_paths)
 
     @staticmethod
     def _arguments(value: Any) -> dict[str, Any]:

@@ -139,8 +139,8 @@ def test_adapter_registry_metadata():
     assert claude.disabled_reason is None
 
     codex = get_adapter("codex")
-    assert codex.isolation == "contained"
-    assert codex.requires_allow_contained is True
+    assert codex.isolation == "isolated"
+    assert codex.requires_allow_contained is False
     assert codex.enabled is True
     assert codex.disabled_reason is None
 
@@ -235,7 +235,10 @@ def test_claude_auth_and_stream_event_parsing():
     assert result.kind == "result" and result.ok is True and result.text == "done"
 
 
-def test_codex_invocation_uses_ephemeral_empty_dir_and_inline_toml(tmp_path):
+def test_codex_invocation_uses_ephemeral_empty_dir_and_inline_toml(tmp_path, monkeypatch):
+    import elves.brains.codex as codex_mod
+
+    monkeypatch.setattr(codex_mod, "load_isolated_model_catalog", lambda **_kw: None)
     adapter = CodexAdapter()
     invocation = invoke(adapter, tmp_path, model="o3", effort="high")
     empty_dir = Path(invocation.cwd)
@@ -272,12 +275,89 @@ def test_codex_invocation_uses_ephemeral_empty_dir_and_inline_toml(tmp_path):
 
 
 def test_codex_omits_model_by_default_and_never_forwards_openai_env(tmp_path, monkeypatch):
+    import elves.brains.codex as codex_mod
+
+    monkeypatch.setattr(codex_mod, "load_isolated_model_catalog", lambda **_kw: None)
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")
     monkeypatch.setenv("CODEX_HOME", "/codex-home")
     invocation = invoke(CodexAdapter(), tmp_path)
     assert "-m" not in invocation.command
     assert invocation.env.get("CODEX_HOME") == "/codex-home"
     assert "OPENAI_API_KEY" not in invocation.env
+
+
+def test_strip_model_catalog_removes_local_patch_shell_and_search_tools():
+    from elves.brains.codex import strip_model_catalog
+
+    raw = json.dumps(
+        {
+            "models": [
+                {
+                    "slug": "gpt-6.2-sol",
+                    "apply_patch_tool_type": "freeform",
+                    "shell_type": "unified_exec",
+                    "supports_search_tool": True,
+                    "experimental_supported_tools": ["clock"],
+                    "node_repl_disabled": False,
+                }
+            ]
+        }
+    )
+    stripped = json.loads(strip_model_catalog(raw))
+    model = stripped["models"][0]
+    assert model["apply_patch_tool_type"] is None
+    assert model["shell_type"] == "disabled"
+    assert model["supports_search_tool"] is False
+    assert model["experimental_supported_tools"] == []
+    assert model["node_repl_disabled"] is True
+
+
+def test_codex_invocation_attaches_isolated_model_catalog_and_cleans_up(tmp_path, monkeypatch):
+    import subprocess as sp
+    import elves.brains.codex as codex_mod
+
+    monkeypatch.setattr(codex_mod, "_CACHED_STRIPPED_CATALOG", None)
+    raw = json.dumps(
+        {
+            "models": [
+                {
+                    "slug": "gpt-6.2-sol",
+                    "apply_patch_tool_type": "freeform",
+                    "shell_type": "unified_exec",
+                    "supports_search_tool": True,
+                    "experimental_supported_tools": ["clock"],
+                }
+            ]
+        }
+    )
+    monkeypatch.setattr(sp, "run", lambda cmd, **kw: AuthResult(stdout=raw, returncode=0))
+    invocation = invoke(CodexAdapter(), tmp_path)
+    empty_dir = Path(invocation.cwd)
+    assert len(invocation.cleanup_paths) == 2
+    assert empty_dir in invocation.cleanup_paths
+    catalog_path = next(p for p in invocation.cleanup_paths if p != empty_dir)
+    assert catalog_path.parent == tmp_path
+    assert list(empty_dir.iterdir()) == []
+    parsed = json.loads(catalog_path.read_text(encoding="utf-8"))
+    assert parsed["models"][0]["apply_patch_tool_type"] is None
+    assert f"model_catalog_json={json.dumps(str(catalog_path))}" in invocation.command
+
+
+def test_codex_live_check_auth_fails_closed_if_model_catalog_unavailable(monkeypatch):
+    import subprocess as sp
+    import elves.brains.codex as codex_mod
+
+    monkeypatch.setattr(codex_mod, "_CACHED_STRIPPED_CATALOG", None)
+
+    def fake_run(cmd, **kw):
+        if cmd[:3] == ["codex", "login", "status"]:
+            return AuthResult(stdout="Logged in using ChatGPT", returncode=0)
+        return AuthResult(stdout="", stderr="failed", returncode=1)
+
+    monkeypatch.setattr(sp, "run", fake_run)
+    status = CodexAdapter().check_auth()
+    assert status.logged_in is False
+    assert "apply_patch" in status.detail
 
 
 def test_codex_auth_and_jsonl_event_parsing():

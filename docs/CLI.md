@@ -37,7 +37,7 @@ Hands a task to Santa and a team of elves. Pass the task either inline or with `
 | `--elves VALUE` | `auto` | Number of elves (`1-19`) or `auto` for Santa to decide based on task complexity and Archil sandbox capacity. |
 | `--team SPEC` | none | Comma-separated brain team spec, e.g. `claude:2,codex:2`. |
 | `--santa BRAIN` | `claude` | Planner brain to use for Santa (hidden in `--help`; only `claude` is accepted today; any other value is rejected before a sandbox is created). |
-| `--allow-contained` | off | Allow brains classified as `contained` (such as `codex`) instead of `isolated`. |
+| `--allow-contained` | off | Allow brains classified as `contained` instead of `isolated` (used if a contained adapter is enabled; `codex` is now `isolated` via `model_catalog_json`). |
 | `--no-qa` | off | Skip the post-showtime QA elf. Without this flag, real (non-mock) runs check the live app with a QA elf for up to 2 rounds, with one Santa repair between them; mock runs never run it. QA findings never fail a finished job. |
 | `--repo URL` | a fresh repository | Git URL to start from. It is cloned inside Santa's sandbox, so local SSH keys and credential helpers are not available. Credentials embedded in an HTTPS URL are scrubbed from the stored remote after the clone. |
 | `--mock` | off | Use scripted mock elves: no Claude calls and no Claude quota. Real Archil sandboxes are still used, and the task text is ignored in favour of a fixed tiny Node app. |
