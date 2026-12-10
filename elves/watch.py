@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import time
 from datetime import datetime
 from typing import Any
@@ -14,6 +13,13 @@ from rich.table import Table
 from rich.text import Text
 
 from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent
+from .watch_format import (
+    describe_activity,
+    format_elapsed,
+    highlight_mentions,
+    progress_ratio,
+    status_counts,
+)
 from .workshop import read_board, read_chat, read_job_meta, read_latest_logs, read_task
 
 TERMINAL_STATUSES = {"done", "failed", "cancelled"}
@@ -46,17 +52,6 @@ def agent_style(agent: str, agents: list[str]) -> str:
     return _PALETTE[ordered.index(agent) % len(_PALETTE)] if agent in ordered else "white"
 
 
-def _mentions_text(message: str, style_for: Any) -> Text:
-    text = Text()
-    pos = 0
-    for m in re.finditer(r"@[a-zA-Z0-9_-]+", message):
-        text.append(message[pos : m.start()])
-        text.append(m.group(0), style=f"bold underline {style_for(m.group(0)[1:])}")
-        pos = m.end()
-    text.append(message[pos:])
-    return text
-
-
 def _latest_tool(events: list[LogEvent] | None) -> str:
     if not events:
         return "-"
@@ -68,6 +63,17 @@ def _latest_tool(events: list[LogEvent] | None) -> str:
             break
     mark = "" if ev.ok else " (failed)"
     return f"{ev.tool}({arg}) {ev.duration_ms}ms{mark}"
+
+
+def _latest_activity(agent: str, events: list[LogEvent] | None) -> str:
+    if not events:
+        return "-"
+    ev = events[-1]
+    if ev.tool == "bash":
+        return _latest_tool(events)
+    activity = describe_activity(agent, ev)
+    mark = "" if ev.ok else " (failed)"
+    return f"{activity} · {ev.duration_ms}ms{mark}"
 
 
 def render_watch_view(snapshot: dict[str, Any], chat_lines: int = 12) -> Group:
@@ -87,11 +93,15 @@ def render_watch_view(snapshot: dict[str, Any], chat_lines: int = 12) -> Group:
     if meta:
         header.append(f"   mode={meta.mode}  elves={meta.elves_count}")
         if meta.duration_seconds is not None:
-            header.append(f"   elapsed={meta.duration_seconds:.0f}s")
+            header.append(f"   elapsed={format_elapsed(meta.duration_seconds)}")
         if meta.tests_passed is not None:
             header.append("   tests=" + ("pass" if meta.tests_passed else "FAIL"))
-        if meta.app_url:
-            header.append(f"\nApp:    {meta.app_url}", style="bold green")
+    if board:
+        done = sum(1 for entry in board if entry.status == "done")
+        progress = f"{done}/{len(board)} done ({progress_ratio(board):.0%})"
+        header.append(f"\nBoard:  {status_counts(board)}   progress {progress}")
+    if meta and meta.app_url:
+        header.append(f"\nApp:    {meta.app_url}", style="bold green")
 
     table = Table(expand=True, title="Board", title_justify="left")
     table.add_column("Agent", no_wrap=True)
@@ -103,7 +113,7 @@ def render_watch_view(snapshot: dict[str, Any], chat_lines: int = 12) -> Group:
             Text(entry.agent, style=style_for(entry.agent)),
             Text(entry.status, style=_STATUS_STYLE.get(entry.status, "white")),
             entry.summary,
-            _latest_tool(logs.get(entry.agent)),
+            _latest_activity(entry.agent, logs.get(entry.agent)),
         )
     if not board:
         table.add_row("-", "-", "no board entries yet", "-")
@@ -113,7 +123,7 @@ def render_watch_view(snapshot: dict[str, Any], chat_lines: int = 12) -> Group:
         stamp = datetime.fromtimestamp(msg.ts_ms / 1000).strftime("%H:%M:%S")
         feed.append(f"{stamp} ", style="dim")
         feed.append(f"{msg.agent}: ", style=style_for(msg.agent))
-        feed.append_text(_mentions_text(msg.message, style_for))
+        feed.append_text(highlight_mentions(msg.message, style_for))
         feed.append("\n")
     if not chat:
         feed.append("no messages yet", style="dim")
