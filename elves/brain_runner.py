@@ -19,7 +19,12 @@ from pathlib import Path
 from typing import Any
 
 from .archil_client import redact_secrets
-from .brains.base import _extract_error_text, _is_secret_env_name
+from .brains.base import (
+    _WINDOWS_ENV_EXACT,
+    _extract_error_text,
+    _is_secret_env_name,
+    resolve_cli_binary,
+)
 from .models import LogEvent
 from .workshop import append_log_event
 
@@ -47,11 +52,17 @@ _KEEP_ENV_EXACT = frozenset(
     }
 )
 _KEEP_ENV_PREFIXES = ("LC_", "XDG_", "ELVES_")
+_KEEP_ENV_UPPER = frozenset(name.upper() for name in _KEEP_ENV_EXACT) | _WINDOWS_ENV_EXACT
 
 
 def _keep_env_var(name: str) -> bool:
     # Secret-looking names lose even when an allow rule matches (for example ELVES_*_API_KEY), as in filter_env().
-    return (name in _KEEP_ENV_EXACT or name.startswith(_KEEP_ENV_PREFIXES)) and not _is_secret_env_name(name)
+    if os.name == "nt":
+        upper = name.upper()
+        allowed = upper in _KEEP_ENV_UPPER or upper.startswith(_KEEP_ENV_PREFIXES)
+    else:
+        allowed = name in _KEEP_ENV_EXACT or name.startswith(_KEEP_ENV_PREFIXES)
+    return allowed and not _is_secret_env_name(name)
 
 
 def clean_claude_env(base: dict[str, str] | None = None) -> dict[str, str]:
@@ -67,7 +78,7 @@ def claude_login_method() -> str | None:
     """Auth method Claude Code uses once token variables are removed ('claude.ai' = the subscription login)."""
     try:
         done = subprocess.run(
-            ["claude", "auth", "status"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+            [resolve_cli_binary("claude"), "auth", "status"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
             encoding="utf-8", errors="replace", env=clean_claude_env(),
         )
         info = json.loads(done.stdout)
@@ -107,7 +118,7 @@ def build_claude_brain_cmd(
     ``effort`` pins ``--effort`` so a run does not depend on the laptop user's own Claude Code settings.
     """
     cmd = [
-        "claude", "-p", prompt,
+        resolve_cli_binary("claude"), "-p", prompt,
         "--tools", "",
         "--mcp-config", str(mcp_config),
         "--strict-mcp-config",

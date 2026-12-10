@@ -134,6 +134,10 @@ def require_disk_id(settings: Settings) -> str:
 _DISK_LINE = re.compile(rb"^\s*ELVES_DISK_ID\s*=")
 
 
+def _on_windows() -> bool:
+    return os.name == "nt"
+
+
 def update_env_disk_id(env_path: Path, disk_id: str) -> None:
     """Set the ``ELVES_DISK_ID=`` line in ``env_path`` and leave every other byte untouched.
 
@@ -163,7 +167,8 @@ def update_env_disk_id(env_path: Path, disk_id: str) -> None:
             fh.write(b"".join(lines))
             fh.flush()
             os.fsync(fh.fileno())
-        os.chmod(tmp, mode)
+        if not _on_windows():
+            os.chmod(tmp, mode)
         os.replace(tmp, path)
     finally:
         try:

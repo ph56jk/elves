@@ -17,6 +17,7 @@ from .base import (
     bridge_args,
     default_auth_runner,
     filter_env,
+    resolve_cli_binary,
     result_output,
     strip_elves_prefix,
 )
@@ -49,10 +50,12 @@ def load_isolated_model_catalog(*, env: dict[str, str] | None = None, runner: An
         return _CACHED_STRIPPED_CATALOG
 
     run = runner or (
-        lambda cmd, *, env, timeout: subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout, check=False)
+        lambda cmd, *, env, timeout: subprocess.run(
+            cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False
+        )
     )
     try:
-        res = run(["codex", "debug", "models"], env=env, timeout=30)
+        res = run([resolve_cli_binary("codex"), "debug", "models"], env=env, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     if getattr(res, "returncode", 1) != 0:
@@ -100,7 +103,7 @@ class CodexAdapter(BrainAdapter):
     def check_auth(self, runner: Any = None) -> AuthStatus:
         run = runner or default_auth_runner
         try:
-            result = run(["codex", "login", "status"], env=self.env_allowlist(), timeout=30)
+            result = run([resolve_cli_binary("codex"), "login", "status"], env=self.env_allowlist(), timeout=30)
         except (OSError, subprocess.SubprocessError) as exc:
             return AuthStatus(False, detail=f"codex login status failed: {exc}")
         output = result_output(result)
@@ -144,7 +147,7 @@ class CodexAdapter(BrainAdapter):
         cleanup_paths: list[Path] = [empty_dir]
         args = bridge_args(job_id, agent, sandbox_id, sandbox_cwd, env_file, team=team)
         command = [
-            "codex",
+            resolve_cli_binary("codex"),
             "exec",
             "--json",
             "--ephemeral",

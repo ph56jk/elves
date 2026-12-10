@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
@@ -45,6 +46,21 @@ class BrainInvocation:
 
 
 _ENV_EXACT = {"PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "SHELL", "TMPDIR"}
+_WINDOWS_ENV_EXACT = frozenset(
+    {
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TEMP",
+        "TMP",
+    }
+)
 _ENV_PREFIXES = ("LC_", "XDG_", "ELVES_")
 _SECRET_PREFIXES = (
     "ANTHROPIC_",
@@ -78,6 +94,13 @@ _SECRET_PREFIXES = (
 _SECRET_FRAGMENTS = ("API_KEY", "AUTH_TOKEN", "ACCESS_TOKEN", "SECRET", "PASSWORD")
 
 
+def resolve_cli_binary(name: str) -> str:
+    """Resolve ``.cmd`` / ``.exe`` CLI shims on Windows while keeping bare command names on POSIX."""
+    if os.name == "nt":
+        return shutil.which(name) or name
+    return name
+
+
 def _is_secret_env_name(name: str) -> bool:
     upper = name.upper()
     compact = upper.replace("_", "").replace("-", "")
@@ -95,9 +118,16 @@ def filter_env(
     src = os.environ if base is None else base
     exact = set(_ENV_EXACT) | set(extra_exact)
     prefixes = tuple(_ENV_PREFIXES) + tuple(extra_prefixes)
+    on_windows = os.name == "nt"
+    win_exact = {item.upper() for item in (exact | _WINDOWS_ENV_EXACT)} if on_windows else set()
+    win_prefixes = tuple(prefix.upper() for prefix in prefixes) if on_windows else ()
     out: dict[str, str] = {}
     for key, value in src.items():
-        allowed = key in exact or key.startswith(prefixes)
+        if on_windows:
+            upper = key.upper()
+            allowed = upper in win_exact or upper.startswith(win_prefixes)
+        else:
+            allowed = key in exact or key.startswith(prefixes)
         if allowed and not _is_secret_env_name(key):
             out[key] = value
     return out

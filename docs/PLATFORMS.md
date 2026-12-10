@@ -1,0 +1,47 @@
+# Platforms: Linux, macOS, and Windows
+
+Elves runs the local CLI, terminal watcher, and coding-agent brain processes on your machine, while all agent code, tests, and git merges execute inside Linux (`node:24-bookworm`) Archil sandboxes. Because of that split, cross-platform differences live mostly in the local Python launcher, subprocess environment filtering, console encoding, and `elves pull`.
+
+## Support matrix
+
+| Platform | Verification status | Notes |
+|---|---|---|
+| **Linux (x86_64)** | Verified live on Archil + CI (`pytest`, `ruff`, `verify_quickstart.sh`) | Primary development environment; all 10 live Archil runs and live Codex `isolated` probe ran here. |
+| **macOS** | Shared POSIX codebase (offline suite compatible; untested on physical macOS hardware) | Shares Python/POSIX subprocess, `os.chmod`, signal handling, and `sh` behavior with Linux; `elves pull` explicitly guards against APFS/HFS+ case collisions. |
+| **Windows** | Hardened in code and verified offline via `os.name == "nt"` simulations (untested on physical Windows hardware) | Offline test suite, CLI help/doctor/mock/watch flows, `.cmd`/`.exe` binary shim resolution, case-insensitive env allowlists, signal/chmod guards, and read-only pack deletion are implemented in code; live runs on physical Windows were not executed. |
+
+## What Elves hardens for Windows and macOS
+
+- **Windows subprocess environment allowlist (`elves/brains/base.py`, `elves/brain_runner.py`):** When `os.name == "nt"`, `filter_env()` and `clean_claude_env()` match keys case-insensitively and preserve `SYSTEMROOT`, `WINDIR`, `COMSPEC`, `PATHEXT`, `USERPROFILE`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, and `TMP` so `claude` and `codex` can locate TLS certs, temp dirs, and home auth state. Secret-name denial (`ANTHROPIC_*`, `OPENAI_*`, `ARCHIL_*`, `*_API_KEY`, etc.) still takes precedence over every allow rule.
+- **`.cmd` / `.exe` shim resolution (`resolve_cli_binary`):** On Windows, Python `subprocess.run(["claude", ...])` without `shell=True` will not resolve `.cmd` npm shims unless the full path is found. `resolve_cli_binary("claude" | "codex")` calls `shutil.which()` on `nt` (and keeps the bare binary name on POSIX).
+- **UTF-8 child streams & legacy encodings:** Every child brain subprocess specifies `encoding="utf-8", errors="replace"` so Windows `cp1252` locales do not choke on Unicode glyphs. `elves watch` and `elves run` summary boxes automatically fall back to ASCII glyphs (`+`, `*`, `x`, `-`) when stdout cannot encode Unicode box characters.
+- **File permissions and signals (`elves/config.py`, `elves/hands.py`, `elves/orchestrator.py`):** `update_env_disk_id()`, `hands.py`, and `codex.py` skip POSIX `chmod` bit assertions on `nt`; `orchestrator.py` and `hands.py` wrap `signal.signal(SIGTERM/SIGHUP)` calls in `(ValueError, OSError, AttributeError)` guards.
+- **Safe git checkouts & `elves pull` (`elves/pull.py`, `.gitattributes`):**
+  - `.gitattributes` forces LF line endings across platforms (`* text=auto eol=lf`, `*.sh eol=lf`).
+  - `elves/pull.py` rejects case collisions and trailing-dot filenames (`FOO` vs `foo`, `file.` on NTFS/APFS/HFS+), strips backslash paths, creates symlinks as plain text files, and uses `_force_remove` (`stat.S_IWRITE`) so Windows deletes read-only git pack files cleanly during rollback.
+- **POSIX-only test guards:** Tests exercising POSIX permission modes (`0o600`/`0o700`) or host symlinks use `@pytest.mark.skipif(os.name == "nt", ...)`, while cross-platform tests pass cleanly.
+
+## Windows quickstart (PowerShell)
+
+`demo.sh` is a Bash script; on Windows without Git Bash or WSL, run the underlying CLI commands directly in PowerShell:
+
+```powershell
+uv sync
+Copy-Item .env.example .env
+# Edit .env and set ARCHIL_API_KEY=key-...
+uv run elves init
+uv run elves doctor --offline --json
+uv run elves run --task-file examples/secret-santa.md --mock --elves 3
+```
+
+Then in a second PowerShell window:
+
+```powershell
+uv run elves watch <job-id> --until-done
+```
+
+## Known platform caveats
+
+- **`demo.sh` requires `bash`** (Git Bash, WSL, macOS, or Linux); use the direct `uv run elves ...` CLI commands on native PowerShell/CMD.
+- **`elves hands` stdin/Ctrl+C forwarding** targets POSIX TTYs; interactive Ctrl+C passthrough to Claude Code has been exercised on Linux only.
+- **`scripts/verify_quickstart.sh`** is a POSIX Bash script for CI on Linux.

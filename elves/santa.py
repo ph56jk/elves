@@ -19,6 +19,7 @@ from .brain_runner import (
     BrainSpec,
     build_claude_brain_cmd,
     clean_claude_env,
+    resolve_cli_binary,
     run_brain,
 )
 from .live import DASHBOARD_PORT
@@ -365,7 +366,7 @@ def run_claude_json(
         mcp_config = Path(workdir) / "mcp-none.json"
         mcp_config.write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
         cmd = [
-            "claude",
+            resolve_cli_binary("claude"),
             "-p",
             prompt,
             "--tools",

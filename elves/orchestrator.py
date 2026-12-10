@@ -173,11 +173,21 @@ def _raise_interrupt(*_: Any) -> None:
 
 def _ignore_interrupts() -> Callable[[], None]:
     """Ignore SIGINT and SIGTERM (main thread only); returns a function that restores the previous handlers."""
-    previous = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGINT, signal.SIGTERM)}
+    previous: dict[int, Any] = {}
+    for sig in (signal.SIGINT, getattr(signal, "SIGTERM", None)):
+        if sig is None:
+            continue
+        try:
+            previous[sig] = signal.signal(sig, signal.SIG_IGN)
+        except (ValueError, OSError, AttributeError):
+            pass
 
     def restore() -> None:
         for sig, handler in previous.items():
-            signal.signal(sig, handler if handler is not None else signal.SIG_DFL)
+            try:
+                signal.signal(sig, handler if handler is not None else signal.SIG_DFL)
+            except (ValueError, OSError, AttributeError):
+                pass
 
     return restore
 
@@ -2336,9 +2346,13 @@ def run_job(
 
     restore_logs = route_library_logs(console)
     previous_term = None
+    sigterm = getattr(signal, "SIGTERM", None)
     in_main = threading.current_thread() is threading.main_thread()
-    if in_main:
-        previous_term = signal.signal(signal.SIGTERM, _raise_interrupt)
+    if in_main and sigterm is not None:
+        try:
+            previous_term = signal.signal(sigterm, _raise_interrupt)
+        except (ValueError, OSError, AttributeError):
+            previous_term = None
     try:
         # 1. INIT JOB
         run.phase("INIT")
@@ -2816,6 +2830,9 @@ def run_job(
         finally:
             if restore_sigint is not None:
                 restore_sigint()
-            if in_main and previous_term is not None:
-                signal.signal(signal.SIGTERM, previous_term)
+            if in_main and sigterm is not None and previous_term is not None:
+                try:
+                    signal.signal(sigterm, previous_term)
+                except (ValueError, OSError, AttributeError):
+                    pass
             restore_logs()
