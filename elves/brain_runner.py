@@ -83,18 +83,27 @@ def write_mcp_config(
     return path
 
 
-def build_claude_brain_cmd(prompt: str, mcp_config: Path, model: str = "sonnet") -> list[str]:
-    """The ``claude`` command line for one brain. Never uses ``--bare`` (it drops the OAuth login)."""
-    return [
+def build_claude_brain_cmd(
+    prompt: str, mcp_config: Path, model: str = "sonnet", effort: str | None = None
+) -> list[str]:
+    """The ``claude`` command line for one brain. Never uses ``--bare`` (it drops the OAuth login).
+
+    ``effort`` pins ``--effort`` so a run does not depend on the laptop user's own Claude Code settings.
+    """
+    cmd = [
         "claude", "-p", prompt,
         "--tools", "",
         "--mcp-config", str(mcp_config),
         "--strict-mcp-config",
         "--allowedTools", "mcp__elves__*",
         "--model", model,
+        "--disable-slash-commands",
         "--output-format", "stream-json",
         "--verbose",
     ]
+    if effort:
+        cmd += ["--effort", effort]
+    return cmd
 
 
 @dataclass

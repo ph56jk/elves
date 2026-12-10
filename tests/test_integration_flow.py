@@ -35,7 +35,10 @@ def wiring(monkeypatch):
 
     monkeypatch.setattr(orchestrator, "run_brains_parallel", fake_brains)
 
-    def fake_heal(*, prompt, mcp_config, model, job_id, disk, cwd, timeout_seconds=600, cancel_event=None):
+    def fake_heal(
+        *, prompt, mcp_config, model, job_id, disk, cwd, timeout_seconds=600, cancel_event=None, effort=None
+    ):
+        state["effort"] = effort
         state["heals"] += 1
         state["healed"] = True
         state["prompts"].append((prompt, model, json.loads(mcp_config.read_text())))
@@ -82,6 +85,7 @@ def test_merge_conflict_is_repaired_by_santa(wiring):
     assert result.merge_conflicts == ["elf-2"] and result.heal_rounds == 1 and wiring["heals"] == 1
     prompt, model, cfg = wiring["prompts"][0]
     assert model == "opus" and "conflict" in prompt and "repair round 1 of 2" in prompt
+    assert wiring["effort"] == "medium"  # ELVES_SANTA_EFFORT default reaches the repair brain
     server = cfg["mcpServers"]["elves"]["args"]
     assert "santa" in server and "--sandbox" in server
     assert result.merged_branches == ["elf-1", "elf-2"]

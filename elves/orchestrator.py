@@ -243,7 +243,7 @@ def _elf_specs(
         specs.append(
             BrainSpec(
                 agent=t.agent,
-                command=build_claude_brain_cmd(prompt, cfg, run.settings.elves_model),
+                command=build_claude_brain_cmd(prompt, cfg, run.settings.elves_model, effort=run.settings.elves_elf_effort),
                 cwd=brain_dir,
                 timeout_seconds=brain_timeout,
                 env=clean_claude_env(),
@@ -295,6 +295,7 @@ def _integrate(
             cwd=brain_dir,
             timeout_seconds=600,
             cancel_event=run.cancel,
+            effort=run.settings.elves_santa_effort,
         )
         if not brain.ok:
             raise OrchestratorError(f"Santa's repair round {result.heal_rounds} failed: {brain.error}")
@@ -501,8 +502,12 @@ def run_job(
             run.stage("Planning (mock plan)")
             plan: WorkshopPlan = build_mock_plan(task, elves)
         else:
-            run.stage(f"Santa is planning with Claude ({settings.elves_santa_model})")
-            plan = plan_with_santa(task, repo_tree, elves, settings.elves_santa_model)
+            run.stage(
+                f"Santa is planning with Claude ({settings.elves_santa_model}, effort {settings.elves_santa_effort})"
+            )
+            plan = plan_with_santa(
+                task, repo_tree, elves, settings.elves_santa_model, effort=settings.elves_santa_effort
+            )
         result.sandboxes_used = 1 + len(plan.tasks)
         write_plan(disk, job_id, plan)
         santa_core.write_file("CONTRACT.md", plan.contract)

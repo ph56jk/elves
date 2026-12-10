@@ -7,6 +7,27 @@ import pytest
 from elves.config import ConfigError
 
 
+def test_effort_settings_default_to_medium_and_are_read_from_env(tmp_path, monkeypatch):
+    for var in ("ELVES_SANTA_EFFORT", "ELVES_ELF_EFFORT"):
+        monkeypatch.delenv(var, raising=False)
+    assert (Settings().elves_santa_effort, Settings().elves_elf_effort) == ("medium", "medium")
+    env = tmp_path / ".env"
+    env.write_text("ELVES_SANTA_EFFORT=High\nELVES_ELF_EFFORT=low\n", encoding="utf-8")
+    s = load_settings(env)
+    assert (s.elves_santa_effort, s.elves_elf_effort) == ("high", "low")
+    monkeypatch.setenv("ELVES_ELF_EFFORT", "max")  # the process environment wins, as for every setting
+    assert load_settings(env).elves_elf_effort == "max"
+    assert "elves_elf_effort='max'" in repr(load_settings(env))
+
+
+def test_effort_settings_reject_unknown_levels(tmp_path, monkeypatch):
+    monkeypatch.delenv("ELVES_SANTA_EFFORT", raising=False)
+    env = tmp_path / ".env"
+    env.write_text("ELVES_SANTA_EFFORT=turbo\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="ELVES_SANTA_EFFORT must be one of low, medium, high, xhigh, max"):
+        load_settings(env)
+
+
 def test_settings_repr_redacts_key():
     s = Settings(archil_api_key="key-supersecret")
     assert "supersecret" not in repr(s)

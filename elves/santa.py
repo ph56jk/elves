@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import subprocess
@@ -247,12 +248,22 @@ def validate_plan(
 Runner = Callable[[str, str, str, int], str]
 
 
-def run_claude_json(prompt: str, schema_json: str, model: str, timeout_seconds: int) -> str:
-    """One non-interactive Claude Code call with a JSON schema and no tools. Never uses ``--bare``."""
+def run_claude_json(
+    prompt: str, schema_json: str, model: str, timeout_seconds: int, effort: str | None = None
+) -> str:
+    """One non-interactive Claude Code call with a JSON schema and no tools. Never uses ``--bare``.
+
+    The call loads none of the laptop user's MCP servers or skills and keeps no session, and ``effort`` pins
+    ``--effort`` instead of inheriting whatever the user's own Claude Code settings say.
+    """
     cmd = [
         "claude", "-p", prompt, "--tools", "", "--output-format", "json",
         "--json-schema", schema_json, "--model", model,
+        "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+        "--disable-slash-commands", "--no-session-persistence",
     ]
+    if effort:
+        cmd += ["--effort", effort]
     try:
         done = subprocess.run(
             cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout_seconds, env=clean_claude_env()
@@ -272,9 +283,10 @@ def plan_with_santa(
     *,
     runner: Runner | None = None,
     timeout_seconds: int = 600,
+    effort: str | None = None,
 ) -> WorkshopPlan:
     """Ask Santa for a plan; if it is invalid, ask once more with the problems listed."""
-    runner = runner or run_claude_json
+    runner = runner or functools.partial(run_claude_json, effort=effort)
     names = ", ".join(f"elf-{i}" for i in range(1, elves_count + 1))
     base = render_prompt("santa_plan.md", task=task, repo_tree=repo_tree, elves_count=elves_count, elf_names=names)
     schema = json.dumps(PLAN_JSON_SCHEMA)
@@ -309,11 +321,12 @@ def heal_with_santa(
     cwd: str,
     timeout_seconds: int = 600,
     cancel_event: threading.Event | None = None,
+    effort: str | None = None,
 ) -> BrainRunResult:
     """Run Santa's real brain (bridge pointed at Santa's sandbox) to repair a merge or failing tests."""
     spec = BrainSpec(
         agent="santa",
-        command=build_claude_brain_cmd(prompt, mcp_config, model),
+        command=build_claude_brain_cmd(prompt, mcp_config, model, effort=effort),
         cwd=cwd,
         timeout_seconds=timeout_seconds,
         env=clean_claude_env(),

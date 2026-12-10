@@ -17,19 +17,25 @@ class ConfigError(RuntimeError):
     """Raised when required configuration is missing."""
 
 
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")  # the choices of `claude --effort`
+
+
 class Settings(BaseModel):
     archil_api_key: str | None = None
     archil_region: str = "aws-us-east-1"
     elves_disk_id: str | None = None
     elves_model: str = "sonnet"
     elves_santa_model: str = "opus"
+    elves_santa_effort: str = "medium"  # `claude --effort` for Santa's planning and repair calls
+    elves_elf_effort: str = "medium"  # `claude --effort` for every elf brain
 
     def __repr__(self) -> str:  # never leak the key
         key = "<set>" if self.archil_api_key else "<unset>"
         return (
             f"Settings(archil_api_key={key}, archil_region={self.archil_region!r}, "
             f"elves_disk_id={self.elves_disk_id!r}, elves_model={self.elves_model!r}, "
-            f"elves_santa_model={self.elves_santa_model!r})"
+            f"elves_santa_model={self.elves_santa_model!r}, elves_santa_effort={self.elves_santa_effort!r}, "
+            f"elves_elf_effort={self.elves_elf_effort!r})"
         )
 
     __str__ = __repr__
@@ -61,6 +67,12 @@ def load_settings(env_path: Path | None = None) -> Settings:
         value = _clean(env.get(var))
         if value:
             kwargs[field] = value
+    for field, var in (("elves_santa_effort", "ELVES_SANTA_EFFORT"), ("elves_elf_effort", "ELVES_ELF_EFFORT")):
+        value = _clean(env.get(var))
+        if value:
+            if value.lower() not in EFFORT_LEVELS:
+                raise ConfigError(f"{var} must be one of {', '.join(EFFORT_LEVELS)}; got {value!r}")
+            kwargs[field] = value.lower()
     return Settings(**kwargs)
 
 
