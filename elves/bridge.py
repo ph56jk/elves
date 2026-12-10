@@ -11,6 +11,7 @@ import json
 import logging
 import posixpath
 import re
+import shlex
 import sys
 import tempfile
 import time
@@ -22,7 +23,10 @@ from .archil_client import exec_with_retry, redact_secrets
 log = logging.getLogger("elves.bridge")
 
 MAX_OUTPUT_CHARS = 30_000
+MAX_CHAT_WAIT_SECONDS = 60  # one blocked call stays well under the 120 s the bash tool already allows
+CHAT_POLL_SECONDS = 2.0
 _MENTION = re.compile(r"@([a-zA-Z0-9_-]+)")
+_AGENT_NAME = re.compile(r"elf-\d+|santa")  # mention tokens that must name a real teammate
 _SKIP_DIRS = [".git", "node_modules", "__pycache__", ".venv"]
 
 
@@ -160,13 +164,17 @@ else:
 class BridgeCore:
     """The nine tools an elf can use. Instantiated once per MCP server process."""
 
-    def __init__(self, sandbox: Any, disk: Any, job_id: str, agent: str, cwd: str = "/work") -> None:
+    def __init__(
+        self, sandbox: Any, disk: Any, job_id: str, agent: str, cwd: str = "/work", team: list[str] | None = None
+    ) -> None:
         self.sandbox = sandbox
         self.disk = disk
         self.job_id = job_id
         self.agent = agent
         self.cwd = cwd
+        self.team = set(team) if team else None  # known agent names, for @mention checks
         self._last_ts = 0
+        self._read_cursor = 0  # newest chat timestamp this agent has been shown
 
     # ------------------------------------------------------------------ helpers
     def _now_ms(self) -> int:
@@ -371,49 +379,94 @@ class BridgeCore:
 
         return self._run("grep", {"pattern": pattern, "path": path}, go)
 
-    def chat_say(self, message: str) -> str:
-        """Post a message to the team chat. Use @name to mention another elf."""
+    def _pushed_head(self) -> str:
+        """``<agent>@<short sha>`` if HEAD is exactly what this agent last pushed to its own branch, else raise."""
+        ref = f"refs/remotes/origin/{self.agent}"
+        res = exec_with_retry(
+            self.sandbox, f"git rev-parse --short HEAD {shlex.quote(ref)}", cwd=self.cwd, timeout_seconds=60
+        )
+        ids = res.stdout.split()
+        if res.exit_code != 0 or len(ids) != 2:
+            raise ValueError(f"origin/{self.agent} not found: commit and push before using attach_commit")
+        if ids[0] != ids[1]:
+            raise ValueError(f"HEAD {ids[0]} is not pushed (origin/{self.agent} is at {ids[1]}): push first")
+        return f"{self.agent}@{ids[0]}"
+
+    def chat_say(self, message: str, attach_commit: bool = False) -> str:
+        """Post a message to the team chat. Use @name to mention a teammate. With ``attach_commit`` the bridge appends
+        the id of your HEAD commit, and refuses if HEAD is not pushed to your branch on origin."""
 
         def go() -> str:
+            mentions = sorted(set(_MENTION.findall(message)))
+            if self.team is not None:
+                unknown = [m for m in mentions if _AGENT_NAME.fullmatch(m) and m not in self.team]
+                if unknown:
+                    raise ValueError(
+                        f"no teammate named {', '.join('@' + m for m in unknown)}; the team is "
+                        + ", ".join(sorted(self.team))
+                    )
+            text = f"{message} [pushed {self._pushed_head()}]" if attach_commit else message
             ts = self._now_ms()
-            payload = {
-                "ts_ms": ts,
-                "agent": self.agent,
-                "message": message,
-                "mentions": sorted(set(_MENTION.findall(message))),
-            }
+            payload = {"ts_ms": ts, "agent": self.agent, "message": text, "mentions": mentions}
             self.disk.put_object(
                 self._key("chat", f"{ts}-{self.agent}.json"),
                 json.dumps(payload, ensure_ascii=False),
                 "application/json",
             )
-            return f"Posted to chat at {ts}"
+            return f"Posted to chat at {ts}" + (f": {text}" if attach_commit else "")
 
-        return self._run("chat_say", {"message": message}, go)
+        return self._run("chat_say", {"message": message, "attach_commit": attach_commit}, go)
 
-    def chat_read(self, since_ms: int = 0) -> str:
-        """Read chat messages newer than ``since_ms`` (epoch milliseconds)."""
+    def _chat_rows(self, after_ms: int) -> list[tuple[int, str, str, bool]]:
+        """``(ts, author, line, mentions_me)`` for every chat message newer than ``after_ms``, oldest first."""
+        listing = self.disk.list_objects(self._key("chat") + "/", recursive=True)
+        entries: list[tuple[int, str]] = []
+        for obj in listing.objects:
+            m = re.match(r"^(\d+)-.+\.json$", obj.key.rsplit("/", 1)[-1])
+            if m and int(m.group(1)) > after_ms:
+                entries.append((int(m.group(1)), obj.key))
+        rows = []
+        for ts, key in sorted(entries):
+            try:
+                data = json.loads(self.disk.get_object(key).decode("utf-8"))
+            except Exception as exc:
+                rows.append((ts, "?", f"[{ts}] (unreadable message: {exc})", False))
+                continue
+            author = str(data.get("agent", "?"))
+            mentioned = self.agent in (data.get("mentions") or [])
+            rows.append((ts, author, f"[{ts}] {author}: {data.get('message', '')}", mentioned))
+        return rows
+
+    def chat_read(self, since_ms: int = 0, wait_seconds: int = 0, mentions_only: bool = False) -> str:
+        """Read chat messages newer than ``since_ms`` (epoch milliseconds); ``mentions_only`` keeps only messages that
+        @mention you. With ``wait_seconds`` (at most 60) it blocks until a teammate's message you have not been shown
+        yet arrives, and returns only such messages: use it instead of polling."""
 
         def go() -> str:
-            prefix = self._key("chat") + "/"
-            listing = self.disk.list_objects(prefix, recursive=True)
-            entries: list[tuple[int, str]] = []
-            for obj in listing.objects:
-                name = obj.key.rsplit("/", 1)[-1]
-                m = re.match(r"^(\d+)-.+\.json$", name)
-                if m and int(m.group(1)) > since_ms:
-                    entries.append((int(m.group(1)), obj.key))
-            entries.sort()
-            lines = []
-            for ts, key in entries:
-                try:
-                    data = json.loads(self.disk.get_object(key).decode("utf-8"))
-                    lines.append(f"[{ts}] {data.get('agent', '?')}: {data.get('message', '')}")
-                except Exception as exc:
-                    lines.append(f"[{ts}] (unreadable message: {exc})")
-            return "\n".join(lines) if lines else "No new messages."
+            wait = max(0, min(int(wait_seconds), MAX_CHAT_WAIT_SECONDS))
+            after = max(since_ms, self._read_cursor) if wait else since_ms
+            deadline = time.monotonic() + wait
+            while True:
+                rows = self._chat_rows(after)
+                if rows:
+                    after = rows[-1][0]
+                    self._read_cursor = max(self._read_cursor, after)
+                lines = [
+                    line
+                    for _, author, line, mentioned in rows
+                    if (mentioned or not mentions_only) and not (wait and author == self.agent)
+                ]
+                remaining = deadline - time.monotonic()
+                if lines or remaining <= 0:
+                    break
+                time.sleep(min(CHAT_POLL_SECONDS, remaining))
+            if lines:
+                return "\n".join(lines)
+            return f"No new messages after waiting {wait}s." if wait else "No new messages."
 
-        return self._run("chat_read", {"since_ms": since_ms}, go)
+        return self._run(
+            "chat_read", {"since_ms": since_ms, "wait_seconds": wait_seconds, "mentions_only": mentions_only}, go
+        )
 
     def board_update(self, status: str, summary: str) -> str:
         """Update your row on the task board (for example status 'working', 'blocked' or 'done')."""

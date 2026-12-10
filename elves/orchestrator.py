@@ -170,6 +170,11 @@ def _git_commits(sandbox: Any, rev_range: str) -> list[str]:
     return [line.strip() for line in res.stdout.splitlines() if line.strip()] if res.exit_code == 0 else []
 
 
+def _team_roster(plan: WorkshopPlan) -> list[str]:
+    """Every agent name a bridge may @mention in this job."""
+    return [t.agent for t in plan.tasks] + ["santa"]
+
+
 def _elf_specs(
     run: _Run,
     plan: WorkshopPlan,
@@ -198,7 +203,7 @@ def _elf_specs(
             continue
         cfg = write_mcp_config(
             Path(brain_dir), elves_bin=elves_bin, job_id=run.job_id, agent=t.agent, sandbox_id=sandbox_id,
-            cwd=WORK, env_file=str(env_file) if env_file else None,
+            cwd=WORK, env_file=str(env_file) if env_file else None, team=_team_roster(plan),
         )
         prompt = render_prompt(
             "elf_work.md",
@@ -244,7 +249,7 @@ def _integrate(
         run.stage(f"Santa repair round {result.heal_rounds}/{MAX_HEAL_ROUNDS}: {kind}")
         cfg = write_mcp_config(
             Path(brain_dir), elves_bin=elves_bin, job_id=run.job_id, agent="santa", sandbox_id=santa.id,
-            cwd=WORK, env_file=str(env_file) if env_file else None,
+            cwd=WORK, env_file=str(env_file) if env_file else None, team=_team_roster(plan),
         )
         prompt = render_prompt(
             "santa_integrate.md",

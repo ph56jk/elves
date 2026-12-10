@@ -63,11 +63,21 @@ def claude_login_method() -> str | None:
 
 
 def write_mcp_config(
-    directory: Path, *, elves_bin: str, job_id: str, agent: str, sandbox_id: str, cwd: str, env_file: str | None
+    directory: Path,
+    *,
+    elves_bin: str,
+    job_id: str,
+    agent: str,
+    sandbox_id: str,
+    cwd: str,
+    env_file: str | None,
+    team: list[str] | None = None,
 ) -> Path:
     args = ["bridge", "--job", job_id, "--agent", agent, "--sandbox", sandbox_id, "--cwd", cwd]
     if env_file:
         args += ["--env-file", env_file]
+    if team:
+        args += ["--team", ",".join(team)]
     path = Path(directory) / f"mcp-{agent}.json"
     path.write_text(json.dumps({"mcpServers": {"elves": {"command": elves_bin, "args": args}}}))
     return path
