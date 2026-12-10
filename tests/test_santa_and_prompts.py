@@ -200,6 +200,7 @@ def test_elf_prompt_contains_the_protocol():
     text = render_prompt(
         "elf_work.md", agent="elf-2", branch="elf-2", task_title="UI", task_instructions="Build it", job_task="Big goal",
         contract="THE CONTRACT TEXT", owned_files="- public/index.html", peers="elf-1, elf-3", minutes=20,
+        team="- elf-1: API. Owns server.js.", upstream="elf-1", downstream="elf-3", provides="public/ page",
     )
     for needle in ("elf-2", "UI", "Build it", "Big goal", "THE CONTRACT TEXT", "- public/index.html", "elf-1, elf-3",
                    "chat_say", "chat_read", "@mention", "board_update", "git push origin elf-2", "ONLY these files",
@@ -211,7 +212,32 @@ def test_elf_prompt_contains_the_protocol():
 def test_integrate_prompt():
     text = render_prompt(
         "santa_integrate.md", round_num=1, max_rounds=2, failure_kind="tests failed", details="not ok 3", contract="C",
-        install_cmd="npm install", test_cmd="npm test",
+        install_cmd="npm install", test_cmd="npm test", ownership="- elf-1: server.js",
     )
-    for needle in ("round 1 of 2", "tests failed", "not ok 3", "npm install", "npm test", "conflict", "chat_say"):
+    for needle in ("round 1 of 2", "tests failed", "not ok 3", "npm install", "npm test", "conflict", "chat_say",
+                   "- elf-1: server.js", "@mention only the"):
         assert needle in text, needle
+
+
+def test_elf_prompt_has_the_handoff_protocol_and_chat_rules():
+    text = render_prompt(
+        "elf_work.md", agent="elf-2", branch="elf-2", task_title="API", task_instructions="I", job_task="G",
+        contract="C", owned_files="- server.js", peers="elf-1, elf-3", minutes=20, team="T", upstream="elf-1",
+        downstream="elf-3", provides="routes",
+    )
+    for needle in ("Upstream (you run their code): elf-1", "Downstream (they run your code): elf-3",
+                   "You hand over: routes", "chat_read(wait_seconds=60, mentions_only=true)", "attach_commit=true",
+                   "git merge -q --no-edit origin/<upstream>", "Never claim that a teammate",
+                   "No \"starting\" notes", "4 empty waits"):
+        assert needle in text, needle
+    assert "a short note when you start" not in text  # the old unconditional, mention-less chatter
+
+
+def test_team_lines_describe_handoffs_for_the_elf_prompt():
+    from elves.orchestrator import _ownership_lines, _team_lines
+
+    p = plan()
+    lines = _team_lines(p, "elf-2").splitlines()
+    assert lines[0] == "- elf-1: api. Owns package.json, server.js. Hands over: the API."
+    assert lines[1] == "- elf-2 (you): ui. Owns public/index.html. Runs code from: elf-1."
+    assert _ownership_lines(p).splitlines()[-1] == "- santa: CONTRACT.md"

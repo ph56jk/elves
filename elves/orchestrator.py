@@ -170,6 +170,24 @@ def _git_commits(sandbox: Any, rev_range: str) -> list[str]:
     return [line.strip() for line in res.stdout.splitlines() if line.strip()] if res.exit_code == 0 else []
 
 
+def _team_lines(plan: WorkshopPlan, me: str) -> str:
+    """One line per elf for the elf prompt: role, owned files, what it hands over and whose code it runs."""
+    lines = []
+    for o in plan.tasks:
+        line = f"- {o.agent}{' (you)' if o.agent == me else ''}: {o.title}. Owns {', '.join(o.owns)}."
+        if o.provides.strip():
+            line += f" Hands over: {o.provides.strip().rstrip('.')}."
+        if o.depends_on:
+            line += f" Runs code from: {', '.join(o.depends_on)}."
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _ownership_lines(plan: WorkshopPlan) -> str:
+    """Who owns what, for Santa's repair prompt (so it @mentions the real owner of a file it fixed)."""
+    return "\n".join(f"- {t.agent}: {', '.join(t.owns)}" for t in plan.tasks) + "\n- santa: CONTRACT.md"
+
+
 def _team_roster(plan: WorkshopPlan) -> list[str]:
     """Every agent name a bridge may @mention in this job."""
     return [t.agent for t in plan.tasks] + ["santa"]
@@ -205,6 +223,7 @@ def _elf_specs(
             Path(brain_dir), elves_bin=elves_bin, job_id=run.job_id, agent=t.agent, sandbox_id=sandbox_id,
             cwd=WORK, env_file=str(env_file) if env_file else None, team=_team_roster(plan),
         )
+        downstream = [o.agent for o in plan.tasks if t.agent in o.depends_on]
         prompt = render_prompt(
             "elf_work.md",
             agent=t.agent,
@@ -216,6 +235,10 @@ def _elf_specs(
             owned_files="\n".join(f"- {o}" for o in t.owns),
             peers=", ".join(others) or "none",
             minutes=max(1, brain_timeout // 60),
+            team=_team_lines(plan, t.agent),
+            upstream=", ".join(t.depends_on) or "none",
+            downstream=", ".join(downstream) or "none",
+            provides=t.provides.strip() or "nothing (no teammate runs your code)",
         )
         specs.append(
             BrainSpec(
@@ -260,6 +283,7 @@ def _integrate(
             contract=plan.contract,
             install_cmd=plan.integration.install,
             test_cmd=plan.integration.test,
+            ownership=_ownership_lines(plan),
         )
         post_chat(run.disk, run.job_id, "santa", f"Repair round {result.heal_rounds}: {kind}")
         brain = heal_with_santa(
