@@ -30,7 +30,7 @@ The important consequence is that the laptop orchestrates and thinks, while untr
 
 | Module | Role |
 |---|---|
-| `elves/cli.py` | Typer entry point. Provides `elves init`, `run`, `watch`, `jobs`, `report`, `cleanup`, and the internal `elves bridge` command. Loads `.env`, checks configuration, and prints the final app/report URLs. |
+| `elves/cli.py` | Typer entry point. Provides `elves init`, `run`, `watch`, `jobs`, `report`, `cleanup`, and the internal `elves bridge` command. Loads `.env`, checks configuration, and ends `elves run` with the summary box from `elves/run_summary.py` (status, app, dashboard, report, time, cost estimate). |
 | `elves/orchestrator.py` | The job state machine. Creates and tracks sandboxes, seeds the repository, starts planning and worker brains, integrates branches, starts and verifies the app, publishes the report, and performs cleanup in a `finally` block. |
 | `elves/santa.py` | Santa's planning and repair logic. Defines the plan JSON schema, renders prompts, extracts Claude's structured output, validates ownership rules, retries one invalid plan, and runs Santa's repair brain. |
 | `elves/brain_runner.py` | Runs brain processes concurrently on the laptop. Builds exact Claude Code command lines, writes per-agent MCP configs, strips Anthropic token environment variables, checks the Claude login method, enforces timeouts/cancellation, retries the zero-tool startup flake once, and redacts stream logs. |
@@ -39,6 +39,8 @@ The important consequence is that the laptop orchestrates and thinks, while untr
 | `elves/workshop.py` | The shared-disk data layer. Owns job ids, object keys, JSON encoding/decoding, atomic one-file-per-chat-message writes, board state, append-only JSONL logs, results, and job listing. |
 | `elves/watch.py` | A Rich terminal dashboard for one job. It reads only the shared disk (metadata, board, chat and latest tool logs), so it can watch a run without attaching to any sandbox or brain process. |
 | `elves/report.py` | Builds `result/report.html`, a single self-contained escaped HTML page with inline CSS and no external assets, uploads it to the disk and creates a seven-day share link. |
+| `elves/live.py` | The live web dashboard. A background thread re-renders the report as `result/live.html` (plus a LIVE banner and a 3-second meta refresh) every few seconds; Santa's sandbox serves the `result/` folder on port 8080. At the end the page becomes the final report. |
+| `elves/cost.py` | The Archil cost estimate: recorded sandbox minutes x (vCPUs x $0.055/vCPU-hour + GiB x $0.020/GiB-hour). Used by the report, `elves watch`, the dashboard and the summary box. Always labelled as an estimate. |
 | `elves/archil_client.py` | Thin Archil SDK helpers: create/open the workshop disk, create labelled TTL-limited sandboxes, retry transient `exec` connection errors, redact secrets, expose ports as full URLs, stop/delete sandboxes, and clean up by label. |
 | `elves/config.py`, `elves/models.py` | Supporting configuration and pydantic schemas. `config.py` loads `.env` and updates only the `ELVES_DISK_ID=` line; `models.py` defines the plan, chat, board, log, metadata and result shapes. |
 
@@ -52,7 +54,11 @@ The orchestrator implements the phases below. Metadata statuses visible through 
 2. The CLI settings are validated, an Archil client and the workshop disk are opened, and a unique job id is generated. Job ids look like `20261210-0830Z-build-a-tiny-node-app`; if the minute/slug already exists, `-2`, `-3`, ... is appended.
 3. `task.md` and initial `meta.json` are written to the disk.
 4. Santa's sandbox is created with labels `app=elves`, `job=<job_id>`, `agent=santa`, a mounted `/workshop` disk, `on_timeout=delete`, and an initial TTL of `max(1800, (keep_alive_minutes + 20) * 60)` seconds.
-5. Inside Santa's sandbox git is configured with a local `santa@elves.local` identity. If `--repo` was supplied, it is cloned as a bare repository; otherwise a new bare repository is created at `/workshop/jobs/<job_id>/repo.git`, `/work` is initialized, seeded with `README.md` and `.gitignore`, committed, and pushed to `main`.
+5. Inside Santa's sandbox git is configured with a local `santa@elves.local` identity and `/workshop/jobs/<job_id>/result` is created.
+6. The live dashboard starts (best effort; a failure only prints a warning). `index.html` and a first `live.html` are written to `jobs/<job_id>/result/`, a background thread keeps rewriting `live.html` every 3 seconds, `sandbox.run("python3 -m http.server 8080 --bind 0.0.0.0 --directory /workshop/jobs/<job_id>/result")` serves the folder from Santa's sandbox, and `expose_port(8080)` gives its public URL. The CLI prints `https://<hostname>/live.html` before planning starts and stores it as `dashboard_url` in `meta.json`.
+7. If `--repo` was supplied, it is cloned as a bare repository; otherwise a new bare repository is created at `/workshop/jobs/<job_id>/repo.git`, `/work` is initialized, seeded with `README.md` and `.gitignore`, committed, and pushed to `main`.
+
+Every sandbox's request and deletion time is recorded (`SandboxUsage`) and kept in `meta.json` as `sandboxes`, which is what the cost estimate is computed from.
 
 ### 2. PLAN
 
@@ -112,28 +118,30 @@ Integration happens in Santa's sandbox, in `/work`:
 5. Unless disabled by tests, the laptop performs an HTTP GET against the public URL with retries.
 6. The URL is stored in `meta.json`/the result, announced in chat and on the board, and the job status becomes `done`.
 
-### 7. REPORT
+### 7. CLEANUP
 
-Reporting is in the orchestrator's `finally` path, so success, failure and cancellation all attempt to leave a report:
+Cleanup is in the orchestrator's `finally` path and runs before the report, so sandboxes stop costing money as early as possible and the report sees their real lifetimes. It is deliberate and layered:
 
-1. The current `summary.json` and final metadata are written.
-2. `publish_report()` reads task, metadata, plan, summary, board, chat and tool logs back from the disk.
-3. It renders a self-contained HTML report, writes it to `jobs/<id>/result/report.html`, creates a `disk.share(..., expires_in=604800)` URL (seven days), and stores that URL in both `meta.json` and `summary.json`.
-4. Report failure is non-fatal: cleanup still happens.
-
-`elves report <job>` can later rebuild the HTML from the disk and mint a fresh seven-day link.
-
-### 8. CLEANUP
-
-Cleanup is deliberate and layered:
-
-- a cancel event is set so running brain processes terminate instead of waiting for their full timeout;
+- a cancel event is set so running brain processes terminate instead of waiting for their full timeout, and the dashboard thread stops refreshing;
 - elf sandboxes are stopped and deleted in parallel;
-- Santa's sandbox is also stopped and deleted, except after a successful run with positive `--keep-alive`, when it intentionally remains until Archil's timeout deletes it;
-- final `summary.json` and `meta.json` are written after cleanup;
+- Santa's sandbox is also stopped and deleted, except after a successful run with positive `--keep-alive`, when it intentionally remains (serving the app and the dashboard) until Archil's timeout deletes it;
+- leftover sandboxes labelled for the job are reconciled; every sandbox that is gone gets its end time recorded, and a kept Santa is recorded with its keep-alive so the estimate can show it separately;
 - the temporary local MCP-config directory is removed;
 - SIGINT and SIGTERM both lead through the same `finally` cleanup path in the main thread;
 - every sandbox still has `on_timeout=delete` as the infrastructure-level safety net, and `elves cleanup` can delete anything left behind by selecting labels `app=elves` and optionally `job=<id>`.
+
+### 8. REPORT, FINAL DASHBOARD AND SUMMARY
+
+Success, failure and cancellation all attempt to leave a report:
+
+1. The cost estimate is computed and `summary.json` (with a `cost_estimate` block) and final metadata are written.
+2. `publish_report()` reads task, metadata, plan, summary, board, chat and tool logs back from the disk.
+3. It renders a self-contained HTML report, writes it to `jobs/<id>/result/report.html`, creates a `disk.share(..., expires_in=604800)` URL (seven days), and stores that URL in both `meta.json` and `summary.json`.
+4. Report failure is non-fatal.
+5. Final `summary.json` and `meta.json` are written, then `live.html` is replaced by the final report without the refresh tag. It stays reachable while Santa's sandbox is alive (only after a successful run with `--keep-alive` above 0).
+6. `elves run` prints the summary box: status, app URL, dashboard URL, report link, time and the cost estimate. URLs to a deleted Santa are marked offline.
+
+`elves report <job>` can later rebuild the HTML from the disk and mint a fresh seven-day link.
 
 ## Exact shared-disk layout
 
@@ -159,20 +167,22 @@ jobs/<id>/
 │   ├── santa.jsonl                 # append-only JSON Lines audit/stream events
 │   ├── elf-1.jsonl
 │   └── elf-N.jsonl
-└── result/
+└── result/                         # served on port 8080 by Santa's sandbox while it is alive
     ├── summary.json                # machine-readable final outcome
-    └── report.html                 # self-contained human-readable report
+    ├── report.html                 # self-contained human-readable report
+    ├── live.html                   # live dashboard page; the final report once the job ends
+    └── index.html                  # redirects the bare dashboard URL to live.html
 ```
 
 ### Object contents
 
 - `task.md`: the original task text written once at INIT.
 - `plan.json`: `summary`, `contract`, `tasks`, `integration`. Each task has `id`, `agent`, `title`, `instructions`, `owns` and `depends_on`; integration has `install`, `test`, `start` and `port`.
-- `meta.json`: `job_id`, `task`, `created_at`, `mode` (`mock` or `claude`), `elves_count`, `status`, optional `app_url`, `santa_sandbox_id`, `duration_seconds`, `tests_passed` and `report_url`.
+- `meta.json`: `job_id`, `task`, `created_at`, `mode` (`mock` or `claude`), `elves_count`, `status`, optional `app_url`, `santa_sandbox_id`, `duration_seconds`, `tests_passed`, `report_url` and `dashboard_url`, and `sandboxes`: one `SandboxUsage` per sandbox (`agent`, `sandbox_id`, `vcpu`, `mem_mib`, `started_ms`, `ended_ms` or null while running, `max_ttl_seconds`, `keep_alive_seconds`).
 - `board/<agent>.json`: `agent`, `status`, `summary`, `updated_ms`, and optionally `task_id` and `title` when written by the orchestrator.
 - `chat/<ms>-<agent>.json`: `ts_ms`, `agent`, `message`, and a sorted unique `mentions` list extracted from `@name` tokens. A single object put is atomic, so there is no need for a mutable chat log file or locking. Timestamps are made strictly increasing per writer process.
 - `logs/<agent>.jsonl`: one JSON object per line with `ts_ms`, `agent`, `tool`, `duration_ms`, `ok`, `args` and optional `error`. Bridge audit entries omit `kind` (readers treat the pydantic default as `tool`); brain-runner stream entries explicitly use `kind="stream"`.
-- `result/summary.json`: final status/error, app/report URLs, test result, merged branches, conflicts, repair rounds, sandboxes used, commits by agent, per-step timings, elf brain results, duration and keep-alive setting. (`test_output` is kept in the in-memory `RunResult` but is not currently written to this object.)
+- `result/summary.json`: final status/error, app/report URLs, test result, merged branches, conflicts, repair rounds, sandboxes used, commits by agent, per-step timings, elf brain results, duration, keep-alive setting and `cost_estimate` (`usd`, `keep_alive_usd`, `sandbox_minutes`, the two rates and a note that it is an estimate). (`test_output` is kept in the in-memory `RunResult` but is not currently written to this object.)
 - `result/report.html`: rendered HTML report. It is derived only from disk state, so it can be regenerated after the processes and most sandboxes are gone.
 
 Nothing in `workshop.py` deletes old job objects; `elves jobs` intentionally lists legacy jobs even if they predate `meta.json`.
@@ -229,6 +239,9 @@ sequenceDiagram
     U->>CLI: elves run "task" [--elves N]
     CLI->>D: write task.md and meta.json
     CLI->>SS: create labelled TTL-limited sandbox, mount /workshop
+    CLI->>D: write result/index.html and result/live.html (then every 3 s from a thread)
+    CLI->>SS: sandbox.run(http.server on result/), expose_port(8080)
+    CLI-->>U: live dashboard URL
     CLI->>SS: initialize or clone bare repo.git; seed and push main
 
     alt real Claude mode
@@ -270,15 +283,15 @@ sequenceDiagram
     CLI->>SS: sandbox.run(start command)
     CLI->>SS: probe local port, then expose_port(port)
     SS-->>CLI: public hostname
-    CLI->>D: write status meta.json and result/summary.json
-    CLI->>D: write result/report.html and create 7-day share link
     CLI->>ES: stop and delete elf sandboxes
 
     alt successful demo with positive keep-alive
-        Note over SS: Santa sandbox remains until its Archil timeout, keeping the app reachable
+        Note over SS: Santa sandbox remains until its Archil timeout, keeping the app and dashboard reachable
     else normal cleanup
         CLI->>SS: stop and delete Santa sandbox
     end
-    CLI->>D: rewrite final result/summary.json and meta.json after cleanup
-    CLI-->>U: final status, app URL, report URL
+    CLI->>D: write meta.json and result/summary.json with sandbox lifetimes and cost estimate
+    CLI->>D: write result/report.html and create 7-day share link
+    CLI->>D: rewrite final result/summary.json and meta.json; replace live.html with the final report
+    CLI-->>U: summary box: status, app, dashboard, report, time, cost estimate
 ```

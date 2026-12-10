@@ -50,6 +50,7 @@ flowchart LR
     ELF2_BOX["elf-2 sandbox<br/>branch elf-2"]
     DISK[(One shared Archil disk<br/>repo.git + board/ + chat/ + logs/ + result/)]
     APPURL["temporary https app URL"]
+    LIVEURL["live dashboard URL<br/>port 8080, result/live.html"]
   end
 
   SANTA_BRAIN -->|MCP stdio for repairs| SANTA_BRIDGE
@@ -71,18 +72,19 @@ flowchart LR
   WATCH -->|list_objects + get_object| DISK
   ORCH -->|put_object(report.html) + disk.share(...)| DISK
   SANTA_BOX -->|expose_port(port)| APPURL
+  SANTA_BOX -->|http.server + expose_port 8080| LIVEURL
 ```
 
 Santa is two things in this diagram: a local Claude brain used for planning and repair, and an Archil sandbox used as the integration workspace. Planning is a separate no-tools Claude JSON call; the MCP bridge is attached when Santa's repair brain needs sandbox access. The deterministic orchestrator — not the model — performs the final merge, test, port exposure, cleanup, and report publishing calls.
 
 A run goes through these phases:
 
-1. **INIT** — create Santa's sandbox, create or clone a bare git repository at `jobs/<job>/repo.git` on the shared disk, and prepare a working tree (seeded with initial files when starting fresh).
+1. **INIT** — create Santa's sandbox, start the live web dashboard (its URL is printed right away), create or clone a bare git repository at `jobs/<job>/repo.git` on the shared disk, and prepare a working tree (seeded with initial files when starting fresh).
 2. **PLAN** — Santa produces a validated JSON plan: a concrete `CONTRACT.md`, exactly one task per elf, disjoint file ownership, and install/test/start commands. Mock mode uses a fixed deterministic plan instead.
 3. **SPAWN** — create one Archil sandbox per elf in parallel; each mounts the same disk at `/workshop`, clones the shared repository into `/work`, and checks out its own branch.
 4. **WORK** — run the elf brains in parallel on the laptop. Through the bridge they can use exactly nine MCP tools: `bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, and `board_update`.
 5. **INTEGRATE** — merge every elf branch in Santa's sandbox, install dependencies, and run tests. In real Claude mode Santa gets at most two repair rounds for merge conflicts or failing tests.
-6. **SHOWTIME** — start the app as a background sandbox process, expose its port, verify the public URL, publish a self-contained HTML report, and clean up. Elf sandboxes are deleted in a `finally` block; Santa's sandbox remains only for the configured demo keep-alive time.
+6. **SHOWTIME** — start the app as a background sandbox process, expose its port, verify the public URL, clean up, then publish a self-contained HTML report and switch the dashboard to it. Elf sandboxes are deleted in a `finally` block; Santa's sandbox remains only for the configured demo keep-alive time. `elves run` ends with a summary box: app, dashboard, report, time and an Archil cost estimate.
 
 ## How Elves uses Archil
 
@@ -97,12 +99,12 @@ Elves is not a generic sandbox wrapper with a few shell calls sprinkled in; the 
 | `client.sandboxes.get(id)` | Reconnects a local bridge process to the one sandbox assigned to its agent. |
 | `client.sandboxes.list(labels=...)` | Implements `elves cleanup` by finding sandboxes labelled `app=elves`, optionally narrowed to one job. |
 | `Sandbox.exec` (`sandbox.exec(command, cwd=..., env=..., timeout_seconds=...)`) | Runs every shell command: git setup, clone, merge, install, tests, file searches, and the bridge's `bash` tool. Elves retries transient connection errors but never retries an ordinary non-zero exit as if it were a network error. |
-| `Sandbox.run` (`sandbox.run(command, cwd=...)`) | Starts the finished app as a background process in Santa's sandbox so its port can be exposed. |
+| `Sandbox.run` (`sandbox.run(command, cwd=...)`) | Starts the finished app as a background process in Santa's sandbox so its port can be exposed, and, at the start of every run, `python3 -m http.server 8080` on the job's `result/` folder for the live dashboard. |
 | `Sandbox.files` (`sandbox.files.upload_file(...)` and `sandbox.files.download_file(...)`) | Implement the bridge's `read_file`, `write_file`, and `edit_file` tools without running file contents on the laptop. |
-| `Sandbox.expose_port` (`sandbox.expose_port(port)`) | Returns the public hostname for the finished app; Elves adds `https://` and verifies that the URL answers. |
+| `Sandbox.expose_port` (`sandbox.expose_port(port)`) | Returns the public hostnames for the finished app (Elves adds `https://` and verifies that the URL answers) and for the live dashboard on port 8080. |
 | `Sandbox.set_timeout` (`sandbox.set_timeout(timeout)`) | Shortens Santa's remaining lifetime after the app is live to the requested `--keep-alive` period. |
 | `sandbox.stop()` and `sandbox.delete()` | Used by the orchestrator's `finally` cleanup path and by `elves cleanup`; Archil TTL deletion is the second safety net. |
-| `Disk.put_object` (`disk.put_object(key, body, content_type)`) | Writes task, plan, metadata, board entries, individual chat messages, summaries, and `result/report.html`. |
+| `Disk.put_object` (`disk.put_object(key, body, content_type)`) | Writes task, plan, metadata, board entries, individual chat messages, summaries, `result/report.html`, and `result/live.html` every few seconds; Santa's sandbox sees the same files through its `/workshop` mount and serves them. |
 | `Disk.get_object` (`disk.get_object(key)`) | Reads task, plan, metadata, board, chat, logs, and summaries for the watcher and report. |
 | `Disk.append_object` (`disk.append_object(key, body)`) | Appends redacted JSON-lines audit events to `jobs/<job>/logs/<agent>.jsonl`. |
 | `Disk.list_objects` (`disk.list_objects(prefix, recursive=...)`) | Lists jobs, chat messages, board entries, and log objects. |
@@ -120,7 +122,7 @@ Elves is not a generic sandbox wrapper with a few shell calls sprinkled in; the 
 - **Sandboxes are labelled and TTL-limited.** Every sandbox has `app=elves`, job, and agent labels plus `max_ttl_seconds` and `on_timeout="delete"`. The orchestrator also deletes elf sandboxes in a `finally` block, including after failures and cancellation.
 - **The Archil API key is the one application secret.** It is read from `.env` or the environment and is hidden by the settings object's string representation. Keep `.env` local and do not commit it.
 
-The boundary is important but narrow: Archil isolates agent execution **from your laptop**, not agents **from one another**. All sandboxes intentionally share the writable workshop disk, and file ownership is a validated planning rule plus prompt discipline, not an access-control mechanism. Do not put personal secrets in task text or source repositories, and remember that an exposed demo port is a public URL while its sandbox is alive.
+The boundary is important but narrow: Archil isolates agent execution **from your laptop**, not agents **from one another**. All sandboxes intentionally share the writable workshop disk, and file ownership is a validated planning rule plus prompt discipline, not an access-control mechanism. Do not put personal secrets in task text or source repositories, and remember that an exposed demo port is a public URL while its sandbox is alive. The same is true of the live dashboard on port 8080: anyone with its URL can read the job's `result/` folder (the report pages and `summary.json`, including the task text, chat and redacted tool calls) until Santa's sandbox is deleted.
 
 ## Quickstart
 
@@ -152,7 +154,9 @@ uv run elves run "Build a tiny Secret Santa wish-list web app where users can ad
 
 The fixed mock plan builds a small dependency-free Node wish-list app with an API, a festive UI, and `node:test` tests. It is meant to prove the whole pipeline cheaply; it is not a general implementation of whatever text you pass.
 
-While the job is running, open a second terminal and watch the shared disk update live:
+Right after Santa's sandbox starts, the run prints a **live dashboard** URL (`>> Live dashboard: https://<hostname>/live.html`). Open it in a browser. It is the report page, served from Santa's sandbox and rewritten on the shared disk every 3 seconds, so you can follow the board, chat, tool calls, timings and the running Archil cost estimate. When the job ends, the page turns into the final report and stops refreshing.
+
+You can also open a second terminal and watch the shared disk update live:
 
 ```bash
 uv run elves watch <job-id> --until-done
@@ -166,11 +170,25 @@ When the mock run works, use real Claude brains:
 uv run elves run "Build a tiny Secret Santa wish-list web app where users can add and list wishes" --elves 2
 ```
 
-The command prints the job id, final status, temporary app URL, and report URL. Useful options:
+The command prints the job id and the live dashboard URL at the start, and ends with a summary box (values illustrative):
+
+```text
+──────────── Elves run summary: 20261210-0844Z-build-a-tiny-secret-santa-web ────────────
+ Status     done, tests passed
+ App        https://<app hostname>
+ Dashboard  https://<dashboard hostname>/live.html
+ Report     https://<seven-day share link>
+ Time       6m 20s (380s)
+ Cost       ~$0.072 Archil compute estimate (22.8 sandbox-min; keep-alive adds up to ~$0.095)
+ Stays up   about 30 min (app and dashboard), then Archil deletes it
+─────────────────────────────────────────────────────────────────────────────────────────
+```
+
+Useful options:
 
 - `--repo <git-url>` starts from an existing repository instead of a fresh one.
 - `--timeout <seconds>` caps each elf brain attempt (default: 1200; a brain that called no tools can be retried once).
-- `--keep-alive <minutes>` controls how long Santa's sandbox and the demo app stay up (default: 30).
+- `--keep-alive <minutes>` controls how long Santa's sandbox, the demo app and the live dashboard stay up (default: 30).
 
 ### Inspect and clean up
 
@@ -200,12 +218,13 @@ The temporary app URL and share URL are intentionally not included here.
 ## Cost and timing notes
 
 - A run with `N` elves uses `N + 1` sandboxes: one per elf plus Santa's integration sandbox. By default each is a 2 vCPU / 4096 MiB `node:24-bookworm` sandbox.
+- **Archil cost estimate.** Elves records when each sandbox was requested and deleted. It shows `sandbox minutes x (vCPUs x $0.055/vCPU-hour + GiB x $0.020/GiB-hour)` in the report, the live dashboard, `elves watch` and the final summary box. A default sandbox therefore costs about $0.19 per hour. Santa's keep-alive is shown separately as "keep-alive adds up to", because the sandbox may be deleted sooner. Storage, network and Claude usage are not included, so this is an estimate, not a bill.
 - Elf sandboxes have a 30-minute maximum TTL. Santa is created with a TTL of `max(30 minutes, keep-alive + 20 minutes)`, and Elves shortens it with `set_timeout` once the demo is live.
 - Brains run in parallel, but real Claude mode is measured in minutes rather than seconds. Santa planning can require a retry, each elf brain can make many tool-use turns, and up to two integration repair rounds may be needed.
 - Each Claude call carries a large context: the overall task, repository tree, contract, concrete ownership list, peer instructions, or failing merge/test output. Cost and quota use therefore grow with the number of elves, the amount of output they inspect, and repair rounds. `--mock` uses no Claude quota at all.
 - Mock mode still creates real Archil sandboxes and objects; it is cheap in Claude terms, not zero-infrastructure.
 - In the project smoke measurements, sandbox startup was about 0.84-1.64 seconds and most bridge tool round trips were about 0.5-1 second after a slower first call. Those measurements are in [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md) and are not a promise for a full multi-elf job.
-- Lower `--keep-alive` to reduce sandbox lifetime. `--keep-alive 0` tears Santa down immediately after the run, which also means the exposed app URL stops working.
+- Lower `--keep-alive` to reduce sandbox lifetime. `--keep-alive 0` tears Santa down immediately after the run, which also means the exposed app URL and the live dashboard stop working; the summary box marks them "offline now". The same happens after a failed run. The seven-day report share link keeps working either way.
 - The report file remains on the workshop disk, but each share link expires after seven days. Run `uv run elves report <job-id>` to publish a fresh link.
 
 ## Limitations
