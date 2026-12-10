@@ -7,6 +7,7 @@ from typing import Optional
 
 import typer
 from rich.console import Console
+from rich.text import Text
 
 from . import __version__
 from .config import ConfigError, load_settings, require_archil_key, require_disk_id, update_env_disk_id
@@ -30,8 +31,20 @@ def main(
 
 
 def _fail(message: str, *, soft_wrap: bool = False) -> None:
-    err.print(f"[red]{message}[/red]", soft_wrap=soft_wrap)
+    err.print(Text(message, style="red"), soft_wrap=soft_wrap)
     raise typer.Exit(1)
+
+
+def _fail_friendly(exc: BaseException, prefix: str | None = None) -> None:
+    """Print a short secret-safe error (and any actionable hint) instead of a traceback."""
+    from .errors import format_friendly_error
+
+    message, hint = format_friendly_error(exc)
+    if prefix:
+        message = f"{prefix}: {message}"
+    if hint:
+        message = f"{message} Hint: {hint}"
+    _fail(message, soft_wrap=True)
 
 
 @app.command()
@@ -50,9 +63,9 @@ def init(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
         update_env_disk_id(env_file, disk_id)
         console.print(f"Created workshop disk [bold]{disk_id}[/bold] and saved it as ELVES_DISK_ID in {env_file}.")
     except ConfigError as exc:
-        _fail(str(exc))
+        _fail_friendly(exc)
     except Exception as exc:
-        _fail(f"Archil error: {type(exc).__name__}: {exc}")
+        _fail_friendly(exc)
 
 
 @app.command()
@@ -75,9 +88,15 @@ def bridge(
         disk = open_workshop_disk(settings)
         box = client.sandboxes.get(sandbox)
     except ConfigError as exc:
-        _fail(str(exc))
+        _fail_friendly(exc)
         return
-    run_bridge_stdio(BridgeCore(box, disk, job_id=job, agent=agent, cwd=cwd))
+    except Exception as exc:
+        _fail_friendly(exc)
+        return
+    try:
+        run_bridge_stdio(BridgeCore(box, disk, job_id=job, agent=agent, cwd=cwd))
+    except Exception as exc:
+        _fail_friendly(exc)
 
 
 @app.command()
@@ -92,10 +111,10 @@ def cleanup(
         settings = load_settings(env_file)
         deleted = cleanup_sandboxes(create_client(settings), job_id=job)
     except ConfigError as exc:
-        _fail(str(exc))
+        _fail_friendly(exc)
         return
     except Exception as exc:
-        _fail(f"Archil error: {type(exc).__name__}: {exc}")
+        _fail_friendly(exc)
         return
     console.print(f"Deleted {len(deleted)} sandbox(es).")
 
@@ -104,6 +123,9 @@ def cleanup(
 def run(
     task: Optional[str] = typer.Argument(None, help="The coding task."),
     task_file: Optional[Path] = typer.Option(None, "--task-file", help="Read the coding task from a UTF-8 file."),
+    best_of: int = typer.Option(
+        1, "--best-of", min=1, help="Try N independent implementations and keep the best (currently unavailable)."
+    ),
     elves: int = typer.Option(3, "--elves", min=1, max=10, help="Number of elves."),
     repo: Optional[str] = typer.Option(None, "--repo", help="Git URL to start from (default: a fresh repo)."),
     mock: bool = typer.Option(False, "--mock", help="Use scripted mock elves instead of Claude (no LLM calls, no Claude quota)."),
@@ -119,6 +141,16 @@ def run(
         task_text = resolve_task(task, task_file)
     except (ValueError, FileNotFoundError) as exc:
         _fail(str(exc), soft_wrap=True)
+        return
+
+    if best_of > 1:
+        from .best_of import fork_cost_note
+
+        _fail(
+            "--best-of is not available yet: safe integration requires orchestrator support. "
+            + fork_cost_note(best_of),
+            soft_wrap=True,
+        )
         return
 
     try:
@@ -137,7 +169,10 @@ def run(
             console=console,
         )
     except (ConfigError, OrchestratorError) as exc:
-        _fail(str(exc))
+        _fail_friendly(exc)
+        return
+    except Exception as exc:
+        _fail_friendly(exc)
         return
     console.print(
         f"Job [bold]{result.job_id}[/bold]: {result.status} in {result.duration_seconds:.0f}s"
@@ -165,9 +200,11 @@ def watch(
         disk = open_workshop_disk(load_settings(env_file))
         watch_job(disk, job, interval=interval, once=once, until_done=until_done, console=console)
     except ConfigError as exc:
-        _fail(str(exc))
+        _fail_friendly(exc)
     except KeyboardInterrupt:
         pass
+    except Exception as exc:
+        _fail_friendly(exc)
 
 
 @app.command()
@@ -181,7 +218,10 @@ def jobs(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
     try:
         found = list_jobs(open_workshop_disk(load_settings(env_file)))
     except ConfigError as exc:
-        _fail(str(exc))
+        _fail_friendly(exc)
+        return
+    except Exception as exc:
+        _fail_friendly(exc)
         return
     table = Table("Job", "Status", "Mode", "Task", "App", "Report")
     table.columns[0].no_wrap = True
@@ -195,19 +235,24 @@ def jobs(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
 @app.command()
 def report(
     job: str = typer.Argument(..., help="Job id."),
+    markdown: bool = typer.Option(False, "--markdown", help="Print the report as Markdown instead of publishing HTML."),
     env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
 ) -> None:
-    """Rebuild report.html for a job from the disk and print a fresh 7-day share link."""
+    """Rebuild report.html for a job, or print report.md content with --markdown."""
     from .archil_client import open_workshop_disk
-    from .report import publish_report
+    from .report import collect_report_data, publish_report
+    from .report_md import render_report_markdown
 
     try:
         disk = open_workshop_disk(load_settings(env_file))
+        if markdown:
+            console.out(render_report_markdown(collect_report_data(disk, job)), end="", highlight=False)
+            return
         url = publish_report(disk, job)
     except ConfigError as exc:
-        _fail(str(exc))
+        _fail_friendly(exc)
         return
     except Exception as exc:
-        _fail(f"Could not build the report: {type(exc).__name__}: {exc}")
+        _fail_friendly(exc, "Could not build the report")
         return
     console.print(f"Report for [bold]{job}[/bold]: {url}", soft_wrap=True)

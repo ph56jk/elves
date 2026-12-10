@@ -3,22 +3,27 @@ from types import SimpleNamespace
 import pytest
 from typer.testing import CliRunner
 
+import elves.archil_client as archil_client
 import elves.cli as cli
 import elves.orchestrator as orchestrator
+import elves.report as report_module
 from elves.cli import app
 from elves.config import Settings
+from elves.report import ReportData
 
 runner = CliRunner()
 
 
 @pytest.fixture
-def run_job_capture(monkeypatch):
+def offline_settings(monkeypatch):
+    settings = Settings(archil_api_key="test-key", elves_disk_id="test-disk")
+    monkeypatch.setattr(cli, "load_settings", lambda _env_file: settings)
+    return settings
+
+
+@pytest.fixture
+def run_job_capture(monkeypatch, offline_settings):
     captured = {}
-    monkeypatch.setattr(
-        cli,
-        "load_settings",
-        lambda _env_file: Settings(archil_api_key="test-key", elves_disk_id="test-disk"),
-    )
 
     def fake_run_job(settings, task, **kwargs):
         captured["settings"] = settings
@@ -83,6 +88,42 @@ def test_existing_run_options_are_forwarded_unchanged(tmp_path, run_job_capture)
     assert kwargs["env_file"] == env_file.resolve()
 
 
+def test_best_of_one_is_inactive_and_runs_normally(run_job_capture):
+    result = runner.invoke(app, ["run", "Build one implementation", "--best-of", "1"])
+    assert result.exit_code == 0, result.output
+    assert run_job_capture["task"] == "Build one implementation"
+    assert "best_of" not in run_job_capture["kwargs"]
+
+
+def test_best_of_above_one_fails_before_starting_a_run(run_job_capture):
+    result = runner.invoke(app, ["run", "Build several implementations", "--best-of", "2"])
+    assert_failed(result, "--best-of is not available yet")
+    assert "orchestrator support" in result.stderr
+    assert "best-of 2 uses 1 extra fork" in result.stderr
+    assert "task" not in run_job_capture
+
+
+def test_best_of_zero_is_rejected_by_typer(run_job_capture):
+    result = runner.invoke(app, ["run", "Build a tiny app", "--best-of", "0"])
+    normalized_output = " ".join(result.output.split())
+    assert result.exit_code == 2
+    assert "Invalid value for '--best-of'" in normalized_output
+    assert "greater than or equal to 1" in normalized_output
+    assert "task" not in run_job_capture
+
+
+def test_run_uncaught_error_uses_short_friendly_format(monkeypatch, offline_settings):
+    def failing_run_job(*args, **kwargs):
+        raise ConnectionError("backend [worker-1] closed\nretry later")
+
+    monkeypatch.setattr(orchestrator, "run_job", failing_run_job)
+    result = runner.invoke(app, ["run", "Build a tiny app"])
+    assert_failed(result, "Network connection failed")
+    assert "backend [worker-1] closed retry later" in result.stderr
+    assert "Hint: Check your network connection" in result.stderr
+    assert "Traceback" not in result.output
+
+
 def test_task_and_task_file_together_fail(tmp_path, run_job_capture):
     path = tmp_path / "task.md"
     path.write_text("file task", encoding="utf-8")
@@ -109,3 +150,30 @@ def test_empty_task_file_fails_cleanly(tmp_path, run_job_capture):
     result = runner.invoke(app, ["run", "--task-file", str(path)])
     assert_failed(result, "empty after stripping")
     assert "task" not in run_job_capture
+
+
+def test_report_markdown_prints_the_rendered_report(monkeypatch, offline_settings):
+    disk = object()
+    seen = []
+
+    def fake_open_workshop_disk(settings):
+        return disk
+
+    def fake_collect_report_data(disk_arg, job_arg):
+        seen.append((disk_arg, job_arg))
+        return ReportData(job_id=job_arg, task="Build markdown report")
+
+    def forbidden_publish_report(disk_arg, job_arg):
+        raise AssertionError("--markdown must not publish the HTML report")
+
+    monkeypatch.setattr(archil_client, "open_workshop_disk", fake_open_workshop_disk)
+    monkeypatch.setattr(report_module, "collect_report_data", fake_collect_report_data)
+    monkeypatch.setattr(report_module, "publish_report", forbidden_publish_report)
+
+    result = runner.invoke(app, ["report", "job-md", "--markdown"])
+
+    assert result.exit_code == 0, result.output
+    assert seen == [(disk, "job-md")]
+    assert result.stdout.startswith("# Build markdown report\n")
+    assert "## Stats" in result.stdout
+    assert result.stderr == ""
