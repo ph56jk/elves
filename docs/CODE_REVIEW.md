@@ -19,7 +19,7 @@
 | P2-1 to P2-4, P2-6, P2-7 | Open | P2-4: `_safe_link` now never emits links, but report data is still not type-validated |
 | P2-5 raw exception text | Partially fixed | CLI errors go through `errors.format_friendly_error()`; three orchestrator warnings still print raw exception text |
 
-Original verification note: the review was read-only, and at the time the offline suite passed (`80 passed, 1 skipped`) and `tests/test_security_audit.py` did not exist. Both have since changed: the file exists, and the suite collects about 480 tests.
+Original verification note: the review was read-only, and at the time the offline suite passed (`80 passed, 1 skipped`) and `tests/test_security_audit.py` did not exist. Both have since changed: the file exists, and the suite has grown to roughly 500 tests.
 
 ## P0 — could lose data, leak a secret, leak a paid sandbox, or break the demo
 
