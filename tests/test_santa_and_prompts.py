@@ -32,6 +32,31 @@ def plan(owns_a=("package.json", "server.js"), owns_b=("public/index.html",), co
     )
 
 
+def multi_wave_plan() -> WorkshopPlan:
+    p = plan()
+    p.tasks.extend(
+        [
+            TaskSpec(
+                id="api-polish",
+                agent="elf-1",
+                title="api polish",
+                instructions="polish the API after the first implementation",
+                owns=["src/polish.js", "tests/polish.test.js"],
+                depends_on=["api"],
+            ),
+            TaskSpec(
+                id="docs",
+                agent="elf-2",
+                title="docs",
+                instructions="write usage documentation",
+                owns=["docs/usage.md"],
+                depends_on=["ui"],
+            ),
+        ]
+    )
+    return p
+
+
 # ------------------------------------------------------------------ extract_structured_json
 def test_extract_from_structured_output_field():
     raw = json.dumps({"type": "result", "is_error": False, "result": "ok", "structured_output": {"tasks": [], "x": 1}})
@@ -70,6 +95,11 @@ def test_valid_plans_pass():
     assert validate_plan(plan(), 2) == []
     for n in (1, 2, 3, 5):
         assert validate_plan(build_mock_plan("x", n), n) == []
+
+
+def test_valid_multi_wave_plan_passes_fixed_and_auto_validation():
+    assert validate_plan(multi_wave_plan(), 2) == []
+    assert validate_plan(multi_wave_plan(), "auto") == []
 
 
 def test_overlap_rules():
@@ -122,6 +152,55 @@ def test_plan_with_santa_first_try():
     assert got.tasks[0].agent == "elf-1" and len(calls) == 1
     assert calls[0][2] == "opus" and json.loads(calls[0][1]) == PLAN_JSON_SCHEMA
     assert "Build X" in calls[0][0] and "elf-1, elf-2" in calls[0][0]
+
+
+def test_plan_with_santa_fixed_prompt_allows_dependency_waves():
+    prompts = []
+
+    def runner(prompt, schema, model, timeout):
+        prompts.append(prompt)
+        return envelope(multi_wave_plan())
+
+    got = plan_with_santa("Build X", "", 2, "opus", runner=runner)
+    assert len(got.tasks) == 4
+    assert "team configuration: 2" in prompts[0]
+    assert "exactly N elves" in prompts[0]
+    assert "multiple tasks to the same elf" in prompts[0]
+    assert "depends_on" in prompts[0]
+    assert "sequential waves" in prompts[0]
+
+
+def test_plan_with_santa_auto_prompt_instructs_santa_to_size_the_team():
+    prompts = []
+
+    def runner(prompt, schema, model, timeout):
+        prompts.append(prompt)
+        return envelope(multi_wave_plan())
+
+    got = plan_with_santa("Build X", "", "auto", "opus", runner=runner)
+    assert len(got.tasks) == 4
+    assert "team configuration: auto" in prompts[0]
+    assert "choose an appropriate team size K" in prompts[0]
+    assert "2..8" in prompts[0]
+    assert "never more than 19" in prompts[0]
+    assert "elf-1..elf-K" in prompts[0]
+    assert "depends_on" in prompts[0]
+
+
+def test_plan_with_santa_retries_once_on_dependency_graph_feedback():
+    cyclic = multi_wave_plan()
+    cyclic.tasks[0].depends_on = ["api-polish"]
+    answers = [envelope(cyclic), envelope(multi_wave_plan())]
+    prompts = []
+
+    def runner(prompt, schema, model, timeout):
+        prompts.append(prompt)
+        return answers.pop(0)
+
+    got = plan_with_santa("Build X", "", 2, "opus", runner=runner)
+    assert len(got.tasks) == 4
+    assert len(prompts) == 2
+    assert "dependency cycle" in prompts[1]
 
 
 def test_plan_with_santa_retries_once_with_feedback():
@@ -237,6 +316,12 @@ def test_santa_plan_prompt_demands_a_concrete_contract():
     assert "without any further talking" not in text
     assert "crisp, concise, and concrete" in text
     assert "avoid bloated prose" in text
+    assert "depends_on" in text
+    assert "acyclic" in text
+    assert "self-dependencies" in text
+    assert "multiple tasks to the same elf" in text
+    assert "2..8" in text
+    assert "never more than 19" in text
 
 
 def test_elf_prompt_contains_the_protocol():

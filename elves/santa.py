@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import threading
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
@@ -18,12 +19,13 @@ from .brain_runner import (
     clean_claude_env,
     run_brain,
 )
-from .models import WorkshopPlan
+from .models import TaskSpec, WorkshopPlan
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
 
 _TASK_ID_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 MAX_TASK_ID_CHARS = 48
+MAX_ELVES = 19
 
 # Written out in full (no $defs / $ref) so Claude Code's --json-schema validator accepts it.
 PLAN_JSON_SCHEMA: dict[str, Any] = {
@@ -147,16 +149,98 @@ def _looks_like_root_node_package(plan: WorkshopPlan, owned: list[tuple[str, str
     )
 
 
-def validate_plan(plan: WorkshopPlan, elves_count: int, *, require_package_json: bool | None = None) -> list[str]:
+def _validate_depends_on(tasks: list[TaskSpec]) -> list[str]:
+    problems: list[str] = []
+    ids = [task.id for task in tasks]
+    known_ids = set(ids)
+    unknown: list[str] = []
+    self_dependent: list[str] = []
+    for task in tasks:
+        for dependency in task.depends_on:
+            if dependency == task.id:
+                if task.id not in self_dependent:
+                    self_dependent.append(task.id)
+            elif dependency not in known_ids:
+                pair = f"{task.id!r} depends on unknown task {dependency!r}"
+                if pair not in unknown:
+                    unknown.append(pair)
+    if unknown:
+        problems.append("unknown depends_on reference(s): " + "; ".join(unknown))
+    for task_id in self_dependent:
+        problems.append(f"task {task_id!r} depends on itself")
+
+    if len(ids) != len(known_ids):
+        return problems
+
+    dependencies: dict[str, set[str]] = {}
+    dependents: dict[str, list[str]] = {}
+    indegree: dict[str, int] = {}
+    order: list[str] = []
+    for task in tasks:
+        if task.id in dependencies:
+            continue
+        order.append(task.id)
+        dependencies[task.id] = {
+            dependency for dependency in task.depends_on if dependency in known_ids and dependency != task.id
+        }
+        dependents[task.id] = []
+    for task_id, deps in dependencies.items():
+        indegree[task_id] = len(deps)
+        for dependency in deps:
+            dependents[dependency].append(task_id)
+
+    ready = deque(task_id for task_id in order if indegree[task_id] == 0)
+    processed = 0
+    while ready:
+        task_id = ready.popleft()
+        processed += 1
+        for dependent in dependents[task_id]:
+            indegree[dependent] -= 1
+            if indegree[dependent] == 0:
+                ready.append(dependent)
+    if processed != len(order):
+        unresolved = [task_id for task_id in order if indegree[task_id] > 0]
+        problems.append("dependency cycle detected involving task(s): " + ", ".join(unresolved))
+    return problems
+
+
+def _validate_team_assignment(plan: WorkshopPlan, elves_count: int | str, max_elves: int) -> list[str]:
+    agents = [t.agent for t in plan.tasks]
+    unique = sorted(set(agents))
+    if elves_count == "auto":
+        problems: list[str] = []
+        if not 1 <= len(unique) <= max_elves:
+            problems.append(f"auto team size must be between 1 and {max_elves}; got {len(unique)}")
+        expected = [f"elf-{i}" for i in range(1, len(unique) + 1)]
+        if unique != sorted(expected):
+            problems.append(f"auto teams must use contiguous elf names {expected}; got {unique}")
+        return problems
+
+    if isinstance(elves_count, bool) or not isinstance(elves_count, int):
+        return [f"elves_count must be an integer or 'auto'; got {elves_count!r}"]
+    problems = []
+    if not 1 <= elves_count <= max_elves:
+        problems.append(f"elves_count must be between 1 and {max_elves}; got {elves_count}")
+    expected = [f"elf-{i}" for i in range(1, elves_count + 1)]
+    if unique != sorted(expected):
+        problems.append(f"tasks must be assigned to exactly {expected}; got {agents}")
+    return problems
+
+
+def validate_plan(
+    plan: WorkshopPlan,
+    elves_count: int | str,
+    *,
+    max_elves: int = MAX_ELVES,
+    require_package_json: bool | None = None,
+) -> list[str]:
     """Return plan problems; by default infer whether a root Node package is required."""
     problems: list[str] = []
-    expected = [f"elf-{i}" for i in range(1, elves_count + 1)]
-    agents = [t.agent for t in plan.tasks]
-    if sorted(agents) != sorted(expected):
-        problems.append(f"tasks must be assigned to exactly {expected}, one task each; got {agents}")
+    problems.extend(_validate_team_assignment(plan, elves_count, max_elves))
     ids = [t.id for t in plan.tasks]
     if len(ids) != len(set(ids)):
         problems.append("task ids must be unique")
+    problems.extend(_validate_depends_on(plan.tasks))
     for t in plan.tasks:
         if len(t.id) > MAX_TASK_ID_CHARS or not _TASK_ID_SLUG.fullmatch(t.id):
             problems.append(
@@ -235,7 +319,7 @@ def run_claude_json(
 def plan_with_santa(
     task: str,
     repo_tree: str,
-    elves_count: int,
+    elves_count: int | str,
     model: str,
     *,
     runner: Runner | None = None,
@@ -243,7 +327,12 @@ def plan_with_santa(
     effort: str | None = None,
 ) -> WorkshopPlan:
     """Ask Santa for a plan; if it is invalid, ask once more with the problems listed."""
-    names = ", ".join(f"elf-{i}" for i in range(1, elves_count + 1))
+    if elves_count == "auto":
+        names = "elf-1 through elf-K (Santa chooses K)"
+    elif isinstance(elves_count, int) and not isinstance(elves_count, bool):
+        names = ", ".join(f"elf-{i}" for i in range(1, elves_count + 1))
+    else:
+        names = "invalid team configuration"
     base = render_prompt("santa_plan.md", task=task, repo_tree=repo_tree, elves_count=elves_count, elf_names=names)
     schema = json.dumps(PLAN_JSON_SCHEMA)
     prompt = base
