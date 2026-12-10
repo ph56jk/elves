@@ -446,9 +446,11 @@ def render_report_html(
         out.append(f'<div class="notice-contained"><b>Contained mode: {_esc(kinds)}.</b> {notice_body}</div>')
     out.append('<div class="cards">' + "".join(cards) + "</div>")
     if timings:
+        spawn_note = f" &middot; spawn {_esc(summary['spawn_mode'])}" if summary.get("spawn_mode") else ""
         out.append(
             '<p class="sub">Steps: '
             + " &middot; ".join(f"{_esc(k.replace('_s', ''))} {v:.0f}s" for k, v in timings.items())
+            + spawn_note
             + "</p>"
         )
     if planning:
@@ -469,16 +471,45 @@ def render_report_html(
                 f"<td>{_esc(row['result'])}</td></tr>"
             )
         out.append("</table>")
-    out.append("<h2>Board</h2><table><tr><th>Agent</th><th>Status</th><th>Summary</th><th>Owns</th></tr>")
+    sandbox_by_agent = {u.agent: u for u in meta.sandboxes} if meta and meta.sandboxes else {}
+    out.append("<h2>Board</h2><table><tr><th>Agent</th><th>Sandbox</th><th>Status</th><th>Summary</th><th>Owns</th></tr>")
     owns = {t.agent: ", ".join(t.owns) for t in plan.tasks} if plan else {}
     for b in data.board:
+        usage = sandbox_by_agent.get(b.agent)
+        if usage and usage.sandbox_id:
+            state = "live" if usage.ended_ms is None else "done"
+            sandbox_html = f"<code>{_esc(usage.sandbox_id[:12])}</code> <span class=\"muted\">({_esc(state)})</span>"
+        else:
+            sandbox_html = '<span class="muted">-</span>'
         out.append(
-            f"<tr><td>{_badge(b.agent, agents, brains.get(b.agent))}</td><td><span class=\"pill {_esc(b.status)}\">{_esc(b.status)}</span></td>"
+            f"<tr><td>{_badge(b.agent, agents, brains.get(b.agent))}</td><td>{sandbox_html}</td>"
+            f"<td><span class=\"pill {_esc(b.status)}\">{_esc(b.status)}</span></td>"
             f"<td>{_esc(b.summary)}</td><td><code>{_esc(owns.get(b.agent, ''))}</code></td></tr>"
         )
     if not data.board:
-        out.append('<tr><td colspan="4" class="muted">no board entries</td></tr>')
+        out.append('<tr><td colspan="5" class="muted">no board entries</td></tr>')
     out.append("</table>")
+
+    raw_ownership = summary.get("ownership_checks") or []
+    ownership_rows = [item for item in raw_ownership if isinstance(item, dict)]
+    if ownership_rows:
+        out.append("<h2>Ownership guard</h2><table><tr><th>Agent</th><th>Branch</th><th>Touched</th><th>Owned</th><th>Result</th></tr>")
+        for row in ownership_rows:
+            touched = [str(p) for p in (row.get("touched") or [])]
+            owned = [str(p) for p in (row.get("owned") or [])]
+            violations = [str(p) for p in (row.get("violations") or [])]
+            if row.get("clean", True):
+                verdict = f'<span class="pass">touched {len(touched)} file(s), all owned &check;</span>'
+            else:
+                verdict = f'<span class="fail">out-of-scope: {_esc(", ".join(violations))}</span>'
+            out.append(
+                f"<tr><td>{_badge(str(row.get('agent', 'elf')), agents, brains.get(str(row.get('agent', ''))))}</td>"
+                f"<td><code>{_esc(row.get('branch', ''))}</code></td>"
+                f"<td><code>{_esc(', '.join(touched) if touched else '-')}</code></td>"
+                f"<td><code>{_esc(', '.join(owned) if owned else '-')}</code></td>"
+                f"<td>{verdict}</td></tr>"
+            )
+        out.append("</table>")
 
     out.append("<h2>Chat</h2><div class=\"chat\">")
     for m in data.chat:

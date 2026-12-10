@@ -252,3 +252,61 @@ def list_jobs(disk: Any) -> list[JobMetadata]:
             )
     modern.sort(key=lambda m: (m.created_at, m.job_id), reverse=True)
     return modern + legacy
+
+
+def _format_bytes(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def render_disk_tree(disk: Any, job_id: str) -> str:
+    """Render the shared-disk object layout for ``job_id``, collapsing git internals cleanly."""
+    prefix = f"{job_prefix(job_id)}/"
+    listing = disk.list_objects(prefix, recursive=True)
+    objects = getattr(listing, "objects", None) or []
+    if not objects:
+        raise FileNotFoundError(f"No objects found on the workshop disk for job {job_id} ({prefix}).")
+
+    entries: list[tuple[str, int]] = []
+    repo_count = 0
+    repo_bytes = 0
+    total_bytes = 0
+    for obj in objects:
+        key = str(getattr(obj, "key", ""))
+        size = int(getattr(obj, "size", 0) or 0)
+        total_bytes += size
+        rel = key[len(prefix) :] if key.startswith(prefix) else key
+        if rel.startswith("repo.git/"):
+            repo_count += 1
+            repo_bytes += size
+        elif rel:
+            entries.append((rel, size))
+
+    lines = [f"{prefix} ({len(objects)} object(s), {_format_bytes(total_bytes)})"]
+    grouped: dict[str, list[tuple[str, int]]] = {}
+    top_level: list[tuple[str, int]] = []
+    for rel, size in sorted(entries):
+        if "/" in rel:
+            folder, rest = rel.split("/", 1)
+            grouped.setdefault(folder, []).append((rest, size))
+        else:
+            top_level.append((rel, size))
+
+    for rel, size in top_level:
+        lines.append(f"├── {rel} ({_format_bytes(size)})")
+    if repo_count:
+        lines.append(f"├── repo.git/ ({repo_count} git object(s), {_format_bytes(repo_bytes)})")
+    folders = sorted(grouped)
+    for f_idx, folder in enumerate(folders):
+        items = grouped[folder]
+        folder_bytes = sum(sz for _, sz in items)
+        branch = "└──" if f_idx == len(folders) - 1 else "├──"
+        indent = "    " if f_idx == len(folders) - 1 else "│   "
+        lines.append(f"{branch} {folder}/ ({len(items)} object(s), {_format_bytes(folder_bytes)})")
+        for i_idx, (name, size) in enumerate(items):
+            sub_branch = "└──" if i_idx == len(items) - 1 else "├──"
+            lines.append(f"{indent}{sub_branch} {name} ({_format_bytes(size)})")
+    return "\n".join(lines)

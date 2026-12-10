@@ -141,6 +141,12 @@ class ScriptedSandbox(FakeSandbox):
             return FakeResult(exit_code=1, stdout="CONFLICT (content): Merge conflict in server.js")
         if "--diff-filter=U" in command:
             return FakeResult(stdout="" if st.get("healed") or not st.get("conflict") else "server.js\n")
+        if command.startswith("git diff --name-only"):
+            by_ref = st.get("diff_files_by_ref") or {}
+            for ref, files_out in by_ref.items():
+                if ref in command:
+                    return FakeResult(stdout=files_out)
+            return FakeResult(stdout="")
         if command.startswith("npm test"):
             fails = st.get("test_fail_until_heals", 0)
             if st.get("heals", 0) < fails:

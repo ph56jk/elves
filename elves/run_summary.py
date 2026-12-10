@@ -62,6 +62,9 @@ def summary_rows(result: RunResult) -> list[tuple[str, str]]:
         rows.append(("Stays up", f"about {keep_alive_minutes} min (app and dashboard), then Archil deletes it"))
     if error:
         rows.append(("Error", error))
+    bundle = getattr(result, "bundle_key", None)
+    if bundle:
+        rows.append(("Pull", f"uv run elves pull {getattr(result, 'job_id', '')}"))
     return rows
 
 

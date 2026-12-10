@@ -235,3 +235,51 @@ def test_mock_run_prints_warning_that_task_is_ignored(monkeypatch):
     )
     assert result.status == "done", result.error
     assert "--mock ignores your task text and builds the fixed demo wish-list app" in output(console)
+
+
+def test_plan_heartbeat_and_rejected_plan_chat_updates(monkeypatch):
+    import json
+    import time
+
+    monkeypatch.setattr(orchestrator, "PLAN_HEARTBEAT_SECONDS", 0.02)
+    monkeypatch.setattr(orchestrator, "claude_login_method", lambda: "claude.ai")
+    monkeypatch.setattr(
+        orchestrator,
+        "run_brains_parallel",
+        lambda specs, disk, job_id, cancel=None: {
+            s.agent: BrainRunResult(agent=s.agent, exit_code=0, tool_calls=2) for s in specs
+        },
+    )
+
+    seen_board_summaries: list[str] = []
+    disk = MemDisk()
+
+    def slow_plan(task, tree, n, model, **kw):
+        on_attempt = kw.get("on_attempt")
+        if callable(on_attempt):
+            on_attempt({"attempt": 1, "seconds": 12.0, "output_tokens": 500, "problems": ["overlapping owns"]})
+        time.sleep(0.08)
+        for key, val in disk.store.items():
+            if key.endswith("/board/santa.json"):
+                seen_board_summaries.append(json.loads(val)["summary"])
+        return build_mock_plan(task, n)
+
+    monkeypatch.setattr(orchestrator, "plan_with_santa", slow_plan)
+    result = run_job(
+        Settings(),
+        TASK,
+        elves=2,
+        client=ScriptedClient({}),
+        disk=disk,
+        console=recording_console(),
+        verify_url=False,
+        keep_alive_minutes=0,
+        mock=False,
+    )
+    assert result.status == "done", result.error
+    assert any("planning..." in summary for summary in seen_board_summaries)
+    assert any(
+        b"Plan attempt 1 rejected (12s): overlapping owns" in val
+        for key, val in disk.store.items()
+        if f"jobs/{result.job_id}/chat/" in key
+    )

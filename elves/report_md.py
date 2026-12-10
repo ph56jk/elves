@@ -174,6 +174,50 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
         lines.append("no board entries")
     lines.append("")
 
+    if meta and meta.sandboxes:
+        lines.extend(["## Archil sandboxes", ""])
+        lines.extend(
+            _table(
+                ["Agent", "Sandbox ID", "State", "Spec"],
+                [
+                    [
+                        _agent_label(usage.agent, brains),
+                        f"{usage.sandbox_id[:12]} ({'live' if usage.ended_ms is None else 'done'})"
+                        if usage.sandbox_id
+                        else "-",
+                        "live" if usage.ended_ms is None else "done",
+                        f"{usage.vcpu} vCPU / {usage.mem_mib} MiB",
+                    ]
+                    for usage in meta.sandboxes
+                ],
+            )
+        )
+        lines.append("")
+
+    raw_ownership = summary.get("ownership_checks") or []
+    ownership_rows = [item for item in raw_ownership if isinstance(item, dict)]
+    if ownership_rows:
+        lines.extend(["## Ownership guard", ""])
+        guard_rows = []
+        for row in ownership_rows:
+            touched = [str(p) for p in (row.get("touched") or [])]
+            violations = [str(p) for p in (row.get("violations") or [])]
+            verdict = (
+                f"touched {len(touched)} file(s), all owned"
+                if row.get("clean", True)
+                else "violations: " + ", ".join(violations)
+            )
+            guard_rows.append(
+                [
+                    _agent_label(str(row.get("agent", "elf")), brains),
+                    str(row.get("branch", "")),
+                    ", ".join(touched) or "-",
+                    verdict,
+                ]
+            )
+        lines.extend(_table(["Agent", "Branch", "Touched", "Result"], guard_rows))
+        lines.append("")
+
     lines.extend(["## Chat timeline", ""])
     if data.chat:
         lines.extend(

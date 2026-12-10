@@ -72,12 +72,14 @@ from .live import (
 )
 from .mock_elf import build_mock_plan
 from .models import BoardEntry, JobMetadata, RunResult, SandboxUsage, TaskSpec, WorkshopPlan
+from .ownership import evaluate_ownership
 from .preflight import (
     bridge_command,
     claude_auth_problem,
     claude_notices,
     guard_cleanup_from_ctrl_c,
 )
+from .pull import BUNDLE_FILENAME, bundle_key
 from .qa import (
     MAX_QA_ROUNDS,
     QA_REPORT_JSON_SCHEMA,
@@ -112,6 +114,7 @@ MOUNT = "/workshop"
 WORK = "/work"
 MAX_HEAL_ROUNDS = 2
 ELF_TTL_SECONDS = 1800
+PLAN_HEARTBEAT_SECONDS = 15.0
 
 # Time budgets of the phases a sandbox must outlive (they mirror the timeouts used below and in santa.py).
 PLAN_BUDGET_S = 2 * 600  # plan_with_santa: two attempts of 600 s
@@ -596,6 +599,113 @@ def _make_elf(run: _Run, agent: str, main_branch: str, repo: str, ttl: int = ELF
     )
 
 
+def _start_plan_heartbeat(disk: Any, job_id: str, *, interval: float = PLAN_HEARTBEAT_SECONDS) -> Callable[[], None]:
+    """Periodically update Santa's board row with elapsed planning seconds so watch/dashboard never look frozen."""
+    stop = threading.Event()
+    started = time.monotonic()
+
+    def _tick() -> None:
+        wait_interval = max(0.02, float(interval))
+        while not stop.wait(wait_interval):
+            elapsed = max(1, int(time.monotonic() - started))
+            try:
+                update_board(disk, job_id, "santa", "planning", f"planning... {elapsed}s elapsed")
+            except Exception:
+                pass
+
+    thread = threading.Thread(target=_tick, name=f"elves-plan-hb-{job_id}", daemon=True)
+    thread.start()
+
+    def _stop() -> None:
+        stop.set()
+        if thread is not threading.current_thread():
+            thread.join(timeout=5)
+
+    return _stop
+
+
+def _supports_fork_spawn(sandbox: Any) -> bool:
+    return all(callable(getattr(sandbox, attr, None)) for attr in ("fork", "stop", "start"))
+
+
+def _fork_one_elf(run: _Run, slot: str, elf_ttl: int) -> None:
+    if run.cancel.is_set():
+        return
+    requested_ms = _now_ms()
+    box = run.santa.fork(
+        name=sandbox_name(run.job_id, slot),
+        labels={"app": "elves", "job": run.job_id, "agent": slot, "run": run.token},
+        wait=True,
+    )
+    run.track_elf(slot, box, started_ms=requested_ms, max_ttl_seconds=elf_ttl)
+    if run.cancel.is_set():
+        return
+    if getattr(box, "status", "running") == "stopped" and callable(getattr(box, "start", None)):
+        box.start(wait=True)
+    if callable(getattr(box, "set_timeout", None)):
+        try:
+            box.set_timeout(elf_ttl)
+        except Exception:
+            pass
+    _sh(
+        box,
+        "git config --global --add safe.directory '*' "
+        f"&& git config --global user.name {shlex.quote(slot)} "
+        f"&& git config --global user.email {shlex.quote(slot + '@elves.local')} "
+        f"&& git checkout -q -B {shlex.quote(slot)}",
+        cwd=WORK,
+        timeout=90,
+        what=f"{slot}: fork git setup",
+    )
+
+
+def _start_dashboard_server(run: _Run) -> None:
+    server = run.santa.run(serve_command(run.job_id, mount=MOUNT), cwd=result_dir_in_sandbox(run.job_id, MOUNT))
+    try:
+        server.disconnect()  # keep serving after this process lets go (same as the app in SHOWTIME)
+    except Exception:
+        pass
+
+
+def _spawn_elves_via_fork(
+    run: _Run,
+    slot_names: list[str],
+    elf_ttl: int,
+    *,
+    restart_dashboard: bool,
+) -> float:
+    """Stop Santa once, fork all elves in parallel from Santa's workspace, then restart Santa."""
+    started = time.monotonic()
+    run.santa.stop(wait=True)
+    try:
+        with ThreadPoolExecutor(max_workers=len(slot_names)) as pool:
+            futures = [pool.submit(_fork_one_elf, run, slot, elf_ttl) for slot in slot_names]
+            errors: list[str] = []
+            try:
+                for fut in futures:
+                    try:
+                        fut.result()
+                    except Exception as exc:
+                        errors.append(f"{type(exc).__name__}: {exc}")
+            except BaseException:
+                run.cancel.set()
+                run.console.print(
+                    "[yellow]Stopping: waiting for the forked elf sandboxes to finish so they can be deleted...[/yellow]"
+                )
+                raise
+        if errors:
+            raise OrchestratorError("fork spawn failed: " + " | ".join(errors))
+    finally:
+        if not run.cancel.is_set():
+            run.santa.start(wait=True)
+            if restart_dashboard:
+                try:
+                    _start_dashboard_server(run)
+                except Exception:
+                    pass
+    return time.monotonic() - started
+
+
 def _start_dashboard(run: _Run, *, interval: float) -> tuple[LiveDashboard | None, str | None]:
     """Start the live dashboard: keep ``live.html`` fresh on the disk and serve it from Santa's sandbox.
 
@@ -604,11 +714,7 @@ def _start_dashboard(run: _Run, *, interval: float) -> tuple[LiveDashboard | Non
     live = LiveDashboard(run.disk, run.job_id, interval=interval)
     try:
         live.start()
-        server = run.santa.run(serve_command(run.job_id, mount=MOUNT), cwd=result_dir_in_sandbox(run.job_id, MOUNT))
-        try:
-            server.disconnect()  # keep serving after this process lets go (same as the app in SHOWTIME)
-        except Exception:
-            pass
+        _start_dashboard_server(run)
         return live, dashboard_url(expose_port_url(run.santa, DASHBOARD_PORT))
     except Exception as exc:
         live.stop()
@@ -1222,6 +1328,21 @@ def _integrate(
             if commit not in existing:
                 existing.append(commit)
 
+    by_task_id = {t.id: t for t in plan.tasks}
+    all_agent_owns: dict[str, list[str]] = {}
+    for task in plan.tasks:
+        bucket = all_agent_owns.setdefault(task.agent, [])
+        for path in task.owns:
+            if path not in bucket:
+                bucket.append(path)
+
+    def _owns_for(agent: str, branch_name: str, task_id: str) -> list[str]:
+        if branch_name != agent and task_id in by_task_id:
+            return list(by_task_id[task_id].owns)
+        return list(all_agent_owns.get(agent, []))
+
+    checked_branches: set[str] = set()
+
     for index, (agent, branch_name, task_id) in enumerate(merge_items):
         branch_ref = f"origin/{branch_name}"
         remote_ref = f"refs/remotes/{branch_ref}"
@@ -1230,6 +1351,29 @@ def _integrate(
         )
         if branch.exit_code != 0:
             raise OrchestratorError(f"{agent} did not push {branch_ref}; nothing to merge")
+        if branch_name not in checked_branches:
+            checked_branches.add(branch_name)
+            diff_res = exec_with_retry(
+                santa,
+                f"git diff --name-only $(git merge-base HEAD {shlex.quote(branch_ref)} "
+                f"|| echo {shlex.quote('origin/' + main_branch)})..{shlex.quote(branch_ref)}",
+                cwd=WORK,
+                timeout_seconds=60,
+            )
+            touched = diff_res.stdout.splitlines() if diff_res.exit_code == 0 else []
+            check = evaluate_ownership(agent, branch_name, touched, _owns_for(agent, branch_name, task_id))
+            result.ownership_checks.append(check)
+            if not check["clean"]:
+                try:
+                    post_chat(
+                        run.disk,
+                        run.job_id,
+                        "santa",
+                        f"Ownership check: @{agent} ({branch_name}) touched outside owns: "
+                        + ", ".join(check["violations"][:8]),
+                    )
+                except Exception:
+                    pass
         if branch_name in premerged:
             already = exec_with_retry(
                 santa, f"git merge-base --is-ancestor {shlex.quote(branch_ref)} HEAD", cwd=WORK, timeout_seconds=60
@@ -1652,6 +1796,9 @@ def run_job(
             "merge_conflicts": result.merge_conflicts,
             "heal_rounds": result.heal_rounds,
             "sandboxes_used": result.sandboxes_used,
+            "spawn_mode": result.spawn_mode,
+            "bundle_key": result.bundle_key,
+            "ownership_checks": result.ownership_checks,
             "commits_by_agent": result.commits_by_agent,
             "step_timings": result.step_timings,
             "duration_seconds": round(time.monotonic() - started, 1),
@@ -1772,16 +1919,36 @@ def run_job(
                     + (f", {tokens} output tokens" if tokens is not None else "")
                     + (" (rejected, asking again)" if stats["problems"] else "")
                 )
+                if stats.get("problems"):
+                    reasons = "; ".join(str(problem) for problem in stats["problems"][:3])
+                    try:
+                        post_chat(
+                            disk,
+                            job_id,
+                            "santa",
+                            f"Plan attempt {stats['attempt']} rejected ({stats['seconds']:.0f}s): "
+                            f"{reasons}. Replanning...",
+                        )
+                    except Exception:
+                        pass
 
-            plan = _call_plan_with_santa(
-                task,
-                repo_tree,
-                planner_count,
-                settings.elves_santa_model,
-                effort=santa_effort,
-                on_attempt=record_attempt,
-                require_handoff=True,
-            )
+            try:
+                update_board(disk, job_id, "santa", "planning", "planning... 0s elapsed")
+            except Exception:
+                pass
+            stop_heartbeat = _start_plan_heartbeat(disk, job_id, interval=PLAN_HEARTBEAT_SECONDS)
+            try:
+                plan = _call_plan_with_santa(
+                    task,
+                    repo_tree,
+                    planner_count,
+                    settings.elves_santa_model,
+                    effort=santa_effort,
+                    on_attempt=record_attempt,
+                    require_handoff=True,
+                )
+            finally:
+                stop_heartbeat()
 
         if elves_count is None:
             elves_count = len({t.agent for t in plan.tasks})
@@ -1848,29 +2015,56 @@ def run_job(
         update_board(disk, job_id, "santa", "working", "waiting for the elves")
         lap("plan_s")
 
-        # 3. SPAWN (parallel): one sandbox per elf slot, reused across DAG waves.
+        # 3. SPAWN (parallel): prefer Santa fork when supported, else fall back to fresh sandboxes.
         set_status("spawning")
         slot_names = list(agent_brains)
-        run.stage(f"Spawning {len(slot_names)} elf sandbox(es) in parallel")
-        with ThreadPoolExecutor(max_workers=len(slot_names)) as pool:
-            elf_ttl = elf_ttl_seconds(brain_timeout)
-            futures = [pool.submit(_make_elf, run, slot, main_branch, repo, elf_ttl) for slot in slot_names]
-            errors: list[str] = []
+        elf_ttl = elf_ttl_seconds(brain_timeout)
+        spawned_via_fork = False
+        if _supports_fork_spawn(run.santa):
+            run.stage(f"Forking Santa into {len(slot_names)} elf sandbox(es) in parallel")
             try:
-                for fut in futures:
-                    try:
-                        fut.result()
-                    except Exception as exc:
-                        errors.append(f"{type(exc).__name__}: {exc}")
-            except BaseException:
-                run.cancel.set()  # Ctrl+C: _make_elf stops between its setup steps
-                console.print(
-                    "[yellow]Stopping: waiting for the elf sandboxes being set up right now, so they can be "
-                    "deleted...[/yellow]"
+                fork_s = _spawn_elves_via_fork(run, slot_names, elf_ttl, restart_dashboard=dashboard is not None)
+                spawned_via_fork = True
+                result.spawn_mode = "fork"
+                post_chat(
+                    disk,
+                    job_id,
+                    "santa",
+                    f"Forked myself into {' '.join('@' + s for s in slot_names)} in {fork_s:.1f}s",
                 )
-                raise
-        if errors:
-            raise OrchestratorError("could not set up elves: " + " | ".join(errors))
+            except BaseException as exc:
+                if isinstance(exc, KeyboardInterrupt) or run.cancel.is_set():
+                    raise
+                console.print(
+                    Text(
+                        f"Fork spawn unavailable ({type(exc).__name__}: {redact_secrets(str(exc))[:160]}); "
+                        "falling back to fresh sandboxes.",
+                        style="yellow",
+                    ),
+                    soft_wrap=True,
+                )
+                run.delete_elves()
+        if not spawned_via_fork:
+            result.spawn_mode = "create"
+            run.stage(f"Spawning {len(slot_names)} elf sandbox(es) in parallel")
+            with ThreadPoolExecutor(max_workers=len(slot_names)) as pool:
+                futures = [pool.submit(_make_elf, run, slot, main_branch, repo, elf_ttl) for slot in slot_names]
+                errors: list[str] = []
+                try:
+                    for fut in futures:
+                        try:
+                            fut.result()
+                        except Exception as exc:
+                            errors.append(f"{type(exc).__name__}: {exc}")
+                except BaseException:
+                    run.cancel.set()  # Ctrl+C: _make_elf stops between its setup steps
+                    console.print(
+                        "[yellow]Stopping: waiting for the elf sandboxes being set up right now, so they can be "
+                        "deleted...[/yellow]"
+                    )
+                    raise
+            if errors:
+                raise OrchestratorError("could not set up elves: " + " | ".join(errors))
         lap("spawn_s")
 
         # 4. WORK (dependency-aware waves)
@@ -1926,6 +2120,24 @@ def run_job(
             + (f" (conflicts in {', '.join(result.merge_conflicts)}, repaired)" if result.merge_conflicts else "")
             + f". Tests {'PASSED' if result.tests_passed else 'FAILED'}.",
         )
+        bundle_path = f"{result_dir_in_sandbox(job_id, MOUNT)}/{BUNDLE_FILENAME}"
+        try:
+            bundle_res = exec_with_retry(
+                run.santa,
+                f"git bundle create {shlex.quote(bundle_path)} --all",
+                cwd=WORK,
+                timeout_seconds=60,
+            )
+            if bundle_res.exit_code == 0:
+                result.bundle_key = bundle_key(job_id)
+            else:
+                detail = redact_secrets((bundle_res.stderr or bundle_res.stdout or "").strip())[:200]
+                console.print(Text(f"Could not export git bundle ({detail}); continuing.", style="yellow"), soft_wrap=True)
+        except Exception as exc:
+            console.print(
+                Text(f"Could not export git bundle ({type(exc).__name__}: {exc}); continuing.", style="yellow"),
+                soft_wrap=True,
+            )
         lap("integrate_s")
 
         # 6. SHOWTIME

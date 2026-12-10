@@ -146,7 +146,24 @@ def exec_with_retry(
             time.sleep(backoff_seconds * (2 ** (attempt - 1)))
 
 
-_DELETE_RETRY_MARKERS = ("409", "conflict", "stopping", "in use")
+_DELETE_RETRY_MARKERS = ("409", "conflict", "stopping", "in use", "dependent fork", "child sandbox")
+
+
+def _agent_label(box: Any) -> str:
+    labels = getattr(box, "labels", None)
+    if isinstance(labels, dict) and "agent" in labels:
+        return str(labels["agent"])
+    kwargs = getattr(box, "kwargs", None)
+    if isinstance(kwargs, dict):
+        klabels = kwargs.get("labels")
+        if isinstance(klabels, dict) and "agent" in klabels:
+            return str(klabels["agent"])
+    return ""
+
+
+def _deletion_order(boxes: list[Any]) -> list[Any]:
+    """Delete elf/child sandboxes before Santa so Archil never rejects deleting a parent with dependent forks."""
+    return sorted(boxes, key=lambda box: _agent_label(box) == "santa")
 
 
 def _is_retryable_delete_error(exc: BaseException) -> bool:
@@ -227,7 +244,7 @@ def cleanup_job_sandboxes(
         if not boxes:
             return sorted(deleted), []
         remaining = {box.id for box in boxes}
-        for box in boxes:
+        for box in _deletion_order(boxes):
             if safe_delete_sandbox(box):
                 deleted.add(box.id)
         if round_index + 1 < attempts:
@@ -244,7 +261,19 @@ def list_elves_sandboxes(client: archil.Archil, *, job_id: str | None = None) ->
 def cleanup_sandboxes(client: archil.Archil, *, job_id: str | None = None) -> tuple[list[str], list[str]]:
     """Stop and delete every sandbox labelled ``app=elves`` (optionally for one job); returns ``(deleted, failed)``."""
     deleted: list[str] = []
-    failed: list[str] = []
-    for sandbox in list_elves_sandboxes(client, job_id=job_id):
-        (deleted if safe_delete_sandbox(sandbox) else failed).append(sandbox.id)
-    return deleted, failed
+    failed_boxes: list[Any] = []
+    for sandbox in _deletion_order(list_elves_sandboxes(client, job_id=job_id)):
+        if safe_delete_sandbox(sandbox):
+            deleted.append(sandbox.id)
+        else:
+            failed_boxes.append(sandbox)
+    if failed_boxes and deleted:
+        time.sleep(0.5)
+        still_failed: list[str] = []
+        for sandbox in failed_boxes:
+            if safe_delete_sandbox(sandbox):
+                deleted.append(sandbox.id)
+            else:
+                still_failed.append(sandbox.id)
+        return deleted, still_failed
+    return deleted, [box.id for box in failed_boxes]

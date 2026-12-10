@@ -1,0 +1,135 @@
+"""Offline tests for `elves pull` and git bundle export in the orchestrator (#4)."""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+from rich.console import Console
+from typer.testing import CliRunner
+
+import elves.archil_client as archil_client
+import elves.cli as cli
+from elves import orchestrator
+from elves.brain_runner import BrainRunResult
+from elves.cli import app
+from elves.config import Settings
+from elves.mock_elf import build_mock_plan
+from elves.models import RunResult
+from elves.orchestrator import run_job
+from elves.pull import bundle_key, pull_job
+from elves.run_summary import summary_rows
+from fakes import MemDisk, ScriptedClient
+
+runner = CliRunner()
+
+
+def _make_real_bundle(work_dir: Path) -> bytes:
+    repo = work_dir / "src"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "santa"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "santa@elves.local"], check=True)
+    (repo / "README.md").write_text("# Demo\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "chore: init"], check=True)
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "-b", "elf-1"], check=True)
+    (repo / "server.js").write_text("console.log('ok');\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "feat: server"], check=True)
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "main"], check=True)
+    subprocess.run(["git", "-C", str(repo), "merge", "--no-ff", "-q", "-m", "Merge elf-1", "elf-1"], check=True)
+    bundle = work_dir / "repo.bundle"
+    subprocess.run(["git", "-C", str(repo), "bundle", "create", str(bundle), "--all"], check=True, capture_output=True)
+    return bundle.read_bytes()
+
+
+def test_pull_job_clones_real_git_bundle_into_default_and_custom_dest(tmp_path, monkeypatch):
+    bundle_bytes = _make_real_bundle(tmp_path)
+    disk = MemDisk()
+    job_id = "20261210-demo-pull"
+    disk.put_object(bundle_key(job_id), bundle_bytes, "application/octet-stream")
+
+    dest = tmp_path / "exported"
+    pulled = pull_job(disk, job_id, dest=dest)
+    assert pulled.job_id == job_id
+    assert pulled.dest == dest.resolve()
+    assert pulled.bundle_bytes == len(bundle_bytes)
+    assert pulled.commits == 3
+    assert "main" in pulled.branches
+    assert "Merge elf-1" in pulled.graph
+    assert (dest / "server.js").read_text(encoding="utf-8") == "console.log('ok');\n"
+
+    # Default destination is ./<job-id>
+    work_cwd = tmp_path / "cwd"
+    work_cwd.mkdir()
+    monkeypatch.chdir(work_cwd)
+    pulled_default = pull_job(disk, job_id)
+    assert pulled_default.dest == (work_cwd / job_id).resolve()
+    assert (work_cwd / job_id / "README.md").exists()
+
+
+def test_pull_job_refuses_non_empty_destination_or_missing_bundle(tmp_path):
+    bundle_bytes = _make_real_bundle(tmp_path)
+    disk = MemDisk()
+    disk.put_object(bundle_key("job-1"), bundle_bytes, "application/octet-stream")
+
+    non_empty = tmp_path / "occupied"
+    non_empty.mkdir()
+    (non_empty / "existing.txt").write_text("keep me", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        pull_job(disk, "job-1", dest=non_empty)
+
+    with pytest.raises(FileNotFoundError, match="No git bundle found for job missing-job"):
+        pull_job(disk, "missing-job", dest=tmp_path / "out")
+
+
+def test_cli_pull_prints_branches_graph_and_security_note(tmp_path, monkeypatch):
+    bundle_bytes = _make_real_bundle(tmp_path)
+    disk = MemDisk()
+    disk.put_object(bundle_key("job-cli"), bundle_bytes, "application/octet-stream")
+
+    monkeypatch.setattr(cli, "load_settings", lambda _p: Settings(archil_api_key="key-test", elves_disk_id="dsk-1"))
+    monkeypatch.setattr(archil_client, "open_workshop_disk", lambda _s: disk)
+
+    out_dir = tmp_path / "pulled-app"
+    res = runner.invoke(app, ["pull", "job-cli", str(out_dir)])
+    assert res.exit_code == 0, res.output
+    assert "Pulled job job-cli" in res.output
+    assert "3 commit(s)" in res.output
+    assert "Merge elf-1" in res.output
+    assert "zero agent code was executed locally" in res.output
+    assert (out_dir / "server.js").is_file()
+
+
+def test_run_job_exports_git_bundle_and_summary_lists_pull_command(monkeypatch):
+    monkeypatch.setattr(orchestrator, "claude_login_method", lambda: "claude.ai")
+    monkeypatch.setattr(orchestrator, "plan_with_santa", lambda task, tree, n, model, **kw: build_mock_plan(task, n))
+    monkeypatch.setattr(
+        orchestrator,
+        "run_brains_parallel",
+        lambda specs, disk, job_id, cancel=None: {s.agent: BrainRunResult(agent=s.agent, exit_code=0, tool_calls=2) for s in specs},
+    )
+    client, disk = ScriptedClient({}), MemDisk()
+    result = run_job(
+        Settings(),
+        "Build a tiny Secret Santa app",
+        elves=2,
+        client=client,
+        disk=disk,
+        console=Console(file=io.StringIO(), force_terminal=False, width=300),
+        verify_url=False,
+        keep_alive_minutes=0,
+        mock=False,
+    )
+    assert result.status == "done", result.error
+    assert result.bundle_key == bundle_key(result.job_id)
+    santa = next(b for b in client.created if b.kwargs["labels"]["agent"] == "santa")
+    assert any("git bundle create /workshop/result/repo.bundle --all" in cmd for cmd in santa.commands)
+    summary = json.loads(disk.store[f"jobs/{result.job_id}/result/summary.json"])
+    assert summary["bundle_key"] == bundle_key(result.job_id)
+    rows = dict(summary_rows(RunResult(job_id="job-1", status="done", bundle_key="jobs/job-1/result/repo.bundle")))
+    assert rows["Pull"] == "uv run elves pull job-1"

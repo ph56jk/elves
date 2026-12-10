@@ -111,8 +111,11 @@ def render_watch_view(snapshot: dict[str, Any], chat_lines: int = 12) -> Group:
     if meta and meta.dashboard_url:
         header.append(f"\nLive:   {meta.dashboard_url}", style="cyan")
 
+    sandbox_by_agent = {u.agent: u for u in meta.sandboxes} if meta and meta.sandboxes else {}
+
     table = Table(expand=True, title="Board", title_justify="left")
     table.add_column("Agent", no_wrap=True)
+    table.add_column("Sandbox", no_wrap=True)
     table.add_column("Status", no_wrap=True)
     table.add_column("Summary", ratio=2, overflow="ellipsis")
     table.add_column("Latest tool call", ratio=3, overflow="ellipsis")
@@ -121,14 +124,21 @@ def render_watch_view(snapshot: dict[str, Any], chat_lines: int = 12) -> Group:
         brain = entry.brain or (meta.team.get(entry.agent) if meta else None)
         if brain:
             agent_label.append(f" [{brain}]", style="dim")
+        usage = sandbox_by_agent.get(entry.agent)
+        if usage and usage.sandbox_id:
+            state = "live" if usage.ended_ms is None else "done"
+            sandbox_cell = f"{usage.sandbox_id[:12]} ({state})"
+        else:
+            sandbox_cell = "-"
         table.add_row(
             agent_label,
+            Text(sandbox_cell, style="dim"),
             Text(entry.status, style=_STATUS_STYLE.get(entry.status, "white")),
             Text(entry.summary),  # agent-written text: never parse it as Rich markup
             Text(_latest_activity(entry.agent, logs.get(entry.agent))),
         )
     if not board:
-        table.add_row("-", "-", "no board entries yet", "-")
+        table.add_row("-", "-", "-", "no board entries yet", "-")
 
     feed = Text()
     for msg in chat[-chat_lines:]:

@@ -374,3 +374,97 @@ def report(
         _fail_friendly(exc, "Could not build the report")
         return
     console.print(f"Report for [bold]{job}[/bold]: {url}", soft_wrap=True)
+
+
+@app.command()
+def pull(
+    job: str = typer.Argument(..., help="Job id."),
+    dest: Optional[Path] = typer.Argument(None, help="Destination directory (default: ./<job-id>)."),
+    env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
+) -> None:
+    """Import finished code from the Archil disk git bundle without running any agent code locally."""
+    from .archil_client import open_workshop_disk
+    from .pull import pull_job
+
+    try:
+        pulled = pull_job(open_workshop_disk(_checked_settings(env_file)), job, dest=dest)
+    except ConfigError as exc:
+        _fail_friendly(exc)
+        return
+    except Exception as exc:
+        _fail_friendly(exc, "Could not pull the job repository")
+        return
+    console.print(
+        Text(
+            f"Pulled job {pulled.job_id} -> {pulled.dest} ({pulled.commits} commit(s), "
+            f"{len(pulled.branches)} branch(es), {pulled.bundle_bytes} bytes).",
+            style="bold green",
+        ),
+        soft_wrap=True,
+    )
+    if pulled.branches:
+        console.print(Text("Branches: " + ", ".join(pulled.branches)), soft_wrap=True)
+    if pulled.graph:
+        console.print(Text(pulled.graph), soft_wrap=False)
+    console.print(
+        Text("Security: zero agent code was executed locally; imported from Archil disk git bundle.", style="dim"),
+        soft_wrap=True,
+    )
+
+
+@app.command()
+def ps(
+    job: Optional[str] = typer.Option(None, "--job", help="Only list sandboxes of this job."),
+    env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
+) -> None:
+    """List active Elves sandboxes labelled app=elves on Archil."""
+    from rich.table import Table
+
+    from .archil_client import create_client, list_elves_sandboxes
+
+    try:
+        settings = _checked_settings(env_file)
+        boxes = list_elves_sandboxes(create_client(settings), job_id=job)
+    except ConfigError as exc:
+        _fail_friendly(exc)
+        return
+    except Exception as exc:
+        _fail_friendly(exc)
+        return
+    if not boxes:
+        scope = f"app=elves, job={job}" if job else "app=elves"
+        console.print(f"No sandboxes labelled {scope} in {settings.archil_region}.", soft_wrap=True)
+        return
+    table = Table("Name", "Sandbox ID", "Job", "Agent", "Status", "TTL")
+    for box in boxes:
+        labels = getattr(box, "labels", None) or getattr(box, "kwargs", {}).get("labels", {}) or {}
+        ttl = getattr(box, "max_ttl_seconds", None)
+        table.add_row(
+            str(getattr(box, "name", "") or "-"),
+            str(getattr(box, "id", "") or "-"),
+            str(labels.get("job", "-")),
+            str(labels.get("agent", "-")),
+            str(getattr(box, "status", None) or "-"),
+            f"{ttl}s" if ttl is not None else "-",
+        )
+    console.print(table)
+
+
+@app.command()
+def disk(
+    job: str = typer.Argument(..., help="Job id."),
+    env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
+) -> None:
+    """Show the job's object layout on the shared Archil workshop disk."""
+    from .archil_client import open_workshop_disk
+    from .workshop import render_disk_tree
+
+    try:
+        tree = render_disk_tree(open_workshop_disk(_checked_settings(env_file)), job)
+    except ConfigError as exc:
+        _fail_friendly(exc)
+        return
+    except Exception as exc:
+        _fail_friendly(exc, "Could not inspect workshop disk")
+        return
+    console.print(Text(tree), soft_wrap=False)

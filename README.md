@@ -110,7 +110,7 @@ Elves uses Archil as both the execution boundary and the shared control plane. T
 | `Sandbox.expose_port(port)` | Returns the public hostnames for the finished app (Elves adds `https://` and verifies that the URL responds) and for the live dashboard on port 8080. |
 | `Sandbox.set_timeout(...)` | Shortens Santa's remaining lifetime to the requested `--keep-alive` minutes after the app is live (best-effort; prints a warning on failure). |
 | `sandbox.stop()` / `sandbox.delete()` | Implements best-effort orchestrator cleanup, fork cleanup, and `elves cleanup`; Archil TTL deletion is the infrastructure backstop. |
-| `sandbox.fork()` | `elves/best_of.py` implements best-of-N fork candidate execution and winner selection (tested internally; not yet exposed on `elves run`). |
+| `sandbox.fork()` | Stops Santa once after committing `CONTRACT.md`, forks all elf sandboxes in parallel with pre-warmed `/work` and per-job `/workshop` mount, then restarts Santa and the live dashboard (`spawn_mode="fork"`), falling back cleanly to `create_elf_sandbox` on error. (`elves/best_of.py` also provides an internal fork-scoring helper.) |
 | `Disk.put_object(key, body, content_type)` | Writes task, plan, metadata, board entries, individual chat messages, result summaries, `result/report.html`, and `result/live.html` every few seconds; Santa's sandbox serves the same files through `/workshop/result`. |
 | `Disk.get_object(key)` | Reads task, plan, metadata, board, chat, logs, and summaries for the watcher, job list, and reports. |
 | `Disk.append_object(key, body)` | Appends redacted JSON-lines audit events to `logs/<agent>.jsonl`. |
@@ -225,7 +225,10 @@ Useful `run` options are `--elves <auto|1-19>` (default `auto`), `--team <spec>`
 
 ```bash
 uv run elves jobs                         # list jobs on the workshop disk
-uv run elves watch <job-id> --once        # print one dashboard frame
+uv run elves ps [--job <job-id>]          # list active Archil sandboxes for Elves
+uv run elves disk <job-id>                # inspect the job's object layout on the workshop disk
+uv run elves pull <job-id> [dir]          # clone the job's git bundle without executing agent code
+uv run elves watch <job-id> --once        # print one dashboard frame (includes sandbox IDs)
 uv run elves watch <job-id> --until-done  # refresh until the job reaches a terminal state
 uv run elves report <job-id>              # publish HTML and print a fresh seven-day link
 uv run elves report <job-id> --markdown   # print the Markdown report instead

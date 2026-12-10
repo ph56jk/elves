@@ -66,6 +66,32 @@ Lists the jobs stored on the workshop disk, newest first, with status, mode, tas
 |---|---|---|
 | `--env-file PATH` | `.env` | The `.env` file. |
 
+## `elves ps`
+
+Lists active Elves sandboxes labelled `app=elves` in Archil (`name`, sandbox ID, job, agent, status, and TTL).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--job JOB` | all jobs | Only list sandboxes of this job. |
+| `--env-file PATH` | `.env` | The `.env` file. |
+
+## `elves disk JOB`
+
+Displays the shared-disk object hierarchy for one job (`task.md`, `plan.json`, `meta.json`, `board/`, `chat/`, `logs/`, `result/`, and summarized `repo.git/` objects).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--env-file PATH` | `.env` | The `.env` file. |
+
+## `elves pull JOB [DEST]`
+
+Imports the finished repository from the shared disk git bundle (`jobs/<job>/result/repo.bundle`) into `DEST` (or `./<job>`) via `disk.get_object` and `git clone` without executing any agent code locally.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `DEST` | `./<job>` | Local destination directory (must not already contain files). |
+| `--env-file PATH` | `.env` | The `.env` file. |
+
 ## `elves doctor`
 
 Verifies brain isolation, auth safety, and sandbox bridge readiness (`claude`, `codex`, disabled CLIs). Exits with status 1 if any checked brain fails verification.

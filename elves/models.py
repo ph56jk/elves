@@ -110,6 +110,9 @@ class RunResult(BaseModel):
     merge_conflicts: list[str] = Field(default_factory=list)
     heal_rounds: int = 0
     sandboxes_used: int = 0
+    spawn_mode: str = "create"
+    bundle_key: str | None = None
+    ownership_checks: list[dict[str, Any]] = Field(default_factory=list)
     commits_by_agent: dict[str, list[str]] = Field(default_factory=dict)
     plan_attempts: list[dict[str, Any]] = Field(default_factory=list)  # one entry per planning call
     dashboard_url: str | None = None
