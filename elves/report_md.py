@@ -19,6 +19,7 @@ from .report import (
     planning_summary,
     public_text,
 )
+from .report_visuals import format_test_counts
 
 _NOTABLE_MARKDOWN_TOOLS = {"bash", "write_file", "edit_file", "read_file", "grep"}
 _MAX_TOOL_EVENTS_PER_AGENT = 40
@@ -88,6 +89,9 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
     )
     tests = summary.get("tests_passed", meta.tests_passed if meta else None)
     tests_text = "PASS" if tests else "FAIL" if tests is False else "-"
+    counts_text = format_test_counts(summary.get("test_counts"))
+    if counts_text:
+        tests_text = f"{tests_text} ({counts_text})"
     elves = len([a for a in agents if a not in {"santa", "qa-elf"}])
     duration = summary.get("duration_seconds") or (meta.duration_seconds if meta else None)
     app_url = summary.get("app_url") or (meta.app_url if meta else None)
@@ -217,6 +221,10 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
             )
         lines.extend(_table(["Agent", "Branch", "Touched", "Result"], guard_rows))
         lines.append("")
+
+    merge_graph = str(summary.get("merge_graph") or "").strip()
+    if merge_graph:
+        lines.extend(["## Git merge graph", "", _fenced_block(merge_graph), ""])
 
     lines.extend(["## Chat timeline", ""])
     if data.chat:

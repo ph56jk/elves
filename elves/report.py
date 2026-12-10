@@ -12,7 +12,9 @@ from typing import Any
 from .archil_client import redact_secrets
 from .cost import RATES_NOTE, CostEstimate, approx_usd, describe_cost, estimate_cost
 from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent, WorkshopPlan
+from .qr import render_svg_qr
 from .report_styles import ENHANCED_CSS, header_html
+from .report_visuals import format_test_counts, render_timeline_svg
 from .workshop import (
     job_prefix,
     read_all_tool_logs,
@@ -384,9 +386,12 @@ def render_report_html(
         | ({t.agent for t in plan.tasks} if plan else set()) | {"santa"}
     )
     tests = summary.get("tests_passed", meta.tests_passed if meta else None)
+    counts_text = format_test_counts(summary.get("test_counts"))
     tests_html = (
         '<span class="pass">PASS</span>' if tests else '<span class="fail">FAIL</span>' if tests is False else "-"
     )
+    if counts_text:
+        tests_html += f'<div class="sub">{_esc(counts_text)}</div>'
     elves = len([a for a in agents if a not in {"santa", "qa-elf"}])
     duration = summary.get("duration_seconds")
     if duration is None and meta:
@@ -420,10 +425,12 @@ def render_report_html(
         cards.insert(4, card("Plan", _esc(f"{timings['plan_s']:.0f}s")))
     if app_url:
         if app_url.startswith(("http://", "https://")):
+            qr_svg = render_svg_qr(app_url)
             app_value = (
                 f'<a class="app-btn" href="{_esc(app_url)}" target="_blank" rel="noopener noreferrer">'
                 "Open live app &rarr;</a>"
                 f'<span class="app-url">{_esc(app_url)}</span>'
+                + (f'<div class="app-qr">{qr_svg}</div>' if qr_svg else "")
             )
         else:
             app_value = _esc(app_url)
@@ -471,6 +478,11 @@ def render_report_html(
                 f"<td>{_esc(row['result'])}</td></tr>"
             )
         out.append("</table>")
+
+    timeline_svg = render_timeline_svg(data, agents)
+    if timeline_svg:
+        out.append(f'<h2>Timeline</h2><div class="swimlane">{timeline_svg}</div>')
+
     sandbox_by_agent = {u.agent: u for u in meta.sandboxes} if meta and meta.sandboxes else {}
     out.append("<h2>Board</h2><table><tr><th>Agent</th><th>Sandbox</th><th>Status</th><th>Summary</th><th>Owns</th></tr>")
     owns = {t.agent: ", ".join(t.owns) for t in plan.tasks} if plan else {}
@@ -510,6 +522,10 @@ def render_report_html(
                 f"<td>{verdict}</td></tr>"
             )
         out.append("</table>")
+
+    merge_graph = str(summary.get("merge_graph") or "").strip()
+    if merge_graph:
+        out.append(f"<h2>Git merge graph</h2><pre>{_esc(merge_graph)}</pre>")
 
     out.append("<h2>Chat</h2><div class=\"chat\">")
     for m in data.chat:

@@ -152,6 +152,8 @@ class ScriptedSandbox(FakeSandbox):
             if st.get("heals", 0) < fails:
                 return FakeResult(exit_code=1, stdout="not ok 1 - something broke")
             return FakeResult(stdout="ok 1 - all good")
+        if command.startswith("git log --graph"):
+            return FakeResult(stdout=st.get("merge_graph", ""))
         if command.startswith("git log --format"):
             return FakeResult(stdout="abc1234 feat: some work\n")
         if "urllib.request" in command:

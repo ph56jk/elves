@@ -254,7 +254,7 @@ def run(
         return
     from .run_summary import print_run_summary
 
-    print_run_summary(console, result)
+    print_run_summary(console, result, show_qr=_interactive())
     if result.status != "done":
         raise typer.Exit(1)
 

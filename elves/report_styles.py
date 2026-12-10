@@ -704,6 +704,19 @@ footer::before {
 
   footer { margin-top: 1.5rem; }
 }
+
+.swimlane {
+  margin: 0.7rem 0 1.4rem;
+  padding: 0.85rem 0.95rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  overflow-x: auto;
+}
+.swimlane-svg { width: 100%; height: auto; display: block; min-width: 540px; }
+.card .v .sub { font-size: 0.78rem; font-weight: 500; color: var(--muted); margin-top: 0.25rem; }
+.app-qr { margin-top: 0.45rem; line-height: 0; }
+.app-qr svg { border-radius: 6px; border: 1px solid var(--line); }
 """
 
 WORKSHOP_SVG: str = """

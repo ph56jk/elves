@@ -12,6 +12,8 @@ from rich.text import Text
 
 from .cost import approx_usd
 from .models import RunResult
+from .qr import render_terminal_qr
+from .report_visuals import format_test_counts
 from .watch_format import format_elapsed
 
 _LABEL_WIDTH = 10
@@ -36,6 +38,9 @@ def summary_rows(result: RunResult) -> list[tuple[str, str]]:
         status += ", tests passed"
     elif tests_passed is False:
         status += ", tests FAILED"
+    counts_text = format_test_counts(getattr(result, "test_counts", None))
+    if counts_text:
+        status += f" ({counts_text.replace(' · ', ', ')})"
     app_url = getattr(result, "app_url", None)
     dashboard_url = getattr(result, "dashboard_url", None)
     report_url = getattr(result, "report_url", None)
@@ -76,7 +81,7 @@ def _rule_characters(console: Console) -> str:
     return "─"
 
 
-def print_run_summary(console: Console, result: RunResult) -> None:
+def print_run_summary(console: Console, result: RunResult, *, show_qr: bool = False) -> None:
     """Print the summary box for a finished run."""
     style = "green" if result.status == "done" else "red"
     line_chars = _rule_characters(console)
@@ -91,4 +96,12 @@ def print_run_summary(console: Console, result: RunResult) -> None:
         else:
             line.append(value, style="red" if label == "Error" else "")
         console.print(line, soft_wrap=True)
+    app_url = str(getattr(result, "app_url", "") or "")
+    keep_alive = int(getattr(result, "keep_alive_minutes", 0) or 0)
+    if show_qr and result.status == "done" and keep_alive > 0 and app_url.startswith(("http://", "https://")):
+        qr_text = render_terminal_qr(app_url, unicode=(line_chars == "─"))
+        if qr_text:
+            console.print(" QR         Scan to open temporary demo app on your phone", style="bold")
+            for qr_line in qr_text.splitlines():
+                console.print(f"            {qr_line}", soft_wrap=False)
     console.rule(characters=line_chars, style=style)

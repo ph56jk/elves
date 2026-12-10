@@ -118,6 +118,8 @@ class RunResult(BaseModel):
     dashboard_url: str | None = None
     keep_alive_minutes: int = 0  # how long Santa's sandbox (app + dashboard) stays up after the run; 0 = deleted
     sandbox_usage: list[SandboxUsage] = Field(default_factory=list)
+    test_counts: dict[str, int] | None = None
+    merge_graph: str = ""
     cost_usd: float | None = None
     keep_alive_cost_usd: float = 0.0
     sandbox_minutes: float = 0.0

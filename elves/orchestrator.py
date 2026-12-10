@@ -90,6 +90,7 @@ from .qa import (
     render_qa_prompt,
 )
 from .report import publish_report
+from .report_visuals import parse_test_counts
 from .santa import (  # noqa: F401
     PlanningError,
     heal_with_santa,
@@ -1431,6 +1432,9 @@ def _integrate(
         output = redact_secrets((tested.stdout or "") + (tested.stderr or ""))[-3000:]
         result.tests_passed = install.exit_code == 0 and tested.exit_code == 0
         result.test_output = output
+        parsed_counts = parse_test_counts((tested.stdout or "") + "\n" + (tested.stderr or ""))
+        if parsed_counts is not None:
+            result.test_counts = parsed_counts
         if result.tests_passed:
             break
         if mock or result.heal_rounds >= MAX_HEAL_ROUNDS:
@@ -1440,6 +1444,11 @@ def _integrate(
     result.commits_by_agent["santa"] = _git_commits(
         santa, f"--committer=santa origin/{shlex.quote(main_branch)}..HEAD"
     )  # Santa's merges and repairs only (the elves' own commits are listed under their names)
+    graph_res = exec_with_retry(
+        santa, "git log --graph --oneline --decorate -n 30", cwd=WORK, timeout_seconds=60
+    )
+    if graph_res.exit_code == 0 and graph_res.stdout.strip():
+        result.merge_graph = redact_secrets(graph_res.stdout.strip())
     _sh(santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push main")
 
 
@@ -1799,6 +1808,8 @@ def run_job(
             "spawn_mode": result.spawn_mode,
             "bundle_key": result.bundle_key,
             "ownership_checks": result.ownership_checks,
+            "test_counts": result.test_counts,
+            "merge_graph": result.merge_graph,
             "commits_by_agent": result.commits_by_agent,
             "step_timings": result.step_timings,
             "duration_seconds": round(time.monotonic() - started, 1),
