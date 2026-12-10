@@ -64,6 +64,33 @@ MOUNT = "/workshop"
 WORK = "/work"
 MAX_HEAL_ROUNDS = 2
 
+# Time budgets of the phases a sandbox must outlive (they mirror the timeouts used below and in santa.py).
+PLAN_BUDGET_S = 2 * 600  # plan_with_santa: two attempts of 600 s
+INSTALL_TEST_BUDGET_S = 2 * 300  # one install + one test run
+REPAIR_BRAIN_S = 600  # one Santa repair brain
+SLACK_S = 900  # init, spawn, merges, showtime probes and the public URL check
+
+
+def elf_ttl_seconds(brain_timeout: int) -> int:
+    """Elf sandbox lifetime: two brain attempts (the zero-tool retry) plus setup slack."""
+    return max(1800, 2 * max(0, brain_timeout) + 600)
+
+
+def santa_ttl_seconds(brain_timeout: int, keep_alive_minutes: int) -> int:
+    """Santa's safety-net lifetime: the whole pipeline plus the keep-alive window.
+
+    ``set_timeout`` shortens it once the app is live and ``finally`` deletes Santa on failure, so a generous
+    value only matters if the CLI itself dies.
+    """
+    pipeline = (
+        PLAN_BUDGET_S
+        + 2 * max(0, brain_timeout)
+        + INSTALL_TEST_BUDGET_S
+        + MAX_HEAL_ROUNDS * (REPAIR_BRAIN_S + INSTALL_TEST_BUDGET_S)
+        + SLACK_S
+    )
+    return pipeline + max(0, keep_alive_minutes) * 60
+
 
 def _raise_interrupt(*_: Any) -> None:
     raise KeyboardInterrupt()
@@ -139,9 +166,9 @@ def sandbox_name(job_id: str, agent: str) -> str:
     return name[:63].strip("-")
 
 
-def _make_elf(run: _Run, agent: str, main_branch: str, repo: str) -> None:
+def _make_elf(run: _Run, agent: str, main_branch: str, repo: str, ttl: int = 1800) -> None:
     box = create_elf_sandbox(
-        run.client, run.disk, name=sandbox_name(run.job_id, agent), job_id=run.job_id, agent=agent, max_ttl_seconds=1800
+        run.client, run.disk, name=sandbox_name(run.job_id, agent), job_id=run.job_id, agent=agent, max_ttl_seconds=ttl
     )
     run.track_elf(agent, box)
     _sh(
@@ -421,7 +448,7 @@ def run_job(
         run.stage(f"Job [bold]{job_id}[/bold] ({'mock' if mock else 'Claude'}): creating Santa's sandbox")
         write_task(disk, job_id, task)
         set_status("starting")
-        ttl = max(1800, (keep_alive_minutes + 20) * 60)
+        ttl = santa_ttl_seconds(brain_timeout, keep_alive_minutes)
         run.santa = create_elf_sandbox(
             client, disk, name=sandbox_name(job_id, "santa"), job_id=job_id, agent="santa", max_ttl_seconds=ttl
         )
@@ -501,7 +528,8 @@ def run_job(
         set_status("spawning")
         run.stage(f"Spawning {len(plan.tasks)} elf sandbox(es) in parallel")
         with ThreadPoolExecutor(max_workers=len(plan.tasks)) as pool:
-            futures = [pool.submit(_make_elf, run, t.agent, main_branch, repo) for t in plan.tasks]
+            elf_ttl = elf_ttl_seconds(brain_timeout)
+            futures = [pool.submit(_make_elf, run, t.agent, main_branch, repo, elf_ttl) for t in plan.tasks]
             errors: list[str] = []
             for fut in futures:
                 try:
