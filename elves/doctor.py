@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import secrets
 import shlex
@@ -124,7 +125,7 @@ def _json_safe(value: Any) -> Any:
 def _optional_preflight(settings: Settings) -> dict[str, Any] | None:
     """Call an optional preflight module when another wave provides one."""
     try:
-        from . import preflight as preflight_mod
+        preflight_mod = importlib.import_module(__package__ + ".preflight")
     except ImportError:
         return None
     for name in ("run_preflight", "check_preflight", "preflight_check", "preflight", "check"):

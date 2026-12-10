@@ -54,7 +54,7 @@ Mock mode follows the same rule: the mock process is local Python code, but ever
 
 Elves deliberately does not use Anthropic API keys for agent brains:
 
-- `clean_claude_env()` builds a minimal allowlist environment (`PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TERM`, `SHELL`, `TMPDIR`, `CLAUDE_CONFIG_DIR`, plus `LC_*`, `XDG_*`, and `ELVES_*` prefixes) for planning, elf, and repair brain processes. Anthropic tokens (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_AUTH_TOKEN`) and unrelated local secrets (`ARCHIL_API_KEY`, `GITHUB_TOKEN`, cloud keys, etc.) are excluded;
+- `clean_claude_env()` builds a minimal allowlist environment (`PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TERM`, `SHELL`, `TMPDIR`, `CLAUDE_CONFIG_DIR`, the proxy and CA settings `HTTP(S)_PROXY`/`NO_PROXY` (either case), `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, plus `LC_*`, `XDG_*`, and `ELVES_*` prefixes) for planning, elf, and repair brain processes. Anthropic tokens (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_AUTH_TOKEN`) and unrelated local secrets (`ARCHIL_API_KEY`, `GITHUB_TOKEN`, cloud keys, etc.) are excluded. A proxy URL can embed a password; it only reaches the local `claude` process, never a sandbox. When such Anthropic variables are set, Elves names them (never their values) in its refusal or in a one-line notice;
 - `load_settings()` reads `.env` via `dotenv_values()` and merges with `os.environ` in memory without mutating the parent process environment;
 - the Claude preflight runs before a non-mock job creates any sandbox: `claude auth status` is executed with that cleaned environment. The orchestrator accepts only `authMethod == "claude.ai"` and otherwise fails fast;
 - Claude is never invoked with `--bare`, because the measured behavior of `--bare` is that it does not read the OAuth/keychain login and instead asks for `/login`;
@@ -66,7 +66,7 @@ This means Elves relies on Claude Code's normal local subscription session. Elve
 
 Every sandbox created by the orchestrator goes through `create_elf_sandbox()` and therefore has:
 
-- labels including `app=elves`, `job=<job_id>` and `agent=<santa|elf-N>`;
+- labels including `app=elves`, `job=<job_id>`, `agent=<santa|elf-N>` and a random per-process `run=<token>` (the final reconcile deletes only sandboxes with this run's token, so two processes that end up with the same job id cannot delete each other's sandboxes);
 - `on_timeout="delete"`;
 - a finite `max_ttl_seconds` (1800 seconds for elf sandboxes; Santa starts with at least 1800 seconds and possibly more to cover the requested demo lifetime);
 - the shared disk mounted at `/workshop`.
@@ -75,7 +75,7 @@ Every sandbox created by the orchestrator goes through `create_elf_sandbox()` an
 
 The orchestrator tracks every sandbox it creates. Its `finally` block stops and deletes elf sandboxes in parallel and deletes Santa's sandbox unless this was a successful run with positive `--keep-alive`. In the keep-alive case, the orchestrator attempts to shorten Santa's timeout to the requested number of minutes and relies on Archil to delete it when that timeout expires.
 
-SIGINT raises `KeyboardInterrupt` normally; in the main thread SIGTERM is also converted into `KeyboardInterrupt`. Both therefore enter the same cleanup path rather than bypassing it. The cancel event is set first so brain subprocesses are terminated. As a second safety net, `elves cleanup` lists sandboxes by the `app=elves` label (optionally narrowed to one job) and deletes them.
+SIGINT raises `KeyboardInterrupt` normally; in the main thread SIGTERM is also converted into `KeyboardInterrupt`. Both therefore enter the same cleanup path rather than bypassing it. The cancel event is set first so brain subprocesses are terminated and elf setups stop between steps. While the cleanup runs, the first extra Ctrl+C only prints a warning with the fallback `uv run elves cleanup --job <job>` command; the next one quits. As a second safety net, `elves cleanup` lists sandboxes by the `app=elves` label (optionally narrowed to one job) and deletes them; without `--job` it asks for confirmation in an interactive terminal (skip with `--yes`) and exits 1 listing any sandbox it could not delete.
 
 Cleanup is best-effort at the application layer: deletion errors are logged, but the Archil TTL/delete configuration remains the infrastructure-level backstop if the CLI crashes, is killed with `SIGKILL`, or the laptop loses power.
 

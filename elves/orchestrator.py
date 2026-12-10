@@ -9,6 +9,7 @@ import inspect
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -60,6 +61,12 @@ from .capacity import (
 from .config import Settings
 from .mock_elf import build_mock_plan
 from .models import BoardEntry, JobMetadata, RunResult, TaskSpec, WorkshopPlan
+from .preflight import (
+    bridge_command,
+    claude_auth_problem,
+    claude_notices,
+    guard_cleanup_from_ctrl_c,
+)
 from .qa import (
     MAX_QA_ROUNDS,
     QA_REPORT_JSON_SCHEMA,
@@ -206,6 +213,8 @@ class _Run:
         self.elves: dict[str, Any] = {}
         self._lock = threading.Lock()
         self.cancel = threading.Event()
+        # Labels every sandbox of this process, so the final cleanup never touches another run's sandboxes.
+        self.token = secrets.token_hex(4)
 
     def track_elf(self, agent: str, sandbox: Any) -> None:
         with self._lock:
@@ -353,11 +362,7 @@ def _preflight_brains(brain_names: list[str], *, allow_contained: bool, mock: bo
         if adapter.name == "claude":
             method = claude_login_method()
             if method != "claude.ai":
-                raise OrchestratorError(
-                    "Claude Code is not logged in with a claude.ai account"
-                    + (f" (auth method: {method})" if method else "")
-                    + ". Run `claude` once and log in. Elves never uses API keys or tokens."
-                )
+                raise OrchestratorError(claude_auth_problem(method))
             continue
         auth = adapter.check_auth()
         if auth.billing_risk:
@@ -505,10 +510,20 @@ def _prepare_slot_for_branch(
 
 
 def _make_elf(run: _Run, agent: str, main_branch: str, repo: str, ttl: int = 1800) -> None:
+    if run.cancel.is_set():
+        return
     box = create_elf_sandbox(
-        run.client, run.disk, name=sandbox_name(run.job_id, agent), job_id=run.job_id, agent=agent, max_ttl_seconds=ttl
+        run.client,
+        run.disk,
+        name=sandbox_name(run.job_id, agent),
+        job_id=run.job_id,
+        agent=agent,
+        max_ttl_seconds=ttl,
+        extra_labels={"run": run.token},
     )
     run.track_elf(agent, box)
+    if run.cancel.is_set():  # Ctrl+C while the sandbox was starting: leave it for the cleanup
+        return
     _sh(
         box,
         f"git config --global --add safe.directory '*' && git config --global user.name {shlex.quote(agent)} "
@@ -520,7 +535,11 @@ def _make_elf(run: _Run, agent: str, main_branch: str, repo: str, ttl: int = 180
         f"for i in $(seq 1 40); do git --git-dir={shlex.quote(repo)} show {shlex.quote(main_branch + ':CONTRACT.md')} "
         f">/dev/null 2>&1 && exit 0; sleep 1; done; echo 'repo or CONTRACT.md not visible' >&2; exit 1"
     )
+    if run.cancel.is_set():
+        return
     _sh(box, wait, timeout=90, what=f"{agent}: wait for repo")
+    if run.cancel.is_set():
+        return
     _sh(
         box,
         f"git clone -q {shlex.quote(repo)} {WORK} && cd {WORK} && git checkout -q {shlex.quote(main_branch)} "
@@ -598,7 +617,7 @@ def _elf_specs(
     env_file: Path | None,
 ) -> list[BrainSpec]:
     specs = []
-    elves_bin = str(Path(sys.executable).parent / "elves")
+    elves_bin = bridge_command() or str(Path(sys.executable).parent / "elves")
     for t in plan.tasks:
         others = [o.agent for o in plan.tasks if o.agent != t.agent]
         sandbox_id = run.elves[t.agent].id
@@ -670,7 +689,7 @@ def _build_task_spec(
     env_file: Path | None,
 ) -> tuple[BrainSpec, list[Path]]:
     """Build one wave-specific brain invocation and return its temporary cleanup paths."""
-    elves_bin = str(Path(sys.executable).parent / "elves")
+    elves_bin = bridge_command() or str(Path(sys.executable).parent / "elves")
     box = run.elves[slot]
     peer_agents = []
     for other in plan.tasks:
@@ -1070,7 +1089,7 @@ def _integrate(
 ) -> None:
     """Merge every completed elf branch into main, then install and test; Santa repairs problems."""
     santa = run.santa
-    elves_bin = str(Path(sys.executable).parent / "elves")
+    elves_bin = bridge_command() or str(Path(sys.executable).parent / "elves")
 
     def heal(kind: str, details: str, scope: str = "") -> None:
         result.heal_rounds += 1
@@ -1229,7 +1248,7 @@ def _run_live_qa(
     env_file: Path | None,
 ) -> QAReport:
     """Run the real Claude QA elf with structured output (only used for live, non-mock runs)."""
-    elves_bin = str(Path(sys.executable).parent / "elves")
+    elves_bin = bridge_command() or str(Path(sys.executable).parent / "elves")
     resolved_env_file = str(Path(env_file).resolve()) if env_file else None
     cfg = write_mcp_config(
         Path(brain_dir),
@@ -1496,7 +1515,9 @@ def run_job(
             agent_brains = {f"elf-{i}": "claude" for i in range(1, elves_count + 1)}
     preflight_brains = [santa_adapter.name] + (list(agent_brains.values()) if agent_brains else ["claude"])
     contained_brains = _preflight_brains(preflight_brains, allow_contained=allow_contained, mock=mock)
-
+    if not mock and "claude" in preflight_brains:
+        for notice in claude_notices():
+            console.print(Text(notice, style="dim"), soft_wrap=True)
     client = client or create_client(settings)
     disk = disk or open_workshop_disk(settings)
     initial_capacity = _sandbox_capacity(client, elves_count or 1, limit=sandbox_limit)
@@ -1575,7 +1596,13 @@ def run_job(
         child_env_file = write_child_env_file(settings, brain_dir)
         ttl = santa_ttl_seconds(brain_timeout, keep_alive_minutes)
         run.santa = create_elf_sandbox(
-            client, disk, name=sandbox_name(job_id, "santa"), job_id=job_id, agent="santa", max_ttl_seconds=ttl
+            client,
+            disk,
+            name=sandbox_name(job_id, "santa"),
+            job_id=job_id,
+            agent="santa",
+            max_ttl_seconds=ttl,
+            extra_labels={"run": run.token},
         )
         meta.santa_sandbox_id = run.santa.id
         result.santa_sandbox_id = run.santa.id
@@ -1722,11 +1749,19 @@ def run_job(
             elf_ttl = elf_ttl_seconds(brain_timeout)
             futures = [pool.submit(_make_elf, run, slot, main_branch, repo, elf_ttl) for slot in slot_names]
             errors: list[str] = []
-            for fut in futures:
-                try:
-                    fut.result()
-                except Exception as exc:
-                    errors.append(f"{type(exc).__name__}: {exc}")
+            try:
+                for fut in futures:
+                    try:
+                        fut.result()
+                    except Exception as exc:
+                        errors.append(f"{type(exc).__name__}: {exc}")
+            except BaseException:
+                run.cancel.set()  # Ctrl+C: _make_elf stops between its setup steps
+                console.print(
+                    "[yellow]Stopping: waiting for the elf sandboxes being set up right now, so they can be "
+                    "deleted...[/yellow]"
+                )
+                raise
         if errors:
             raise OrchestratorError("could not set up elves: " + " | ".join(errors))
         lap("spawn_s")
@@ -1836,69 +1871,107 @@ def run_job(
         run.cancel.set()
         result.status = "cancelled"
         result.error = "cancelled by user"
-        console.print("[yellow]Cancelled. Cleaning up sandboxes...[/yellow]")
+        console.print(
+            Text(
+                f"Cancelled. Deleting the sandboxes of job {job_id} (if you quit before this finishes, run "
+                f"`uv run elves cleanup --job {job_id}`)...",
+                style="yellow",
+            ),
+            soft_wrap=True,
+        )
         return result
     except Exception as exc:
+        from .errors import format_friendly_error  # local import: errors.py imports this module
+
         result.status = "failed"
         result.error = redact_secrets(f"{type(exc).__name__}: {exc}")
-        console.print(Text(f"Job failed: {result.error}", style="red"))  # the error may contain "[...]"
+        message, hint = format_friendly_error(exc)
+        console.print(Text(f"Job {job_id} failed. {message}", style="red"), soft_wrap=True)
+        if hint:
+            console.print(Text(f"Hint: {hint}", style="yellow"), soft_wrap=True)
         return result
     finally:
         run.cancel.set()
+        restore_sigint = (
+            guard_cleanup_from_ctrl_c(job_id, lambda text: console.print(Text(text, style="yellow"), soft_wrap=True))
+            if in_main
+            else None
+        )
         try:
-            write_result(disk, job_id, summary_dict())
-            set_status(result.status)
-            report_started = time.monotonic()
-            result.report_url = publish_report(disk, job_id)
-            result.step_timings["report_s"] = round(time.monotonic() - report_started, 1)
-            meta.report_url = result.report_url
-        except KeyboardInterrupt:  # a second Ctrl+C / SIGTERM skips the report, never the sandbox cleanup
-            console.print("[yellow]Report skipped; deleting sandboxes...[/yellow]")
-        except Exception as exc:  # the report is a bonus: never block cleanup
-            console.print(f"[yellow]could not publish the report: {type(exc).__name__}: {escape(str(exc))}[/yellow]")
-        deleted: list[str] = []
-        restore_signals = _ignore_interrupts() if in_main else None
-        try:  # paid sandboxes: finish deleting them even if the user presses Ctrl+C again
-            deleted = run.delete_elves()
-            if run.santa is not None and not keep_santa:
-                safe_delete_sandbox(run.santa)
-            keep_ids = {run.santa.id} if keep_santa and run.santa is not None else set()
             try:
-                _, remaining = cleanup_job_sandboxes(client, job_id, keep_ids=keep_ids)
-                remaining_sandbox_ids[:] = remaining
-            except Exception as exc:
+                write_result(disk, job_id, summary_dict())
+                set_status(result.status)
+                report_started = time.monotonic()
+                result.report_url = publish_report(disk, job_id)
+                result.step_timings["report_s"] = round(time.monotonic() - report_started, 1)
+                meta.report_url = result.report_url
+            except KeyboardInterrupt:  # a second Ctrl+C / SIGTERM skips the report, never the sandbox cleanup
+                console.print("[yellow]Report skipped; deleting sandboxes...[/yellow]")
+            except Exception as exc:  # the report is a bonus: never block cleanup
                 console.print(
-                    f"[yellow]could not reconcile sandboxes for cleanup: {type(exc).__name__}: {escape(str(exc))}[/yellow]"
+                    Text(f"could not publish the report: {type(exc).__name__}: {exc}", style="yellow"), soft_wrap=True
                 )
+            deleted: list[str] = []
+            santa_deleted = False
+            cleanup_command = f"uv run elves cleanup --job {job_id}"
+            restore_signals = _ignore_interrupts() if in_main else None
+            try:  # paid sandboxes: finish deleting them even if SIGINT/SIGTERM arrive during delete
+                deleted = run.delete_elves()
+                if run.santa is not None and not keep_santa:
+                    santa_deleted = safe_delete_sandbox(run.santa)
+                keep_ids = {run.santa.id} if keep_santa and run.santa is not None else set()
+                try:
+                    _, remaining = cleanup_job_sandboxes(client, job_id, keep_ids=keep_ids, run_token=run.token)
+                    remaining_sandbox_ids[:] = remaining
+                    if run.santa is not None and not keep_santa:
+                        santa_deleted = run.santa.id not in remaining_sandbox_ids
+                except Exception as exc:
+                    console.print(
+                        Text(
+                            f"Could not check this job's sandboxes ({type(exc).__name__}: {exc}). Some may still be "
+                            f"running until their Archil TTL ends; run `{cleanup_command}` when the network is back.",
+                            style="yellow",
+                        ),
+                        soft_wrap=True,
+                    )
+            finally:
+                if restore_signals is not None:
+                    restore_signals()
+            if remaining_sandbox_ids:
+                console.print(
+                    Text(
+                        "Could not delete sandbox(es) "
+                        + ", ".join(remaining_sandbox_ids)
+                        + f"; their Archil TTLs still apply. Run `{cleanup_command}` to retry.",
+                        style="yellow",
+                    ),
+                    soft_wrap=True,
+                )
+            result.duration_seconds = round(time.monotonic() - started, 1)
+            result.step_timings["total_s"] = result.duration_seconds
+            try:
+                write_result(disk, job_id, {**(read_result(disk, job_id) or {}), **summary_dict()})
+                set_status(result.status)
+            except Exception:
+                pass
+            shutil.rmtree(brain_dir, ignore_errors=True)
+            if result.status == "done":
+                console.print("[bold green]Done.[/bold green]")
+                console.print(Text(f"App:    {result.app_url}", style="bold green"), soft_wrap=True)
+                if result.report_url:
+                    console.print(Text(f"Report: {result.report_url}", style="bold cyan"), soft_wrap=True)
+                console.print(
+                    f"Santa's sandbox stays up for about {keep_alive_minutes} min, then Archil deletes it."
+                    if keep_santa
+                    else "Santa's sandbox was deleted."
+                    if santa_deleted
+                    else f"Santa's sandbox could not be deleted; run `{cleanup_command}`."
+                )
+            elif result.report_url:
+                console.print(Text(f"Report: {result.report_url}"), soft_wrap=True)
+            console.print(f"Cleaned up {len(deleted)} elf sandbox(es){' and Santa' if santa_deleted else ''}.")
         finally:
-            if restore_signals is not None:
-                restore_signals()
-        if remaining_sandbox_ids:
-            console.print(
-                "[yellow]Could not delete sandbox(es) "
-                + ", ".join(remaining_sandbox_ids)
-                + "; their Archil TTLs still apply.[/yellow]"
-            )
-        result.duration_seconds = round(time.monotonic() - started, 1)
-        result.step_timings["total_s"] = result.duration_seconds
-        try:
-            write_result(disk, job_id, {**(read_result(disk, job_id) or {}), **summary_dict()})
-            set_status(result.status)
-        except Exception:
-            pass
-        shutil.rmtree(brain_dir, ignore_errors=True)
-        if result.status == "done":
-            console.print("[bold green]Done.[/bold green]")
-            console.print(f"[bold green]App:[/bold green]    {result.app_url}", soft_wrap=True)
-            if result.report_url:
-                console.print(f"[bold cyan]Report:[/bold cyan] {result.report_url}", soft_wrap=True)
-            console.print(
-                f"Santa's sandbox stays up for about {keep_alive_minutes} min, then Archil deletes it."
-                if keep_santa
-                else "Santa's sandbox was deleted."
-            )
-        elif result.report_url:
-            console.print(f"Report: {result.report_url}", soft_wrap=True)
-        console.print(f"Cleaned up {len(deleted)} elf sandbox(es){'' if keep_santa else ' and Santa'}.")
-        if in_main and previous_term is not None:
-            signal.signal(signal.SIGTERM, previous_term)
+            if restore_sigint is not None:
+                restore_sigint()
+            if in_main and previous_term is not None:
+                signal.signal(signal.SIGTERM, previous_term)

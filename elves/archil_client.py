@@ -10,6 +10,7 @@ from typing import Any
 import archil
 
 from .config import Settings, require_archil_key, require_disk_id
+from .preflight import WORKSHOP_DISK_NAME, region_error
 
 log = logging.getLogger(__name__)
 
@@ -17,10 +18,22 @@ DEFAULT_IMAGE = "node:24-bookworm"
 
 
 def create_client(settings: Settings) -> archil.Archil:
-    return archil.Archil(api_key=require_archil_key(settings), region=settings.archil_region)
+    key = require_archil_key(settings)
+    try:
+        return archil.Archil(api_key=key, region=settings.archil_region)
+    except ValueError as exc:  # archil 0.27: 'Unknown region "x". Valid regions: ...'
+        if "region" not in str(exc).lower():
+            raise
+        raise region_error(settings.archil_region) from exc
 
 
-def create_workshop_disk(settings: Settings, name: str = "elves-workshop") -> tuple[str, Any]:
+def find_workshop_disks(settings: Settings, name: str = WORKSHOP_DISK_NAME) -> list[Any]:
+    """Existing disks called ``name`` in the configured region (``elves init`` reuses one instead of duplicating)."""
+    client = create_client(settings)
+    return [disk for disk in client.disks.list(name=name) if getattr(disk, "name", name) == name]
+
+
+def create_workshop_disk(settings: Settings, name: str = WORKSHOP_DISK_NAME) -> tuple[str, Any]:
     """Create the shared disk. Returns ``(disk_id, disk)``. The creation token is never stored."""
     client = create_client(settings)
     result = client.disks.create(name=name)
@@ -164,14 +177,15 @@ def expose_port_url(sandbox: Any, port: int) -> str:
     return host if host.startswith(("http://", "https://")) else f"https://{host}"
 
 
-def _list_job_sandboxes(client: Any, job_id: str) -> list[Any]:
+def _list_job_sandboxes(client: Any, job_id: str, run_token: str | None = None) -> list[Any]:
+    wanted = {"app": "elves", "job": job_id, **({"run": run_token} if run_token else {})}
     list_fn = getattr(getattr(client, "sandboxes", None), "list", None)
     if callable(list_fn):
-        return list_fn(labels={"app": "elves", "job": job_id})
+        return list_fn(labels=wanted)
     boxes = []
     for box in getattr(client, "created", []):
         labels = getattr(box, "kwargs", {}).get("labels", {})
-        if labels.get("app") == "elves" and labels.get("job") == job_id:
+        if all(labels.get(key) == value for key, value in wanted.items()):
             boxes.append(box)
     return boxes
 
@@ -191,14 +205,23 @@ def cleanup_job_sandboxes(
     keep_ids: set[str] | None = None,
     rounds: int = 4,
     backoff_seconds: float = 1.0,
+    run_token: str | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Delete every sandbox labelled for ``job_id`` except ``keep_ids``; returns ``(deleted, remaining)``."""
+    """Delete every sandbox labelled for ``job_id`` except ``keep_ids``; returns ``(deleted, remaining)``.
+
+    With ``run_token`` only sandboxes of that one run are touched, so a second process that happens to use the same
+    job id never loses its sandboxes to this one's final cleanup.
+    """
     keep = set(keep_ids or ())
     deleted: set[str] = set()
     remaining: set[str] = set()
     attempts = max(1, rounds)
     for round_index in range(attempts):
-        boxes = [box for box in _list_job_sandboxes(client, job_id) if box.id not in keep and not _is_gone(box)]
+        boxes = [
+            box
+            for box in _list_job_sandboxes(client, job_id, run_token)
+            if box.id not in keep and not _is_gone(box)
+        ]
         if not boxes:
             return sorted(deleted), []
         remaining = {box.id for box in boxes}
@@ -210,21 +233,16 @@ def cleanup_job_sandboxes(
     return sorted(deleted), sorted(remaining - deleted)
 
 
-def cleanup_sandboxes(client: archil.Archil, *, job_id: str | None = None) -> list[str]:
-    """Stop and delete every sandbox labelled ``app=elves`` (optionally for one job)."""
-    labels = {"app": "elves"}
-    if job_id:
-        labels["job"] = job_id
+def list_elves_sandboxes(client: archil.Archil, *, job_id: str | None = None) -> list[Any]:
+    """Every sandbox labelled ``app=elves`` (optionally for one job)."""
+    labels = {"app": "elves", **({"job": job_id} if job_id else {})}
+    return list(client.sandboxes.list(labels=labels))
+
+
+def cleanup_sandboxes(client: archil.Archil, *, job_id: str | None = None) -> tuple[list[str], list[str]]:
+    """Stop and delete every sandbox labelled ``app=elves`` (optionally for one job); returns ``(deleted, failed)``."""
     deleted: list[str] = []
-    for sandbox in client.sandboxes.list(labels=labels):
-        sid = sandbox.id
-        try:
-            try:
-                sandbox.stop()
-            except Exception as exc:  # already stopped / being deleted
-                log.debug("stop failed for %s: %s", sid, exc)
-            sandbox.delete()
-            deleted.append(sid)
-        except Exception as exc:
-            log.warning("could not delete sandbox %s: %s", sid, exc)
-    return deleted
+    failed: list[str] = []
+    for sandbox in list_elves_sandboxes(client, job_id=job_id):
+        (deleted if safe_delete_sandbox(sandbox) else failed).append(sandbox.id)
+    return deleted, failed

@@ -203,3 +203,13 @@ def test_update_does_not_touch_similar_keys(tmp_path):
     p = _env(tmp_path, b"MY_ELVES_DISK_ID=keep\nELVES_DISK_ID=\n")
     update_env_disk_id(p, "dsk-3")
     assert p.read_bytes() == b"MY_ELVES_DISK_ID=keep\nELVES_DISK_ID=dsk-3\n"
+
+
+def test_empty_shell_variable_does_not_hide_the_env_file_value(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text("ARCHIL_API_KEY=key-from-file\nARCHIL_REGION=aws-eu-west-1\n")
+    monkeypatch.setenv("ARCHIL_API_KEY", "")
+    monkeypatch.setenv("ARCHIL_REGION", "  ")
+    s = load_settings(env)
+    assert s.archil_api_key == "key-from-file"
+    assert s.archil_region == "aws-eu-west-1"

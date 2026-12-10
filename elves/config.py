@@ -85,10 +85,11 @@ def _clean_int(value: str | None, var: str, minimum: int) -> int | None:
 def load_settings(env_path: Path | None = None) -> Settings:
     """Load settings from ``env_path`` (default ``./.env``) and the process environment.
 
-    File values are merged explicitly instead of mutating ``os.environ``; process environment variables win.
+    File values are merged explicitly instead of mutating ``os.environ``; non-empty process environment variables
+    win (an empty ``export ARCHIL_API_KEY=`` must not hide the value in the file).
     """
     file_values = dotenv_values(dotenv_path=env_path if env_path is not None else Path.cwd() / ".env")
-    env = {**file_values, **os.environ}
+    env = {**file_values, **{key: value for key, value in os.environ.items() if value.strip()}}
     kwargs: dict[str, object] = {
         "archil_api_key": _clean(env.get("ARCHIL_API_KEY")),
         "elves_disk_id": _clean(env.get("ELVES_DISK_ID")),

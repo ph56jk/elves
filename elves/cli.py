@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -14,10 +15,10 @@ from . import __version__
 from .capacity import MAX_ELVES
 from .config import (
     ConfigError,
+    Settings,
     load_settings,
     require_archil_key,
     require_disk_id,
-    update_env_disk_id,
 )
 
 app = typer.Typer(name="elves", no_args_is_help=True, help="Santa's workshop for coding agents.")
@@ -41,6 +42,11 @@ def main(
 def _fail(message: str, *, soft_wrap: bool = False) -> None:
     err.print(Text(message, style="red"), soft_wrap=soft_wrap)
     raise typer.Exit(1)
+
+
+def _interactive() -> bool:
+    """True when a person can answer a question (not in CI, pipes or tests)."""
+    return sys.stdin.isatty()
 
 
 def _fail_friendly(exc: BaseException, prefix: str | None = None) -> None:
@@ -69,21 +75,39 @@ def _parse_elves_option(value: str) -> int | str:
     raise ValueError(f"--elves must be between 1 and {MAX_ELVES} or 'auto'; got {value!r}.")
 
 
+def _checked_settings(env_file: Path) -> Settings:
+    """Load settings and fail early, with the file to edit, on a missing/placeholder key or an unknown region."""
+    from . import preflight
+
+    settings = load_settings(env_file)
+    preflight.check_archil_key(settings, env_file)
+    preflight.check_region(settings)
+    return settings
+
+
 @app.command()
 def init(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file.")) -> None:
-    """Create the shared "elves-workshop" disk (or verify the existing one)."""
-    from .archil_client import create_workshop_disk, open_workshop_disk
+    """Create the shared "elves-workshop" disk, reuse an existing one, or verify ELVES_DISK_ID."""
+    from . import preflight
+    from .archil_client import create_workshop_disk, find_workshop_disks, open_workshop_disk
 
     try:
-        settings = load_settings(env_file)
-        require_archil_key(settings)
+        settings = _checked_settings(env_file)
         if settings.elves_disk_id:
-            disk = open_workshop_disk(settings)
+            disk = preflight.open_disk_or_explain(settings, open_workshop_disk)
             console.print(f"Workshop disk ready: [bold]{disk.id}[/bold]")
             return
-        disk_id, _ = create_workshop_disk(settings)
-        update_env_disk_id(env_file, disk_id)
-        console.print(f"Created workshop disk [bold]{disk_id}[/bold] and saved it as ELVES_DISK_ID in {env_file}.")
+        existing = preflight.pick_workshop_disk(find_workshop_disks(settings), settings.archil_region)
+        if existing is not None:
+            disk_id = existing.id
+            console.print(
+                f"Found the existing workshop disk [bold]{disk_id}[/bold] in {settings.archil_region}; reusing it."
+            )
+        else:
+            disk_id, _ = create_workshop_disk(settings)
+            console.print(f"Created workshop disk [bold]{disk_id}[/bold] in {settings.archil_region}.")
+        preflight.save_disk_id(env_file, disk_id)
+        console.print(f"Saved it as ELVES_DISK_ID in {env_file}.", soft_wrap=True)
     except ConfigError as exc:
         _fail_friendly(exc)
     except Exception as exc:
@@ -125,22 +149,51 @@ def bridge(
 
 @app.command()
 def cleanup(
-    job: Optional[str] = typer.Option(None, "--job", help="Only delete sandboxes of this job."),
+    job: Optional[str] = typer.Option(None, "--job", help="Only delete sandboxes of this job (see `elves jobs`)."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask before deleting the sandboxes of every job."),
     env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
 ) -> None:
-    """Delete every sandbox labelled app=elves."""
-    from .archil_client import cleanup_sandboxes, create_client
+    """Delete one job's sandboxes (--job), or every sandbox labelled app=elves, including running jobs."""
+    from . import preflight
+    from .archil_client import cleanup_sandboxes, create_client, list_elves_sandboxes
 
+    question = None
     try:
-        settings = load_settings(env_file)
-        deleted = cleanup_sandboxes(create_client(settings), job_id=job)
+        settings = _checked_settings(env_file)
+        client = create_client(settings)
+        if job is None and not yes and _interactive():
+            boxes = list_elves_sandboxes(client)
+            if not boxes:
+                console.print(f"No Elves sandboxes in {settings.archil_region}.")
+                return
+            question = (
+                f"Delete {preflight.describe_sandboxes(boxes)} in {settings.archil_region}? "
+                "This also stops running jobs and live demo apps"
+            )
     except ConfigError as exc:
         _fail_friendly(exc)
         return
     except Exception as exc:
         _fail_friendly(exc)
         return
-    console.print(f"Deleted {len(deleted)} sandbox(es).")
+    if question is not None:
+        typer.confirm(question, abort=True)
+    try:
+        deleted, failed = cleanup_sandboxes(client, job_id=job)
+    except Exception as exc:
+        _fail_friendly(exc)
+        return
+    if deleted or failed:
+        console.print(f"Deleted {len(deleted)} sandbox(es).")
+    else:
+        scope = f"app=elves, job={job}" if job else "app=elves"
+        console.print(f"Deleted 0 sandbox(es): none labelled {scope} in {settings.archil_region}.", soft_wrap=True)
+    if failed:
+        _fail(
+            f"Could not delete {len(failed)} sandbox(es): {', '.join(failed)}. Run the command again in a minute; "
+            "Archil deletes them when their TTL ends in any case.",
+            soft_wrap=True,
+        )
 
 
 @app.command()
@@ -162,6 +215,7 @@ def run(
     env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
 ) -> None:
     """Hand a task to Santa and a team of elves."""
+    from . import preflight
     from .orchestrator import OrchestratorError, run_job
     from .task_loader import resolve_task
 
@@ -189,8 +243,7 @@ def run(
 
     try:
         settings = load_settings(env_file)
-        require_archil_key(settings)
-        require_disk_id(settings)
+        preflight.check_run(settings, env_file, mock=mock)
         result = run_job(
             settings,
             task_text,
@@ -235,7 +288,7 @@ def watch(
     from .watch import watch_job
 
     try:
-        disk = open_workshop_disk(load_settings(env_file))
+        disk = open_workshop_disk(_checked_settings(env_file))
         watch_job(disk, job, interval=interval, once=once, until_done=until_done, console=console)
     except ConfigError as exc:
         _fail_friendly(exc)
@@ -254,7 +307,7 @@ def jobs(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
     from .workshop import list_jobs
 
     try:
-        found = list_jobs(open_workshop_disk(load_settings(env_file)))
+        found = list_jobs(open_workshop_disk(_checked_settings(env_file)))
     except ConfigError as exc:
         _fail_friendly(exc)
         return
@@ -325,7 +378,7 @@ def report(
     from .report_md import render_report_markdown
 
     try:
-        disk = open_workshop_disk(load_settings(env_file))
+        disk = open_workshop_disk(_checked_settings(env_file))
         if markdown:
             console.out(render_report_markdown(collect_report_data(disk, job)), end="", highlight=False)
             return
