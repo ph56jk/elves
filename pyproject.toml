@@ -20,7 +20,10 @@ dependencies = [
 elves = "elves.cli:app"
 
 [dependency-groups]
-dev = ["pytest>=8.0"]
+dev = [
+    "hypothesis>=6.170.40",
+    "pytest>=8.0",
+]
 
 [build-system]
 requires = ["hatchling"]
