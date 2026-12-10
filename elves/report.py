@@ -8,7 +8,15 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from .cost import RATES_NOTE, CostEstimate, approx_usd, describe_cost, estimate_cost, hourly_rate_usd, sandbox_seconds
+from .cost import (
+    RATES_NOTE,
+    CostEstimate,
+    approx_usd,
+    describe_cost,
+    estimate_cost,
+    hourly_rate_usd,
+    sandbox_seconds,
+)
 from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent, SandboxUsage, WorkshopPlan
 from .qr import render_svg_qr
 from .report_styles import ENHANCED_CSS, header_html
