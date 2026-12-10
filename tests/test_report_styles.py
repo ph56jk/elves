@@ -87,12 +87,17 @@ def test_workshop_svg_is_well_formed_inline_and_scriptless():
     assert all(element.tag.lower() != "script" for element in root.iter())
 
 
-def test_header_html_embeds_the_mark_and_uses_the_preescaped_title_verbatim():
+def test_header_html_embeds_the_mark_brand_tagline_and_preescaped_title_verbatim():
     title = "Build &amp; wrap the sleigh"
     header = header_html(title)
     assert header.startswith('<header class="report-header">')
     assert WORKSHOP_SVG in header
     assert header.count("<svg") == 1
+    assert '<p class="eyebrow">🧝 Elves</p>' in header
+    assert (
+        "Santa's workshop for coding agents: brains on your laptop, hands in Archil sandboxes, one shared workbench."
+        in header
+    )
     assert f"<h1>{title}</h1>" in header
     assert "&amp;amp;" not in header
 
@@ -108,6 +113,17 @@ def test_enhanced_css_mentions_every_static_report_class():
 def test_dynamic_board_status_classes_are_covered():
     for status in ("done", "failed", "blocked", "working", "queued", "planning"):
         assert f".pill.{status}" in ENHANCED_CSS
+
+
+
+def test_app_button_and_task_styles_are_theme_responsive_and_print_safe():
+    for selector in (".app-btn", ".app-url", ".full-task", ".tagline"):
+        assert re.search(rf"(?<![\w-])\{selector}(?![\w-])", ENHANCED_CSS), selector
+
+    narrow = media_block(ENHANCED_CSS, "@media (max-width: 640px)")
+    assert ".app-btn" in narrow and "width: 100%" in narrow
+    printed = media_block(ENHANCED_CSS, "@media print")
+    assert ".app-btn" in printed and "background: #ffffff" in printed
 
 
 def test_enhanced_css_is_a_drop_in_replacement(monkeypatch):

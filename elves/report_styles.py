@@ -183,6 +183,24 @@ a:focus-visible, summary:focus-visible {
   text-transform: uppercase;
 }
 
+.tagline {
+  max-width: 72ch;
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.full-task {
+  padding: 0.85rem 1rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-soft);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .workshop-mark {
   display: grid;
   place-items: center;
@@ -245,6 +263,46 @@ a:focus-visible, summary:focus-visible {
 
 .pass { color: var(--ok); font-weight: 750; }
 .fail { color: var(--bad); font-weight: 750; }
+
+.app-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.38rem;
+  width: fit-content;
+  margin: 0.18rem 0 0.48rem;
+  padding: 0.55rem 0.86rem;
+  color: var(--accent-contrast);
+  background: var(--accent-strong);
+  border: 1px solid var(--accent-strong);
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 780;
+  line-height: 1.15;
+  text-decoration: none;
+  box-shadow: var(--shadow-soft);
+}
+
+.app-btn:hover {
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border-color: var(--accent);
+  text-decoration: none;
+}
+
+.app-btn:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.app-url {
+  display: block;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 550;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
 
 table {
   width: 100%;
@@ -494,6 +552,14 @@ footer::before {
   .card .k { font-size: 0.64rem; }
   .card .v { font-size: 1.04rem; }
 
+  .app-btn {
+    width: 100%;
+    padding-inline: 0.65rem;
+  }
+
+  .tagline { font-size: 0.84rem; }
+  .full-task { padding: 0.68rem 0.7rem; }
+
   table { display: block; overflow-x: auto; }
   th, td { padding: 0.5rem 0.55rem; font-size: 0.82rem; }
 
@@ -547,6 +613,16 @@ footer::before {
   }
 
   a { color: #111111; text-decoration: underline; }
+
+  .app-btn {
+    color: #111111;
+    background: #ffffff;
+    border: 1px solid #111111;
+    box-shadow: none;
+    text-decoration: none;
+  }
+
+  .app-url { color: #333333; }
 
   .cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -604,8 +680,10 @@ def header_html(title_escaped: str) -> str:
         '<header class="report-header">'
         f'<div class="workshop-mark">{WORKSHOP_SVG}</div>'
         '<div class="title-block">'
-        '<p class="eyebrow">Santa\'s workshop report</p>'
+        '<p class="eyebrow">🧝 Elves</p>'
         f"<h1>{title_escaped}</h1>"
+        '<p class="tagline">Santa\'s workshop for coding agents: brains on your laptop, hands in Archil sandboxes, '
+        "one shared workbench.</p>"
         "</div>"
         "</header>"
     )

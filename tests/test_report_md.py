@@ -40,7 +40,7 @@ def data(**over):
             "sandboxes_used": 4,
             "merge_conflicts": ["elf-2"],
             "heal_rounds": 1,
-            "step_timings": {"init_s": 5.0, "work_s": 200.0},
+            "step_timings": {"init_s": 5.0, "plan_s": 12.0, "work_s": 200.0},
             "commits_by_agent": {"elf-1": ["abc1234 feat: api"], "santa": ["def5678 Merge elf-1"]},
         },
         board=[
@@ -99,6 +99,7 @@ def test_full_job_renders_stats_timings_board_chat_agents_plan_and_contract():
         "| Elves | 2 |",
         "| Sandboxes | 4 |",
         "| Time | 321s |",
+        "| Plan | 12s |",
         "| Tests | PASS |",
         "| Merge conflicts | 1 |",
         "| Repair rounds | 1 |",
@@ -107,6 +108,7 @@ def test_full_job_renders_stats_timings_board_chat_agents_plan_and_contract():
         assert row in md, row
 
     assert "init 5s" in md
+    assert "plan 12s" in md
     assert "work 200s" in md
     assert "| elf-1 | done | api done | server.js |" in md
     assert "| elf-2 | blocked | waiting | public/ |" in md
