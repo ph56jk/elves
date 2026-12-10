@@ -15,14 +15,14 @@ from elves import orchestrator
 from elves.brain_runner import BrainRunResult
 from elves.cli import app
 from elves.config import Settings
-from elves.models import BoardEntry, JobMetadata, SandboxUsage
+from elves.models import BoardEntry, IntegrationConfig, JobMetadata, SandboxUsage, TaskSpec, WorkshopPlan
 from elves.orchestrator import run_job
 from elves.ownership import evaluate_ownership, path_matches_owned
 from elves.report import ReportData, render_report_html
 from elves.report_md import render_report_markdown
 from elves.watch import render_watch_view
 from elves.workshop import render_disk_tree
-from fakes import MemDisk, ScriptedClient
+from fakes import FakeResult, MemDisk, ScriptedClient
 
 runner = CliRunner()
 
@@ -164,3 +164,77 @@ def test_render_disk_tree_and_cli_ps_and_disk_commands(monkeypatch):
     disk_res = runner.invoke(app, ["disk", "j1"])
     assert disk_res.exit_code == 0, disk_res.output
     assert "repo.git/ (2 git object(s)" in disk_res.output
+
+
+def test_ownership_guard_checks_wave1_before_intermediate_merge(monkeypatch):
+    monkeypatch.setattr(orchestrator, "claude_login_method", lambda: "claude.ai")
+    monkeypatch.setattr(
+        orchestrator,
+        "build_mock_plan",
+        lambda _task, _elves: WorkshopPlan(
+            summary="two wave plan",
+            contract="# Contract\n",
+            tasks=[
+                TaskSpec(
+                    id="core",
+                    agent="elf-1",
+                    title="Core",
+                    instructions="Build core",
+                    owns=["package.json", "lib/core.js"],
+                    depends_on=[],
+                ),
+                TaskSpec(
+                    id="api",
+                    agent="elf-2",
+                    title="API",
+                    instructions="Build api",
+                    owns=["server.js"],
+                    depends_on=["core"],
+                ),
+            ],
+            integration=IntegrationConfig(install="npm install", test="npm test", start="npm start", port=3000),
+        ),
+    )
+    monkeypatch.setattr(
+        orchestrator,
+        "run_brains_parallel",
+        lambda specs, disk, job_id, cancel=None: {
+            s.agent: BrainRunResult(agent=s.agent, exit_code=0, tool_calls=2) for s in specs
+        },
+    )
+
+    merged_core = False
+    orig_exec = orchestrator.exec_with_retry
+
+    def fake_exec(box, command, **kwargs):
+        nonlocal merged_core
+        if "git merge --no-ff" in command and "origin/elf-1/core" in command:
+            merged_core = True
+        if command.startswith("git diff --name-only"):
+            if "origin/elf-1/core" in command:
+                return FakeResult(stdout="" if merged_core else "package.json\nlib/core.js\n")
+            if "origin/elf-2/api" in command:
+                return FakeResult(stdout="server.js\n")
+        return orig_exec(box, command, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "exec_with_retry", fake_exec)
+    client = ScriptedClient({})
+    disk = MemDisk()
+    result = run_job(
+        Settings(),
+        "Build a two-wave app",
+        elves=2,
+        client=client,
+        disk=disk,
+        console=Console(file=io.StringIO(), force_terminal=False, width=300),
+        verify_url=False,
+        keep_alive_minutes=0,
+        mock=True,
+    )
+    assert result.status == "done", result.error
+    assert len(result.ownership_checks) == 2
+    by_branch = {item["branch"]: item for item in result.ownership_checks}
+    assert by_branch["elf-1/core"]["touched"] == ["lib/core.js", "package.json"]
+    assert by_branch["elf-1/core"]["clean"] is True
+    assert by_branch["elf-2/api"]["touched"] == ["server.js"]
+    assert by_branch["elf-2/api"]["clean"] is True

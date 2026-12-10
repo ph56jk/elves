@@ -28,17 +28,18 @@ _LEGEND_ITEMS = [
     ("board", "#7c5cc4"),
 ]
 
-_NODE_TESTS = re.compile(r"^\s*#\s*tests\s+(\d+)\s*$", re.MULTILINE)
-_NODE_PASS = re.compile(r"^\s*#\s*pass\s+(\d+)\s*$", re.MULTILINE)
-_NODE_FAIL = re.compile(r"^\s*#\s*fail\s+(\d+)\s*$", re.MULTILINE)
-_NODE_SKIPPED = re.compile(r"^\s*#\s*skipped\s+(\d+)\s*$", re.MULTILINE)
-_NODE_TODO = re.compile(r"^\s*#\s*todo\s+(\d+)\s*$", re.MULTILINE)
-_NODE_CANCELLED = re.compile(r"^\s*#\s*cancelled\s+(\d+)\s*$", re.MULTILINE)
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_NODE_TESTS = re.compile(r"^\s*(?:#|\u2139)\s*tests\s+(\d+)\s*$", re.MULTILINE)
+_NODE_PASS = re.compile(r"^\s*(?:#|\u2139)\s*pass\s+(\d+)\s*$", re.MULTILINE)
+_NODE_FAIL = re.compile(r"^\s*(?:#|\u2139)\s*fail\s+(\d+)\s*$", re.MULTILINE)
+_NODE_SKIPPED = re.compile(r"^\s*(?:#|\u2139)\s*skipped\s+(\d+)\s*$", re.MULTILINE)
+_NODE_TODO = re.compile(r"^\s*(?:#|\u2139)\s*todo\s+(\d+)\s*$", re.MULTILINE)
+_NODE_CANCELLED = re.compile(r"^\s*(?:#|\u2139)\s*cancelled\s+(\d+)\s*$", re.MULTILINE)
 
 
 def parse_test_counts(output: str) -> dict[str, int] | None:
     """Parse pass/fail/skip counts from ``node --test``, pytest, or TAP output."""
-    text = str(output or "")
+    text = _ANSI_RE.sub("", str(output or ""))
     if not text.strip():
         return None
 

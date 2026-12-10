@@ -44,6 +44,8 @@ def test_parse_test_counts_supports_node_test_pytest_and_tap():
         "skipped": 1,
         "total": 3,
     }
+    node24_spec = "\x1b[34mℹ tests 34\x1b[39m\n\x1b[32mℹ pass 32\x1b[39m\n\x1b[31mℹ fail 1\x1b[39m\n\x1b[33mℹ skipped 1\x1b[39m\n"
+    assert parse_test_counts(node24_spec) == {"passed": 32, "failed": 1, "skipped": 1, "total": 34}
     assert parse_test_counts("all good") is None
 
 

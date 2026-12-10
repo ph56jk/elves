@@ -959,21 +959,82 @@ def _build_task_spec(
     )
 
 
+def _owns_for_task(plan: WorkshopPlan, agent: str, branch_name: str, task_id: str) -> list[str]:
+    if branch_name != agent:
+        for task in plan.tasks:
+            if task.id == task_id:
+                return list(task.owns)
+    owns: list[str] = []
+    for task in plan.tasks:
+        if task.agent == agent:
+            for path in task.owns:
+                if path not in owns:
+                    owns.append(path)
+    return owns
+
+
+def _record_ownership_check(
+    run: _Run,
+    result: RunResult,
+    plan: WorkshopPlan,
+    main_branch: str,
+    agent: str,
+    branch_name: str,
+    task_id: str,
+    checked_branches: set[str],
+) -> None:
+    """Compare files touched on ``branch_name`` against planned ``owns`` before it merges."""
+    if branch_name in checked_branches:
+        return
+    checked_branches.add(branch_name)
+    branch_ref = f"origin/{branch_name}"
+    diff_res = exec_with_retry(
+        run.santa,
+        f"git diff --name-only $(git merge-base HEAD {shlex.quote(branch_ref)} "
+        f"|| echo {shlex.quote('origin/' + main_branch)})..{shlex.quote(branch_ref)}",
+        cwd=WORK,
+        timeout_seconds=60,
+    )
+    touched = diff_res.stdout.splitlines() if diff_res.exit_code == 0 else []
+    check = evaluate_ownership(agent, branch_name, touched, _owns_for_task(plan, agent, branch_name, task_id))
+    result.ownership_checks.append(check)
+    if not check["clean"]:
+        try:
+            post_chat(
+                run.disk,
+                run.job_id,
+                "santa",
+                f"Ownership check: @{agent} ({branch_name}) touched outside owns: "
+                + ", ".join(check["violations"][:8]),
+            )
+        except Exception:
+            pass
+
+
 def _merge_intermediate_branches(
     run: _Run,
     result: RunResult,
     main_branch: str,
     branches: list[tuple[str, str, str]],
     already_merged: set[str],
+    *,
+    plan: WorkshopPlan | None = None,
 ) -> str:
     """Merge completed wave branches needed by downstream tasks, then push main."""
     merged_any = False
+    checked_branches = {
+        str(item.get("branch") or "")
+        for item in result.ownership_checks
+        if isinstance(item, dict) and item.get("branch")
+    }
     for slot, branch, task_id in branches:
         if branch in already_merged:
             continue
         branch_ref = f"origin/{branch}"
         if not _remote_branch_exists(run.santa, branch):
             raise OrchestratorError(f"{slot} did not push {branch_ref}; nothing to merge")
+        if plan is not None:
+            _record_ownership_check(run, result, plan, main_branch, slot, branch, task_id, checked_branches)
         commits = _git_commits(
             run.santa,
             f"--no-merges --author={shlex.quote(slot + '@elves.local')} HEAD..{shlex.quote(branch_ref)}",
@@ -1213,7 +1274,7 @@ def _execute_task_waves(
             for dependency in task_by_id[task_id].depends_on
         )
         if wave_completed and queue.pending and feeds_pending:
-            pushed_sha = _merge_intermediate_branches(run, result, main_branch, wave_completed, premerged)
+            pushed_sha = _merge_intermediate_branches(run, result, main_branch, wave_completed, premerged, plan=plan)
             if pushed_sha:
                 expected_main_sha = pushed_sha
 
@@ -1329,20 +1390,11 @@ def _integrate(
             if commit not in existing:
                 existing.append(commit)
 
-    by_task_id = {t.id: t for t in plan.tasks}
-    all_agent_owns: dict[str, list[str]] = {}
-    for task in plan.tasks:
-        bucket = all_agent_owns.setdefault(task.agent, [])
-        for path in task.owns:
-            if path not in bucket:
-                bucket.append(path)
-
-    def _owns_for(agent: str, branch_name: str, task_id: str) -> list[str]:
-        if branch_name != agent and task_id in by_task_id:
-            return list(by_task_id[task_id].owns)
-        return list(all_agent_owns.get(agent, []))
-
-    checked_branches: set[str] = set()
+    checked_branches = {
+        str(item.get("branch") or "")
+        for item in result.ownership_checks
+        if isinstance(item, dict) and item.get("branch")
+    }
 
     for index, (agent, branch_name, task_id) in enumerate(merge_items):
         branch_ref = f"origin/{branch_name}"
@@ -1352,29 +1404,7 @@ def _integrate(
         )
         if branch.exit_code != 0:
             raise OrchestratorError(f"{agent} did not push {branch_ref}; nothing to merge")
-        if branch_name not in checked_branches:
-            checked_branches.add(branch_name)
-            diff_res = exec_with_retry(
-                santa,
-                f"git diff --name-only $(git merge-base HEAD {shlex.quote(branch_ref)} "
-                f"|| echo {shlex.quote('origin/' + main_branch)})..{shlex.quote(branch_ref)}",
-                cwd=WORK,
-                timeout_seconds=60,
-            )
-            touched = diff_res.stdout.splitlines() if diff_res.exit_code == 0 else []
-            check = evaluate_ownership(agent, branch_name, touched, _owns_for(agent, branch_name, task_id))
-            result.ownership_checks.append(check)
-            if not check["clean"]:
-                try:
-                    post_chat(
-                        run.disk,
-                        run.job_id,
-                        "santa",
-                        f"Ownership check: @{agent} ({branch_name}) touched outside owns: "
-                        + ", ".join(check["violations"][:8]),
-                    )
-                except Exception:
-                    pass
+        _record_ownership_check(run, result, plan, main_branch, agent, branch_name, task_id, checked_branches)
         if branch_name in premerged:
             already = exec_with_retry(
                 santa, f"git merge-base --is-ancestor {shlex.quote(branch_ref)} HEAD", cwd=WORK, timeout_seconds=60
