@@ -1,0 +1,217 @@
+"""Turn exceptions into short, user-facing error messages."""
+
+from __future__ import annotations
+
+import re
+
+import archil
+
+from .archil_client import redact_secrets
+from .config import ConfigError
+from .orchestrator import OrchestratorError
+from .santa import PlanningError
+
+MAX_ERROR_CHARS = 400
+
+_NETWORK_HINT = "Check your network connection, then try again; the Archil or Claude service may be temporarily unreachable."
+_SANDBOX_NAMING_RULES = (
+    "Use 1-63 lowercase letters, digits and hyphens, starting and ending with a letter or digit."
+)
+
+
+def _one_line(text: object) -> str:
+    return " ".join(str(text).split()).strip()
+
+
+def _final(text: str) -> str:
+    return redact_secrets(_one_line(text))[:MAX_ERROR_CHARS]
+
+
+def _finish(message: str, hint: str | None = None) -> tuple[str, str | None]:
+    return _final(message), _final(hint) if hint else None
+
+
+def _detail(exc: BaseException) -> str:
+    return _one_line(str(exc))
+
+
+def _with_detail(prefix: str, detail: str) -> str:
+    return f"{prefix}: {detail}" if detail else prefix
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def _network_plan_limited(status: object, code: str, detail: str) -> bool:
+    if status != 403:
+        return False
+    compact = _compact(f"{code} {detail}")
+    return (
+        "networkplanrequired" in compact
+        or "planrequired" in compact
+        or "planlimit" in compact
+        or "insufficientplan" in compact
+        or "upgraderequired" in compact
+        or ("network" in compact and "plan" in compact)
+    )
+
+
+def _name_rejected(status: object, code: str, detail: str) -> bool:
+    compact_code = _compact(code)
+    if any(
+        marker in compact_code
+        for marker in (
+            "invalidname",
+            "nameinvalid",
+            "nametaken",
+            "namealreadyexists",
+            "namerejected",
+            "duplicatename",
+            "nameconflict",
+        )
+    ):
+        return True
+    text = detail.lower()
+    has_problem = "name" in text and any(
+        marker in text
+        for marker in (
+            "invalid",
+            "not valid",
+            "taken",
+            "already exists",
+            "rejected",
+            "must use",
+            "must be",
+            "must start",
+            "must end",
+            "may only",
+            "lowercase",
+            "alphanumeric",
+        )
+    )
+    if "sandbox name" in text and has_problem:
+        return True
+    return status in (400, 409, 422) and has_problem
+
+
+def _format_archil_error(exc: archil.ArchilError) -> tuple[str, str | None]:
+    status = getattr(exc, "status", None)
+    code = str(getattr(exc, "code", None) or "")
+    detail = _detail(exc)
+
+    if _network_plan_limited(status, code, detail):
+        return _finish(
+            _with_detail("Archil plan limits do not allow this request", detail),
+            "Check your Archil plan limits or choose a network configuration included in your plan.",
+        )
+    if _name_rejected(status, code, detail):
+        return _finish(_with_detail("Archil rejected the sandbox name", detail), _SANDBOX_NAMING_RULES)
+    if status in (401, 403):
+        return _finish(
+            _with_detail(f"Archil refused the request (HTTP {status})", detail),
+            "Check ARCHIL_API_KEY in your .env file or environment, then try again.",
+        )
+    if status == 404:
+        return _finish(
+            _with_detail("Archil could not find the requested disk or sandbox", detail),
+            "Check ELVES_DISK_ID and any sandbox id; run `elves init` if the workshop disk is missing.",
+        )
+    if status == 429:
+        return _finish(
+            _with_detail("Archil rate limit reached (HTTP 429)", detail),
+            "Wait a moment before retrying, or run fewer elves in parallel.",
+        )
+
+    parts = []
+    if status is not None:
+        parts.append(f"HTTP {status}")
+    if code:
+        parts.append(code)
+    prefix = "Archil error" + (" (" + ", ".join(parts) + ")" if parts else "")
+    return _finish(
+        _with_detail(prefix, detail),
+        "Check the Archil service status and try again; run `elves cleanup` if sandboxes may have been left behind.",
+    )
+
+
+def _format_config_error(exc: ConfigError) -> tuple[str, str | None]:
+    detail = _detail(exc)
+    lower = detail.lower()
+    if "archil_api_key" in lower:
+        hint = "Add ARCHIL_API_KEY to your .env file or environment, then try again."
+    elif "elves_disk_id" in lower:
+        hint = "Run `elves init` to create the workshop disk, or set ELVES_DISK_ID."
+    else:
+        hint = "Check your .env file and Elves configuration."
+    return _finish(detail or "Configuration error.", hint)
+
+
+def _format_planning_error(exc: PlanningError) -> tuple[str, str | None]:
+    detail = _detail(exc)
+    prefix = "Santa could not produce a valid plan"
+    message = detail if detail.lower().startswith(prefix.lower()) else _with_detail(prefix, detail)
+    return _finish(message, "Try again; if planning keeps failing, simplify or clarify the task.")
+
+
+def _format_orchestrator_error(exc: OrchestratorError) -> tuple[str, str | None]:
+    detail = _detail(exc)
+    lower = detail.lower()
+    if "claude" in lower and "not logged in" in lower:
+        hint = "Run `claude`, log in with a claude.ai account, then try again."
+    elif "integration tests failed" in lower or "tests failed" in lower:
+        hint = "Open the job report or run the integration test command locally to inspect the failure."
+    elif "merge" in lower and ("conflict" in lower or "failed" in lower):
+        hint = "Try again with a smaller task or clearer file ownership so the elves do not edit the same files."
+    elif "could not set up elves" in lower:
+        hint = "Try again; if the problem persists, run `elves cleanup` and check the Archil service."
+    else:
+        hint = "Try running the job again; use `elves cleanup` if sandboxes may have been left behind."
+    return _finish(_with_detail("The job failed", detail), hint)
+
+
+def _is_missing_claude(exc: FileNotFoundError) -> bool:
+    filename = getattr(exc, "filename", None)
+    if filename:
+        basename = str(filename).replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if basename in ("claude", "claude.exe"):
+            return True
+    text = str(exc).lower()
+    if "claude" not in text:
+        return False
+    return re.search(r"(?:^|[\s'\"/\\])claude(?:\.exe)?(?:$|[\s'\".\\])", text) is not None
+
+
+def _format_os_error(exc: OSError) -> tuple[str, str | None]:
+    detail = _detail(exc)
+    if isinstance(exc, TimeoutError):
+        prefix = "Network operation timed out"
+    elif isinstance(exc, ConnectionError):
+        prefix = "Network connection failed"
+    else:
+        prefix = "Network or operating-system error"
+    return _finish(_with_detail(prefix, detail), _NETWORK_HINT)
+
+
+def format_friendly_error(exc: BaseException) -> tuple[str, str | None]:
+    """Return ``(message, hint)`` for ``exc``; the hint is ``None`` when no fix is known.
+
+    Messages are single-line, secret-redacted, and at most 400 characters. ``KeyboardInterrupt``
+    deliberately has no friendly mapping so interrupt handling remains the caller's job.
+    """
+    if isinstance(exc, FileNotFoundError) and _is_missing_claude(exc):
+        return _finish(
+            "Claude Code (`claude`) was not found on PATH.",
+            "Install Claude Code and log in with a claude.ai account, then try again.",
+        )
+    if isinstance(exc, ConfigError):
+        return _format_config_error(exc)
+    if isinstance(exc, archil.ArchilError):
+        return _format_archil_error(exc)
+    if isinstance(exc, PlanningError):
+        return _format_planning_error(exc)
+    if isinstance(exc, OrchestratorError):
+        return _format_orchestrator_error(exc)
+    if isinstance(exc, (ConnectionError, TimeoutError, OSError)):
+        return _format_os_error(exc)
+    return _finish(f"{type(exc).__name__}: {_detail(exc)}")
