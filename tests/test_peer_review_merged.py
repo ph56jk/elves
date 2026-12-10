@@ -12,14 +12,12 @@ from elves.watch_format import describe_activity, format_elapsed, status_counts
 
 
 # ----------------------------------------------------------------------------- task_loader
-@pytest.mark.xfail(strict=True, reason="UTF-8 BOM bytes are decoded but not removed from the task text")
 def test_task_file_with_utf8_bom_does_not_include_bom_in_task(tmp_path):
     path = tmp_path / "bom-task.md"
     path.write_bytes(b"\xef\xbb\xbfBuild a tiny app\n")
     assert resolve_task(None, path) == "Build a tiny app"
 
 
-@pytest.mark.xfail(strict=True, reason="a file containing only a BOM and whitespace is treated as a non-empty task")
 def test_task_file_with_only_bom_and_whitespace_is_empty(tmp_path):
     path = tmp_path / "empty-bom-task.md"
     path.write_bytes(b"\xef\xbb\xbf \r\n")
