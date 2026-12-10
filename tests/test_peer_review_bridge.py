@@ -1,13 +1,14 @@
 """Peer-review tests for the bridge, Archil helpers, brain runner and config handling.
 
 The bridge path, symlink, missing-root and audit-byte regressions from the review are now fixed and
-are covered as normal tests. Since fixed as well: ``claude_login_method`` no longer crashes when
-``claude auth status`` emits valid JSON that is not an object, and ``run_brain`` decodes child output as
-UTF-8 with replacement, so a stray byte no longer kills the pump thread and turns EOF into a timeout.
-This real bug remains unfixed and stays xfailed:
+are covered as normal tests. Three bugs in other modules, once xfailed here, are fixed as well:
 
-- ``update_env_disk_id`` follows a pre-existing ``.env.tmp`` symlink, so the temporary-file write can
-  truncate and chmod a file outside the intended environment file.
+- ``claude_login_method`` no longer crashes when ``claude auth status`` emits valid JSON that is not an
+  object.
+- ``run_brain`` decodes child output as UTF-8 with replacement, so a stray byte no longer kills the pump
+  thread and turns EOF into a timeout.
+- ``update_env_disk_id`` writes through a fresh ``mkstemp`` sibling (``O_EXCL``), so a pre-existing
+  ``.env.tmp`` file or symlink is never truncated, chmodded or followed.
 """
 
 import json
@@ -266,10 +267,6 @@ def test_update_env_disk_id_preserves_mode_and_unrelated_bytes(tmp_path):
     assert stat.S_IMODE(path.stat().st_mode) == 0o640
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="the predictable temporary path is opened without O_EXCL, so a symlinked .env.tmp is followed",
-)
 def test_update_env_disk_id_never_writes_through_a_preexisting_tmp_symlink(tmp_path):
     env_path = tmp_path / ".env"
     victim = tmp_path / "victim.txt"
@@ -283,3 +280,32 @@ def test_update_env_disk_id_never_writes_through_a_preexisting_tmp_symlink(tmp_p
         pass  # refusing the pre-existing temporary path is also safe
 
     assert victim.read_bytes() == b"keep me\n"
+
+
+def test_update_env_disk_id_never_reuses_a_preexisting_tmp_file(tmp_path):
+    # the same flaw as the symlink case, but runnable without symlink privileges (e.g. on Windows)
+    env_path = tmp_path / ".env"
+    other = tmp_path / ".env.tmp"
+    env_path.write_bytes(b"A=1\n")
+    other.write_bytes(b"someone else's file\n")
+
+    update_env_disk_id(env_path, "dsk-new")
+
+    assert env_path.read_bytes() == b"A=1\nELVES_DISK_ID=dsk-new\n"
+    assert other.read_bytes() == b"someone else's file\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".env", ".env.tmp"]
+
+
+def test_update_env_disk_id_leaves_no_temporary_file_and_the_old_env_when_the_swap_fails(tmp_path, monkeypatch):
+    env_path = tmp_path / ".env"
+    env_path.write_bytes(b"A=1\n")
+
+    def refuse(_src, _dst):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(os, "replace", refuse)
+    with pytest.raises(PermissionError):
+        update_env_disk_id(env_path, "dsk-new")
+
+    assert env_path.read_bytes() == b"A=1\n"
+    assert [p.name for p in tmp_path.iterdir()] == [".env"]
