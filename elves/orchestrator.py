@@ -629,6 +629,22 @@ def _supports_fork_spawn(sandbox: Any) -> bool:
     return all(callable(getattr(sandbox, attr, None)) for attr in ("fork", "stop", "start"))
 
 
+def _bound_fork_lifetime(box: Any, slot: str, elf_ttl: int) -> None:
+    """Give a forked elf an elf's TTL and make sure Archil deletes it when that TTL ends, or refuse the fork.
+
+    ``fork()`` takes no TTL or ``on_timeout``: the child starts from Santa's settings, and Santa's TTL covers the whole
+    pipeline plus ``--keep-alive`` (hours). That TTL is the backstop when the CLI dies, so a failed ``set_timeout`` or
+    a fork that would be paused rather than deleted must not go unnoticed: raising makes ``run_job`` delete the forks
+    and create fresh elf sandboxes, which always get ``on_timeout="delete"``.
+    """
+    box.set_timeout(elf_ttl)
+    action = getattr(box, "on_timeout", None)
+    if isinstance(action, str) and action != "delete":
+        raise OrchestratorError(
+            f"{slot}: the forked sandbox has on_timeout={action!r}; Elves needs 'delete' so a leaked fork ends with its TTL"
+        )
+
+
 def _fork_one_elf(run: _Run, slot: str, elf_ttl: int) -> None:
     if run.cancel.is_set():
         return
@@ -643,11 +659,7 @@ def _fork_one_elf(run: _Run, slot: str, elf_ttl: int) -> None:
         return
     if getattr(box, "status", "running") == "stopped" and callable(getattr(box, "start", None)):
         box.start(wait=True)
-    if callable(getattr(box, "set_timeout", None)):
-        try:
-            box.set_timeout(elf_ttl)
-        except Exception:
-            pass
+    _bound_fork_lifetime(box, slot, elf_ttl)
     _sh(
         box,
         "git config --global --add safe.directory '*' "
