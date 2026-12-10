@@ -5,10 +5,13 @@ Every sandbox created here is tracked and removed in a ``finally`` block (and Ar
 
 from __future__ import annotations
 
+import inspect
+import json
 import re
 import shlex
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -42,10 +45,27 @@ from .brain_runner import (
     run_brains_parallel,
     write_mcp_config,
 )
+from .brains import get_adapter, parse_team_spec
 from .bridge import BridgeCore
+from .capacity import (
+    ARCHIL_DEFAULT_SANDBOX_LIMIT,
+    MAX_ELVES,
+    SandboxCapacity,
+    check_brain_concurrency,
+    check_sandbox_capacity,
+)
 from .config import Settings
 from .mock_elf import build_mock_plan
-from .models import JobMetadata, RunResult, WorkshopPlan
+from .models import BoardEntry, JobMetadata, RunResult, TaskSpec, WorkshopPlan
+from .qa import (
+    MAX_QA_ROUNDS,
+    QA_REPORT_JSON_SCHEMA,
+    QAReport,
+    attribute_findings,
+    format_qa_chat_message,
+    parse_qa_report,
+    render_qa_prompt,
+)
 from .report import publish_report
 from .santa import (  # noqa: F401
     PlanningError,
@@ -54,6 +74,7 @@ from .santa import (  # noqa: F401
     render_prompt,
     run_claude_json,
 )
+from .scheduler import TaskQueue, next_branch_name
 from .workshop import (
     post_chat,
     read_result,
@@ -153,6 +174,213 @@ def sandbox_name(job_id: str, agent: str) -> str:
     return f"{prefix}{suffix}".strip("-")
 
 
+def _update_board(
+    disk: Any,
+    job_id: str,
+    agent: str,
+    status: str,
+    summary: str = "",
+    task_id: str | None = None,
+    title: str | None = None,
+    brain: str | None = None,
+) -> BoardEntry:
+    """Write board state, including brain kind even when using the older workshop helper shape."""
+    if brain is None:
+        return update_board(disk, job_id, agent, status, summary, task_id=task_id, title=title)
+    entry = BoardEntry(
+        agent=agent,
+        status=status,
+        summary=summary,
+        updated_ms=int(time.time() * 1000),
+        task_id=task_id,
+        title=title,
+        brain=brain,
+    )
+    disk.put_object(
+        f"jobs/{job_id}/board/{agent}.json",
+        json.dumps(entry.model_dump(), ensure_ascii=False, indent=2),
+        "application/json",
+    )
+    return entry
+
+
+def _sandbox_capacity(client: Any, requested_elves: int, *, limit: int) -> SandboxCapacity:
+    """Capacity preflight tolerant of label-only fake ``sandboxes.list`` callables."""
+    try:
+        return check_sandbox_capacity(client, requested_elves, limit=limit)
+    except TypeError:
+        sandboxes = getattr(client, "created", []) or []
+        active_count = sum(1 for sandbox in sandboxes if not getattr(sandbox, "deleted", False))
+        needed = max(1, requested_elves) + 1
+        available = max(0, limit - active_count)
+        ok = needed <= available
+        message = ""
+        if not ok:
+            message = (
+                "Sandbox capacity is insufficient: "
+                f"active_count={active_count}, needed={needed}, limit={limit}, available={available}. "
+                "Run `elves cleanup` or lower --elves/--team."
+            )
+        return SandboxCapacity(
+            active_count=active_count,
+            requested_sandboxes=needed,
+            limit=limit,
+            available=available,
+            ok=ok,
+            message=message,
+        )
+
+
+def _resolve_elves(elves: int | str) -> int | str:
+    """Validate ``--elves`` as either 1..MAX_ELVES or the literal ``auto``."""
+    if isinstance(elves, bool):
+        raise OrchestratorError(f"invalid elf count {elves!r}; use 1..{MAX_ELVES} or 'auto'")
+    if isinstance(elves, int):
+        if 1 <= elves <= MAX_ELVES:
+            return elves
+        raise OrchestratorError(f"invalid elf count {elves}; use 1..{MAX_ELVES} or 'auto'")
+    if isinstance(elves, str):
+        value = elves.strip().lower()
+        if value == "auto":
+            return "auto"
+        if value:
+            try:
+                parsed = int(value, 10)
+            except ValueError:
+                parsed = 0
+            if 1 <= parsed <= MAX_ELVES:
+                return parsed
+    raise OrchestratorError(f"invalid elf count {elves!r}; use 1..{MAX_ELVES} or 'auto'")
+
+
+def _brain_adapter(name: str) -> Any:
+    try:
+        return get_adapter(name)
+    except ValueError as exc:
+        raise OrchestratorError(str(exc)) from exc
+
+
+def _validate_santa_brain(santa_brain: str) -> Any:
+    adapter = _brain_adapter(santa_brain)
+    if not adapter.enabled:
+        raise OrchestratorError(f"Brain {adapter.name!r} is disabled: {adapter.disabled_reason or 'disabled by policy'}")
+    if adapter.name != "claude":
+        raise OrchestratorError("Only 'claude' is supported as Santa planner brain right now.")
+    return adapter
+
+
+def _preflight_brains(brain_names: list[str], *, allow_contained: bool, mock: bool) -> list[str]:
+    """Validate enabled/contained policy and local auth for every unique brain kind."""
+    adapters = []
+    for name in dict.fromkeys(brain_names):
+        adapter = _brain_adapter(name)
+        if not adapter.enabled:
+            raise OrchestratorError(f"Brain {adapter.name!r} is disabled: {adapter.disabled_reason or 'disabled by policy'}")
+        adapters.append(adapter)
+    contained = sorted({adapter.name for adapter in adapters if adapter.requires_allow_contained})
+    if contained and not allow_contained:
+        raise OrchestratorError(
+            f"Contained brain(s) {contained} require --allow-contained after verifying `elves doctor`."
+        )
+    if mock:
+        return contained
+    for adapter in adapters:
+        if adapter.name == "claude":
+            method = claude_login_method()
+            if method != "claude.ai":
+                raise OrchestratorError(
+                    "Claude Code is not logged in with a claude.ai account"
+                    + (f" (auth method: {method})" if method else "")
+                    + ". Run `claude` once and log in. Elves never uses API keys or tokens."
+                )
+            continue
+        auth = adapter.check_auth()
+        if auth.billing_risk:
+            raise OrchestratorError(f"Refusing brain {adapter.name!r} with billing risk: {auth.detail}")
+        if not auth.logged_in:
+            raise OrchestratorError(f"Brain {adapter.name!r} is not logged in: {auth.detail}")
+    return contained
+
+
+def _call_run_brains_parallel(
+    specs: list[BrainSpec],
+    disk: Any,
+    job_id: str,
+    cancel_event: threading.Event,
+    max_concurrent: int | None,
+) -> dict[str, BrainRunResult]:
+    """Call the current or an older monkeypatched ``run_brains_parallel`` implementation."""
+    try:
+        parameters = inspect.signature(run_brains_parallel).parameters.values()
+        accepts_max = any(
+            parameter.name == "max_concurrent" or parameter.kind == inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters
+        )
+    except (TypeError, ValueError):
+        accepts_max = False
+    if accepts_max:
+        return run_brains_parallel(specs, disk, job_id, cancel_event, max_concurrent=max_concurrent)
+    return run_brains_parallel(specs, disk, job_id, cancel_event)
+
+
+def _cleanup_invocation_paths(paths: list[Path]) -> None:
+    for path in paths:
+        try:
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def _record_brain_result(result: RunResult, agent: str, brain: BrainRunResult, brain_kind: str) -> None:
+    """Accumulate repeated task attempts on one elf slot while keeping report-required keys."""
+    previous = result.elf_results.get(agent) or {}
+
+    def number(key: str) -> float:
+        value = previous.get(key, 0)
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+    result.elf_results[agent] = {
+        "ok": brain.ok,
+        "exit_code": brain.exit_code,
+        "seconds": round(number("seconds") + brain.duration_seconds, 2),
+        "tool_calls": int(number("tool_calls")) + brain.tool_calls,
+        "retries": int(number("retries")) + brain.retries,
+        "error": brain.error,
+        "brain": brain_kind,
+        "brain_kind": brain_kind,
+        "stalled": bool(previous.get("stalled")) or brain.stalled,
+        "rate_limited": bool(previous.get("rate_limited")) or brain.rate_limited,
+        "rate_limit_reason": brain.rate_limit_reason or previous.get("rate_limit_reason"),
+        "attempts": int(number("attempts")) + 1,
+    }
+
+
+def _remote_branch_exists(santa: Any, branch: str) -> bool:
+    remote_ref = f"refs/remotes/origin/{branch}"
+    res = exec_with_retry(
+        santa, f"git rev-parse --verify --quiet {shlex.quote(remote_ref)}", cwd=WORK, timeout_seconds=60
+    )
+    return res.exit_code == 0
+
+
+def _prepare_slot_for_branch(run: _Run, slot: str, branch: str, main_branch: str, *, already_used: bool) -> None:
+    """Reset a reused or task-branch sandbox checkout; initial legacy ``elf-N`` checkouts are untouched."""
+    if not already_used and branch == slot:
+        return
+    box = run.elves[slot]
+    _sh(
+        box,
+        f"git fetch -q origin && git checkout -q -B {shlex.quote(branch)} origin/{shlex.quote(main_branch)} "
+        "&& git clean -fd",
+        cwd=WORK,
+        timeout=120,
+        what=f"{slot}: reset for {branch}",
+    )
+
+
 def _make_elf(run: _Run, agent: str, main_branch: str, repo: str) -> None:
     box = create_elf_sandbox(
         run.client, run.disk, name=sandbox_name(run.job_id, agent), job_id=run.job_id, agent=agent, max_ttl_seconds=1800
@@ -244,6 +472,324 @@ def _elf_specs(
     return specs
 
 
+def _build_task_spec(
+    run: _Run,
+    plan: WorkshopPlan,
+    task_spec: TaskSpec,
+    job_task: str,
+    *,
+    slot: str,
+    branch: str,
+    brain_kind: str,
+    attempt: int,
+    mock: bool,
+    brain_dir: str,
+    brain_timeout: int,
+    env_file: Path | None,
+) -> tuple[BrainSpec, list[Path]]:
+    """Build one wave-specific brain invocation and return its temporary cleanup paths."""
+    elves_bin = str(Path(sys.executable).parent / "elves")
+    box = run.elves[slot]
+    peer_agents = []
+    for other in plan.tasks:
+        if other.agent != slot and other.agent not in peer_agents:
+            peer_agents.append(other.agent)
+    if mock:
+        cmd = [
+            sys.executable, "-m", "elves.mock_elf", "--job", run.job_id, "--agent", slot,
+            "--sandbox", box.id, "--task-id", task_spec.id, "--cwd", WORK, "--peers", ",".join(peer_agents),
+        ]
+        if env_file:
+            cmd += ["--env-file", str(env_file)]
+        return (
+            BrainSpec(
+                agent=slot,
+                command=cmd,
+                cwd=brain_dir,
+                timeout_seconds=brain_timeout,
+                env=clean_claude_env(),
+                brain_kind=brain_kind,
+                stall_timeout_seconds=getattr(run.settings, "elves_stall_timeout_seconds", 300),
+            ),
+            [],
+        )
+
+    instructions = task_spec.instructions
+    if task_spec.depends_on:
+        instructions += "\n\nPrerequisite tasks already completed and merged: " + ", ".join(task_spec.depends_on) + "."
+    if attempt > 1:
+        instructions = (
+            f"This is retry attempt {attempt} for task {task_spec.id}. Continue from the existing git checkout: "
+            "read CONTRACT.md and inspect `git status` before editing; do not start over blindly.\n\n"
+            + instructions
+        )
+    peers = "\n".join(
+        f"- {o.agent}: {o.title} (owns: {', '.join(o.owns)})" for o in plan.tasks if o.agent != slot
+    ) or "none"
+    prompt = render_prompt(
+        "elf_work.md",
+        agent=slot,
+        branch=branch,
+        task_title=task_spec.title,
+        task_instructions=instructions,
+        job_task=job_task,
+        contract=plan.contract,
+        owned_files="\n".join(f"- {o}" for o in task_spec.owns),
+        peers=peers,
+        minutes=max(1, brain_timeout // 60),
+    )
+    adapter = _brain_adapter(brain_kind)
+    model = getattr(run.settings, "elves_model", None) if brain_kind == "claude" else None
+    invocation = adapter.prepare_invocation(
+        prompt,
+        workdir=Path(brain_dir),
+        elves_bin=elves_bin,
+        job_id=run.job_id,
+        agent=slot,
+        sandbox_id=box.id,
+        sandbox_cwd=WORK,
+        env_file=str(env_file.resolve()) if env_file else None,
+        model=model,
+        effort=getattr(run.settings, "elves_elf_effort", None),
+    )
+    return (
+        BrainSpec(
+            agent=slot,
+            command=invocation.command,
+            cwd=invocation.cwd,
+            timeout_seconds=brain_timeout,
+            env=invocation.env,
+            retry_on_zero_tools=(brain_kind == "claude"),
+            brain_kind=brain_kind,
+            stall_timeout_seconds=getattr(run.settings, "elves_stall_timeout_seconds", 300),
+            parse_event=adapter.parse_event,
+            detect_rate_limit=adapter.detect_rate_limit,
+        ),
+        list(invocation.cleanup_paths),
+    )
+
+
+def _merge_intermediate_branches(
+    run: _Run,
+    main_branch: str,
+    branches: list[tuple[str, str, str]],
+    already_merged: set[str],
+) -> None:
+    """Merge completed wave branches needed by downstream tasks, then push main."""
+    merged_any = False
+    for slot, branch, task_id in branches:
+        if branch in already_merged:
+            continue
+        branch_ref = f"origin/{branch}"
+        if not _remote_branch_exists(run.santa, branch):
+            raise OrchestratorError(f"{slot} did not push {branch_ref}; nothing to merge")
+        message = f"Merge {branch} ({task_id})"
+        merged = exec_with_retry(
+            run.santa,
+            f"git merge --no-ff -q -m {shlex.quote(message)} {shlex.quote(branch_ref)}",
+            cwd=WORK,
+            timeout_seconds=120,
+        )
+        if merged.exit_code != 0:
+            exec_with_retry(run.santa, "git merge --abort", cwd=WORK, timeout_seconds=60)
+            detail = (merged.stdout + merged.stderr)[-800:]
+            raise OrchestratorError(f"merge of {branch} failed before a dependent wave: {detail}")
+        clean = exec_with_retry(run.santa, 'test -z "$(git status --porcelain)"', cwd=WORK, timeout_seconds=60)
+        ancestor = exec_with_retry(
+            run.santa, f"git merge-base --is-ancestor {shlex.quote(branch_ref)} HEAD", cwd=WORK, timeout_seconds=60
+        )
+        if clean.exit_code != 0 or ancestor.exit_code != 0:
+            raise OrchestratorError(f"merge of {branch} did not leave a clean ancestry-verified main branch")
+        already_merged.add(branch)
+        merged_any = True
+    if merged_any:
+        _sh(run.santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push merged wave")
+
+
+def _execute_task_waves(
+    run: _Run,
+    plan: WorkshopPlan,
+    result: RunResult,
+    job_task: str,
+    *,
+    elves_count: int,
+    agent_brains: dict[str, str],
+    meta: JobMetadata,
+    main_branch: str,
+    mock: bool,
+    brain_dir: str,
+    brain_timeout: int,
+    env_file: Path | None,
+) -> tuple[list[tuple[str, str, str]], set[str]]:
+    """Run the validated task DAG in dependency waves over a fixed pool of elf sandboxes."""
+    try:
+        queue = TaskQueue(plan.tasks)
+    except ValueError as exc:
+        raise OrchestratorError(str(exc)) from exc
+
+    slots = [f"elf-{index}" for index in range(1, elves_count + 1)]
+    available_brains = list(dict.fromkeys(agent_brains.values())) or ["claude"]
+    simple_first_wave = len(plan.tasks) == elves_count and not any(task.depends_on for task in plan.tasks)
+    completed: list[tuple[str, str, str]] = []
+    premerged: set[str] = set()
+    used_slots: set[str] = set()
+    task_by_id = {task.id: task for task in plan.tasks}
+
+    while not queue.is_finished():
+        ready = queue.next_ready(len(slots))
+        if not ready:
+            raise OrchestratorError("task scheduler made no progress: pending tasks have incomplete dependencies")
+
+        assignments: list[dict[str, Any]] = []
+        wave_slots: set[str] = set()
+        cleanup_paths: list[Path] = []
+        specs: list[BrainSpec] = []
+        for task_spec in ready:
+            free_slots = [slot for slot in slots if slot not in wave_slots]
+            if not free_slots:
+                break
+            slot = task_spec.agent if task_spec.agent in free_slots else free_slots[0]
+            brain_kind = agent_brains.get(slot, "claude")
+            attempt = queue.attempts[task_spec.id] + 1
+            branch = (
+                slot
+                if simple_first_wave and attempt == 1
+                else next_branch_name(slot, task_spec.id, attempt)
+            )
+            queue.mark_running(task_spec.id, agent=slot, brain_kind=brain_kind, branch=branch)
+            wave_slots.add(slot)
+            _prepare_slot_for_branch(run, slot, branch, main_branch, already_used=slot in used_slots)
+            used_slots.add(slot)
+            spec, cleanup = _build_task_spec(
+                run,
+                plan,
+                task_spec,
+                job_task,
+                slot=slot,
+                branch=branch,
+                brain_kind=brain_kind,
+                attempt=attempt,
+                mock=mock,
+                brain_dir=brain_dir,
+                brain_timeout=brain_timeout,
+                env_file=env_file,
+            )
+            cleanup_paths.extend(cleanup)
+            specs.append(spec)
+            assignments.append(
+                {"task": task_spec, "slot": slot, "branch": branch, "brain": brain_kind, "attempt": attempt}
+            )
+
+        if not assignments:
+            raise OrchestratorError("task scheduler could not assign any ready task to an elf sandbox")
+
+        try:
+            brain_results = _call_run_brains_parallel(
+                specs,
+                run.disk,
+                run.job_id,
+                run.cancel,
+                getattr(run.settings, "elves_max_brains", 8),
+            )
+        finally:
+            _cleanup_invocation_paths(cleanup_paths)
+
+        if any(brain.cancelled for brain in brain_results.values()):
+            raise KeyboardInterrupt()
+
+        _sh(run.santa, "git fetch -q origin", cwd=WORK, what="santa: fetch elf branches")
+        wave_completed: list[tuple[str, str, str]] = []
+        final_failures: list[str] = []
+        for item in assignments:
+            task_spec = item["task"]
+            slot = item["slot"]
+            branch = item["branch"]
+            brain_kind = item["brain"]
+            brain = brain_results.get(slot) or BrainRunResult(agent=slot, exit_code=-1, error="brain result missing")
+            _record_brain_result(result, slot, brain, brain_kind)
+
+            failure_reason = None
+            if not brain.ok:
+                failure_reason = brain.error or (
+                    "stalled" if brain.stalled else "rate limited" if brain.rate_limited else f"exit code {brain.exit_code}"
+                )
+            elif not _remote_branch_exists(run.santa, branch):
+                failure_reason = f"{slot} did not push origin/{branch}; nothing to merge"
+
+            if failure_reason is None:
+                queue.mark_done(task_spec.id)
+                completed.append((slot, branch, task_spec.id))
+                wave_completed.append((slot, branch, task_spec.id))
+                _update_board(
+                    run.disk,
+                    run.job_id,
+                    slot,
+                    "done",
+                    f"{task_spec.id} committed and pushed",
+                    task_id=task_spec.id,
+                    title=task_spec.title,
+                    brain=brain_kind,
+                )
+                continue
+
+            requeued = queue.mark_failed(task_spec.id, failure_reason, retryable=True, max_attempts=2)
+            if requeued:
+                next_brain = queue.pick_failover_brain(task_spec.id, available_brains) or brain_kind
+                agent_brains[slot] = next_brain
+                meta.team[slot] = next_brain
+                try:
+                    write_job_meta(run.disk, meta)
+                except Exception:
+                    pass
+                post_chat(
+                    run.disk,
+                    run.job_id,
+                    "santa",
+                    f"@{slot} switched from {brain_kind} to {next_brain} for {task_spec.id}: {failure_reason}",
+                )
+                _update_board(
+                    run.disk,
+                    run.job_id,
+                    slot,
+                    "queued",
+                    f"retrying {task_spec.id} with {next_brain}",
+                    task_id=task_spec.id,
+                    title=task_spec.title,
+                    brain=next_brain,
+                )
+            else:
+                final_failures.append(f"{slot}: {failure_reason}")
+                _update_board(
+                    run.disk,
+                    run.job_id,
+                    slot,
+                    "failed",
+                    failure_reason,
+                    task_id=task_spec.id,
+                    title=task_spec.title,
+                    brain=brain_kind,
+                )
+
+        completed_ids = {task_id for _, _, task_id in wave_completed}
+        feeds_pending = any(
+            dependency in completed_ids
+            for task_id in queue.pending
+            for dependency in task_by_id[task_id].depends_on
+        )
+        if wave_completed and queue.pending and feeds_pending:
+            _merge_intermediate_branches(run, main_branch, wave_completed, premerged)
+
+        if final_failures:
+            # Continue no further: dependencies of final failures have already been blocked by the queue.
+            raise OrchestratorError("elves failed: " + "; ".join(final_failures))
+
+    if queue.failed or queue.blocked:
+        details = [f"{task_id}: {reason}" for task_id, reason in sorted(queue.failed.items())]
+        details.extend(f"{task_id}: {reason}" for task_id, reason in sorted(queue.blocked.items()))
+        raise OrchestratorError("elves failed: " + "; ".join(details))
+    return completed, premerged
+
+
 def _integrate(
     run: _Run,
     plan: WorkshopPlan,
@@ -253,8 +799,10 @@ def _integrate(
     mock: bool,
     brain_dir: str,
     env_file: Path | None,
+    completed_branches: list[tuple[str, str, str]] | None = None,
+    premerged_branches: set[str] | None = None,
 ) -> None:
-    """Merge every elf branch into main, then install and test; Santa repairs problems (max 2 rounds)."""
+    """Merge every completed elf branch into main, then install and test; Santa repairs problems."""
     santa = run.santa
     elves_bin = str(Path(sys.executable).parent / "elves")
 
@@ -291,25 +839,44 @@ def _integrate(
             raise OrchestratorError(f"Santa's repair round {result.heal_rounds} failed: {brain.error}")
 
     _sh(santa, "git fetch -q origin", cwd=WORK, what="santa: fetch")
-    for t in plan.tasks:
-        result.commits_by_agent[t.agent] = _git_commits(santa, f"origin/{shlex.quote(main_branch)}..origin/{shlex.quote(t.agent)}")
-    for t in plan.tasks:
-        branch_ref = f"origin/{t.agent}"
+    items = completed_branches if completed_branches is not None else [(t.agent, t.agent, t.id) for t in plan.tasks]
+    premerged = set(premerged_branches or ())
+    for agent, branch_name, _task_id in items:
+        commits = _git_commits(santa, f"origin/{shlex.quote(main_branch)}..origin/{shlex.quote(branch_name)}")
+        existing = result.commits_by_agent.setdefault(agent, [])
+        for commit in commits:
+            if commit not in existing:
+                existing.append(commit)
+
+    seen_merges: set[str] = set()
+    for agent, branch_name, task_id in items:
+        if branch_name in seen_merges:
+            continue
+        seen_merges.add(branch_name)
+        branch_ref = f"origin/{branch_name}"
         remote_ref = f"refs/remotes/{branch_ref}"
         branch = exec_with_retry(
             santa, f"git rev-parse --verify --quiet {shlex.quote(remote_ref)}", cwd=WORK, timeout_seconds=60
         )
         if branch.exit_code != 0:
-            raise OrchestratorError(f"{t.agent} did not push {branch_ref}; nothing to merge")
-        message = f"Merge {t.agent} ({t.id})"
+            raise OrchestratorError(f"{agent} did not push {branch_ref}; nothing to merge")
+        if branch_name in premerged:
+            already = exec_with_retry(
+                santa, f"git merge-base --is-ancestor {shlex.quote(branch_ref)} HEAD", cwd=WORK, timeout_seconds=60
+            )
+            if already.exit_code == 0:
+                if branch_name not in result.merged_branches:
+                    result.merged_branches.append(branch_name)
+                continue
+        message = f"Merge {branch_name} ({task_id})"
         merge_cmd = f"git merge --no-ff -q -m {shlex.quote(message)} {shlex.quote(branch_ref)}"
         merged = exec_with_retry(santa, merge_cmd, cwd=WORK, timeout_seconds=120)
         if merged.exit_code != 0:
-            result.merge_conflicts.append(t.agent)
+            result.merge_conflicts.append(agent)
             detail = (merged.stdout + merged.stderr)[-1500:]
             if mock or result.heal_rounds >= MAX_HEAL_ROUNDS:
                 exec_with_retry(santa, "git merge --abort", cwd=WORK, timeout_seconds=60)
-                raise OrchestratorError(f"merge of {t.agent} failed: {detail}")
+                raise OrchestratorError(f"merge of {branch_name} failed: {detail}")
             merge_in_progress = (
                 exec_with_retry(santa, "test -f .git/MERGE_HEAD", cwd=WORK, timeout_seconds=60).exit_code == 0
             )
@@ -317,9 +884,9 @@ def _integrate(
                 santa, "git diff --name-only --diff-filter=U", cwd=WORK, timeout_seconds=60
             ).stdout.strip()
             if not merge_in_progress and not unmerged:
-                raise OrchestratorError(f"merge of {t.agent} failed: {detail}")
+                raise OrchestratorError(f"merge of {branch_name} failed: {detail}")
             status = exec_with_retry(santa, "git status --short", cwd=WORK, timeout_seconds=60).stdout
-            heal(f"merging origin/{t.agent} into {main_branch} produced conflicts", f"{detail}\n\n{status}")
+            heal(f"merging {branch_ref} into {main_branch} produced conflicts", f"{detail}\n\n{status}")
             left = exec_with_retry(santa, "git diff --name-only --diff-filter=U", cwd=WORK, timeout_seconds=60).stdout.strip()
             if not left:  # resolved but maybe not committed yet
                 exec_with_retry(santa, "test -f .git/MERGE_HEAD && git commit -q --no-edit || true", cwd=WORK, timeout_seconds=60)
@@ -329,13 +896,14 @@ def _integrate(
                 raise OrchestratorError(f"Santa could not resolve the conflicts in: {left}")
         clean = exec_with_retry(santa, 'test -z "$(git status --porcelain)"', cwd=WORK, timeout_seconds=60)
         if clean.exit_code != 0:
-            raise OrchestratorError(f"merge of {t.agent} left Santa's worktree dirty")
+            raise OrchestratorError(f"merge of {branch_name} left Santa's worktree dirty")
         ancestor = exec_with_retry(
             santa, f"git merge-base --is-ancestor {shlex.quote(branch_ref)} HEAD", cwd=WORK, timeout_seconds=60
         )
         if ancestor.exit_code != 0:
-            raise OrchestratorError(f"merge of {t.agent} did not make {branch_ref} an ancestor of HEAD")
-        result.merged_branches.append(t.agent)
+            raise OrchestratorError(f"merge of {branch_name} did not make {branch_ref} an ancestor of HEAD")
+        if branch_name not in result.merged_branches:
+            result.merged_branches.append(branch_name)
 
     while True:
         install = exec_with_retry(santa, plan.integration.install, cwd=WORK, timeout_seconds=300)
@@ -357,11 +925,235 @@ def _integrate(
     _sh(santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push main")
 
 
+def _wait_for_app(santa: Any, port: int) -> bool:
+    probe = (
+        "python3 -c \"import urllib.request,urllib.error\n"
+        "try:\n print(urllib.request.urlopen('http://127.0.0.1:%d/',timeout=3).status)\n"
+        "except urllib.error.HTTPError as e:\n print(e.code)\"" % port
+    )
+    for _ in range(25):
+        probe_res = exec_with_retry(santa, probe, timeout_seconds=15)
+        out = probe_res.stdout.strip()
+        if probe_res.exit_code == 0 and out.isdigit() and int(out) < 500:
+            return True
+        time.sleep(1)
+    return False
+
+
+def _run_live_qa(
+    run: _Run,
+    qa_prompt: str,
+    *,
+    brain_dir: str,
+    env_file: Path | None,
+) -> QAReport:
+    """Run the real Claude QA elf with structured output (only used for live, non-mock runs)."""
+    elves_bin = str(Path(sys.executable).parent / "elves")
+    cfg = write_mcp_config(
+        Path(brain_dir),
+        elves_bin=elves_bin,
+        job_id=run.job_id,
+        agent="qa-elf",
+        sandbox_id=run.santa.id,
+        cwd=WORK,
+        env_file=str(env_file) if env_file else None,
+    )
+    command = [
+        "claude",
+        "-p",
+        qa_prompt,
+        "--tools",
+        "",
+        "--output-format",
+        "json",
+        "--json-schema",
+        json.dumps(QA_REPORT_JSON_SCHEMA),
+        "--mcp-config",
+        str(cfg),
+        "--strict-mcp-config",
+        "--allowedTools",
+        "mcp__elves__*",
+        "--model",
+        run.settings.elves_model,
+    ]
+    try:
+        done = subprocess.run(
+            command,
+            cwd=brain_dir,
+            env=clean_claude_env(),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=900,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise OrchestratorError(f"QA elf could not run: {exc}") from exc
+    if done.returncode != 0 and not done.stdout.strip():
+        raise OrchestratorError(f"QA elf exited {done.returncode}: {done.stderr.strip()[:300]}")
+    return parse_qa_report(done.stdout)
+
+
+def _qa_report(
+    run: _Run,
+    qa_prompt: str,
+    plan: WorkshopPlan,
+    round_num: int,
+    *,
+    qa_runner: Any,
+    brain_dir: str,
+    env_file: Path | None,
+    app_url: str,
+) -> QAReport:
+    if qa_runner is None:
+        return _run_live_qa(run, qa_prompt, brain_dir=brain_dir, env_file=env_file)
+    raw = qa_runner(qa_prompt, app_url, plan, round_num)
+    if isinstance(raw, QAReport):
+        return raw
+    if isinstance(raw, dict):
+        return QAReport.model_validate(raw)
+    return parse_qa_report(str(raw))
+
+
+def _run_qa_loop(
+    run: _Run,
+    plan: WorkshopPlan,
+    result: RunResult,
+    meta: JobMetadata,
+    *,
+    qa_rounds_data: list[dict[str, Any]],
+    qa_runner: Any,
+    brain_dir: str,
+    env_file: Path | None,
+    app_proc: Any,
+    port: int,
+    main_branch: str,
+    verify_url: bool,
+    console: Console,
+) -> Any:
+    """Run structured QA rounds and best-effort Santa repairs without ever failing the completed job."""
+    elves_bin = str(Path(sys.executable).parent / "elves")
+    for round_num in range(1, MAX_QA_ROUNDS + 1):
+        try:
+            qa_prompt = render_qa_prompt(result.app_url or "", plan, round_num, MAX_QA_ROUNDS)
+            report = _qa_report(
+                run,
+                qa_prompt,
+                plan,
+                round_num,
+                qa_runner=qa_runner,
+                brain_dir=brain_dir,
+                env_file=env_file,
+                app_url=result.app_url or "",
+            )
+            attributed = attribute_findings(report, plan)
+        except Exception as exc:
+            console.print(f"[yellow]QA round {round_num} could not produce a report: {type(exc).__name__}: {exc}[/yellow]")
+            break
+
+        post_chat(run.disk, run.job_id, "qa-elf", format_qa_chat_message(attributed, round_num))
+        entry = {
+            "round": round_num,
+            "passed": attributed.passed,
+            "status": "passed" if attributed.passed else "failed",
+            "checks_run": attributed.checks_run,
+            "findings": [
+                {
+                    "owner": finding.owner_agent,
+                    "severity": finding.severity,
+                    "summary": finding.summary,
+                    "repaired": False,
+                }
+                for finding in attributed.findings
+            ],
+        }
+        qa_rounds_data.append(entry)
+        if attributed.passed:
+            break
+        if round_num >= MAX_QA_ROUNDS:
+            break
+
+        details = format_qa_chat_message(attributed, round_num)
+        try:
+            result.heal_rounds += 1
+            cfg = write_mcp_config(
+                Path(brain_dir),
+                elves_bin=elves_bin,
+                job_id=run.job_id,
+                agent="santa",
+                sandbox_id=run.santa.id,
+                cwd=WORK,
+                env_file=str(env_file) if env_file else None,
+            )
+            prompt = render_prompt(
+                "santa_integrate.md",
+                round_num=result.heal_rounds,
+                max_rounds=MAX_HEAL_ROUNDS,
+                failure_kind="QA findings in the running app",
+                details=details[-3000:],
+                contract=plan.contract,
+                install_cmd=plan.integration.install,
+                test_cmd=plan.integration.test,
+            )
+            repair = heal_with_santa(
+                prompt=prompt,
+                mcp_config=cfg,
+                model=run.settings.elves_santa_model,
+                job_id=run.job_id,
+                disk=run.disk,
+                cwd=brain_dir,
+                timeout_seconds=600,
+                cancel_event=run.cancel,
+                effort=getattr(run.settings, "elves_santa_effort", None),
+            )
+            if not repair.ok:
+                console.print(f"[yellow]QA repair failed: {repair.error}[/yellow]")
+                break
+            install = exec_with_retry(run.santa, plan.integration.install, cwd=WORK, timeout_seconds=300)
+            tested = (
+                exec_with_retry(run.santa, plan.integration.test, cwd=WORK, timeout_seconds=300)
+                if install.exit_code == 0
+                else install
+            )
+            if install.exit_code != 0 or tested.exit_code != 0:
+                console.print("[yellow]QA repair left the integration tests failing[/yellow]")
+                break
+            _sh(run.santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push QA repair")
+            try:
+                app_proc.kill()
+            except Exception:
+                pass
+            app_proc = run.santa.run(plan.integration.start, cwd=WORK)
+            if not _wait_for_app(run.santa, port):
+                console.print("[yellow]the app did not restart after the QA repair[/yellow]")
+                break
+            url = expose_port_url(run.santa, port)
+            result.app_url = url
+            meta.app_url = url
+            reachable = True
+            if verify_url:
+                status, body = http_check(url, tries=2, delay=0.5)
+                reachable = status is not None
+                if not reachable:
+                    console.print(f"[yellow]repaired app URL is not reachable: {body}[/yellow]")
+            if reachable:
+                for finding in entry["findings"]:
+                    finding["repaired"] = True
+        except Exception as exc:
+            console.print(f"[yellow]QA repair round failed cleanly: {type(exc).__name__}: {exc}[/yellow]")
+            break
+    return app_proc
+
+
 def run_job(
     settings: Settings,
     task: str,
     *,
-    elves: int = 2,
+    elves: int | str = 2,
+    team: str | None = None,
+    santa_brain: str = "claude",
+    allow_contained: bool = False,
+    enable_qa: bool = True,
     repo_url: str | None = None,
     mock: bool = True,
     keep_alive_minutes: int = 30,
@@ -371,19 +1163,48 @@ def run_job(
     client: Any = None,
     disk: Any = None,
     verify_url: bool = True,
+    qa_runner: Any = None,
+    sandbox_limit: int = ARCHIL_DEFAULT_SANDBOX_LIMIT,
 ) -> RunResult:
     console = console or Console()
-    elves = max(1, elves)
-    if not mock:  # fail fast, before any sandbox exists: Elves must use the logged-in Claude subscription only
-        method = claude_login_method()
-        if method != "claude.ai":
+    resolved_elves = _resolve_elves(elves)
+    santa_adapter = _validate_santa_brain(santa_brain)
+    parsed_team: list[str] | None = None
+    if team is not None:
+        try:
+            parsed_team = parse_team_spec(team, max_elves=MAX_ELVES)
+        except ValueError as exc:
+            raise OrchestratorError(str(exc)) from exc
+
+    elves_count: int | None
+    if parsed_team is not None:
+        if resolved_elves == "auto":
+            elves_count = len(parsed_team)
+        elif len(parsed_team) != resolved_elves:
             raise OrchestratorError(
-                "Claude Code is not logged in with a claude.ai account"
-                + (f" (auth method: {method})" if method else "")
-                + ". Run `claude` once and log in. Elves never uses API keys or tokens."
+                f"team specification implies {len(parsed_team)} elves but --elves is {resolved_elves}"
             )
+        else:
+            elves_count = len(parsed_team)
+    elif resolved_elves == "auto":
+        elves_count = None
+    else:
+        elves_count = int(resolved_elves)
+
+    agent_brains: dict[str, str] = {}
+    if elves_count is not None:
+        if parsed_team is not None:
+            agent_brains = {f"elf-{i}": brain for i, brain in enumerate(parsed_team, start=1)}
+        else:
+            agent_brains = {f"elf-{i}": "claude" for i in range(1, elves_count + 1)}
+    preflight_brains = [santa_adapter.name] + (list(agent_brains.values()) if agent_brains else ["claude"])
+    contained_brains = _preflight_brains(preflight_brains, allow_contained=allow_contained, mock=mock)
+
     client = client or create_client(settings)
     disk = disk or open_workshop_disk(settings)
+    initial_capacity = _sandbox_capacity(client, elves_count or 1, limit=sandbox_limit)
+    if not initial_capacity.ok:
+        raise OrchestratorError(initial_capacity.message)
     started = time.monotonic()
     job_id = unique_job_id(disk, task)
     run = _Run(settings, client, disk, job_id, console)
@@ -392,12 +1213,15 @@ def run_job(
         task=task,
         created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         mode="mock" if mock else "claude",
-        elves_count=elves,
+        elves_count=elves_count or 1,
+        team=dict(agent_brains),
+        contained_brains=list(contained_brains),
     )
     result = RunResult(job_id=job_id, status="running")
     repo = repo_path_in_sandbox(job_id, MOUNT)
     keep_santa = False
     remaining_sandbox_ids: list[str] = []
+    qa_rounds_data: list[dict[str, Any]] = []
     brain_dir = tempfile.mkdtemp(prefix="elves-brains-")
     mark = {"t": time.monotonic()}
 
@@ -430,6 +1254,9 @@ def run_job(
             "keep_alive_minutes": keep_alive_minutes,
             "elf_results": result.elf_results,
             "remaining_sandboxes": remaining_sandbox_ids,
+            "team": dict(meta.team),
+            "contained_brains": list(meta.contained_brains),
+            "qa_rounds": qa_rounds_data,
         }
 
     previous_term = None
@@ -488,15 +1315,44 @@ def run_job(
 
         # 2. PLAN
         set_status("planning")
+        planner_count: int | str = elves_count if elves_count is not None else "auto"
         if mock:
             run.stage("Planning (mock plan)")
-            plan: WorkshopPlan = build_mock_plan(task, elves)
+            plan: WorkshopPlan = build_mock_plan(task, elves_count or 2)
         else:
             run.stage(f"Santa is planning with Claude ({settings.elves_santa_model})")
             plan = plan_with_santa(
-                task, repo_tree, elves, settings.elves_santa_model, effort=getattr(settings, "elves_santa_effort", None)
+                task,
+                repo_tree,
+                planner_count,
+                settings.elves_santa_model,
+                effort=getattr(settings, "elves_santa_effort", None),
             )
-        result.sandboxes_used = 1 + len(plan.tasks)
+
+        if elves_count is None:
+            elves_count = len({t.agent for t in plan.tasks})
+            if not 1 <= elves_count <= MAX_ELVES:
+                raise OrchestratorError(f"Santa planned {elves_count} elves; use 1..{MAX_ELVES}")
+            capacity_after_santa = _sandbox_capacity(client, elves_count, limit=sandbox_limit)
+            if elves_count > capacity_after_santa.available:
+                raise OrchestratorError(
+                    "Sandbox capacity is insufficient after creating Santa: "
+                    f"needed elf sandboxes={elves_count}, available={capacity_after_santa.available}, "
+                    f"limit={sandbox_limit}. Run `elves cleanup` or lower --elves/--team."
+                )
+            agent_brains = {f"elf-{i}": "claude" for i in range(1, elves_count + 1)}
+
+        missing_slots = sorted({t.agent for t in plan.tasks if t.agent not in agent_brains})
+        if missing_slots:
+            raise OrchestratorError("plan uses elf slots outside the configured team: " + ", ".join(missing_slots))
+        meta.elves_count = elves_count
+        meta.team = dict(agent_brains)
+        meta.contained_brains = list(contained_brains)
+        set_status("planning")
+        for warning in check_brain_concurrency(elves_count, getattr(settings, "elves_max_brains", 8)):
+            console.print(f"[yellow]{warning}[/yellow]")
+
+        result.sandboxes_used = 1 + elves_count
         write_plan(disk, job_id, plan)
         santa_core.write_file("CONTRACT.md", plan.contract)
         _sh(
@@ -515,15 +1371,25 @@ def run_job(
         )
         update_board(disk, job_id, "santa", "planning", "plan written")
         for t in plan.tasks:
-            update_board(disk, job_id, t.agent, "queued", t.title, task_id=t.id, title=t.title)
+            _update_board(
+                disk,
+                job_id,
+                t.agent,
+                "queued",
+                t.title,
+                task_id=t.id,
+                title=t.title,
+                brain=agent_brains.get(t.agent),
+            )
         update_board(disk, job_id, "santa", "working", "waiting for the elves")
         lap("plan_s")
 
-        # 3. SPAWN (parallel)
+        # 3. SPAWN (parallel): one sandbox per elf slot, reused across DAG waves.
         set_status("spawning")
-        run.stage(f"Spawning {len(plan.tasks)} elf sandbox(es) in parallel")
-        with ThreadPoolExecutor(max_workers=len(plan.tasks)) as pool:
-            futures = [pool.submit(_make_elf, run, t.agent, main_branch, repo) for t in plan.tasks]
+        slot_names = list(agent_brains)
+        run.stage(f"Spawning {len(slot_names)} elf sandbox(es) in parallel")
+        with ThreadPoolExecutor(max_workers=len(slot_names)) as pool:
+            futures = [pool.submit(_make_elf, run, slot, main_branch, repo) for slot in slot_names]
             errors: list[str] = []
             for fut in futures:
                 try:
@@ -534,31 +1400,39 @@ def run_job(
             raise OrchestratorError("could not set up elves: " + " | ".join(errors))
         lap("spawn_s")
 
-        # 4. WORK
+        # 4. WORK (dependency-aware waves)
         set_status("working")
         run.stage("Elves are working" + ("" if mock else f" (Claude {settings.elves_model})"))
-        specs = _elf_specs(run, plan, task, mock=mock, brain_dir=brain_dir, brain_timeout=brain_timeout, env_file=env_file)
-        brain_results: dict[str, BrainRunResult] = run_brains_parallel(specs, disk, job_id, run.cancel)
-        for agent, br in brain_results.items():
-            result.elf_results[agent] = {
-                "ok": br.ok,
-                "exit_code": br.exit_code,
-                "seconds": br.duration_seconds,
-                "tool_calls": br.tool_calls,
-                "retries": br.retries,
-                "error": br.error,
-            }
-            if not br.ok:
-                update_board(disk, job_id, agent, "failed", br.error or "failed")
-        failed = [a for a, br in brain_results.items() if not br.ok]
-        if failed:
-            raise OrchestratorError("elves failed: " + "; ".join(f"{a}: {brain_results[a].error}" for a in failed))
+        completed_branches, premerged_branches = _execute_task_waves(
+            run,
+            plan,
+            result,
+            task,
+            elves_count=elves_count,
+            agent_brains=agent_brains,
+            meta=meta,
+            main_branch=main_branch,
+            mock=mock,
+            brain_dir=brain_dir,
+            brain_timeout=brain_timeout,
+            env_file=env_file,
+        )
         lap("work_s")
 
         # 5. INTEGRATE
         set_status("integrating")
         run.stage("Santa is merging the elf branches")
-        _integrate(run, plan, result, main_branch=main_branch, mock=mock, brain_dir=brain_dir, env_file=env_file)
+        _integrate(
+            run,
+            plan,
+            result,
+            main_branch=main_branch,
+            mock=mock,
+            brain_dir=brain_dir,
+            env_file=env_file,
+            completed_branches=completed_branches,
+            premerged_branches=premerged_branches,
+        )
         meta.tests_passed = result.tests_passed
         post_chat(
             disk,
@@ -575,20 +1449,7 @@ def run_job(
         run.stage("Starting the app")
         app_proc = run.santa.run(plan.integration.start, cwd=WORK)
         port = plan.integration.port
-        probe = (
-            "python3 -c \"import urllib.request,urllib.error\n"
-            "try:\n print(urllib.request.urlopen('http://127.0.0.1:%d/',timeout=3).status)\n"
-            "except urllib.error.HTTPError as e:\n print(e.code)\"" % port
-        )
-        up = False
-        for _ in range(25):
-            probe_res = exec_with_retry(run.santa, probe, timeout_seconds=15)
-            out = probe_res.stdout.strip()
-            if probe_res.exit_code == 0 and out.isdigit() and int(out) < 500:
-                up = True
-                break
-            time.sleep(1)
-        if not up:
+        if not _wait_for_app(run.santa, port):
             raise OrchestratorError("the app did not start listening on its port")
         if keep_alive_minutes > 0:
             try:
@@ -608,6 +1469,22 @@ def run_job(
                 raise OrchestratorError(f"public URL {url} not reachable: {body}")
         post_chat(disk, job_id, "santa", f"The app is live at {url}")
         update_board(disk, job_id, "santa", "done", f"app live at {url}")
+        if enable_qa and verify_url and result.app_url and (not mock or qa_runner is not None):
+            app_proc = _run_qa_loop(
+                run,
+                plan,
+                result,
+                meta,
+                qa_rounds_data=qa_rounds_data,
+                qa_runner=qa_runner,
+                brain_dir=brain_dir,
+                env_file=env_file,
+                app_proc=app_proc,
+                port=port,
+                main_branch=main_branch,
+                verify_url=verify_url,
+                console=console,
+            )
         result.status = "done"
         set_status("done")
         keep_santa = keep_alive_minutes > 0
