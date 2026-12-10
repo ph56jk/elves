@@ -189,11 +189,21 @@ def result_exit_code(result: Any) -> int | None:
     return code if isinstance(code, int) else None
 
 
-def bridge_args(job_id: str, agent: str, sandbox_id: str, sandbox_cwd: str, env_file: str | None) -> list[str]:
+def bridge_args(
+    job_id: str,
+    agent: str,
+    sandbox_id: str,
+    sandbox_cwd: str,
+    env_file: str | None,
+    *,
+    team: list[str] | None = None,
+) -> list[str]:
     """Arguments for the stdio MCP bridge exposed to every brain adapter."""
     args = ["bridge", "--job", job_id, "--agent", agent, "--sandbox", sandbox_id, "--cwd", sandbox_cwd]
     if env_file:
         args += ["--env-file", env_file]
+    if team:
+        args += ["--team", ",".join(team)]
     return args
 
 
@@ -241,6 +251,7 @@ class BrainAdapter(ABC):
         env_file: str | None,
         model: str | None = None,
         effort: str | None = None,
+        team: list[str] | None = None,
     ) -> BrainInvocation:
         """Create invocation-scoped configuration and return the exact command to run."""
 

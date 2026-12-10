@@ -57,8 +57,8 @@ The orchestrator implements the phases below. Metadata statuses visible through 
 ### 2. PLAN
 
 - In `--mock` mode the plan is deterministic: a tiny Node HTTP API plus UI and optional independent extra modules.
-- In real mode `plan_with_santa()` invokes Claude Code with `--tools ""`, `--output-format json`, `--json-schema`, no MCP tools and the configured Santa model (`opus` by default). The prompt includes the task and the starting repository tree.
-- The answer is parsed through several possible Claude JSON envelopes, validated as a `WorkshopPlan`, and checked for exact elf assignments, unique task ids, non-overlapping ownership, valid relative paths, a sufficiently specific contract, valid port and non-empty start/test commands. Santa gets one corrective retry; a second invalid answer fails the job.
+- In real mode `plan_with_santa()` invokes Claude Code with `--tools ""`, `--output-format json`, `--json-schema`, `--strict-mcp-config` with an empty MCP config, `--disable-slash-commands`, `--no-session-persistence`, `--effort` from `ELVES_SANTA_EFFORT` (default `medium`) and the configured Santa model (`opus` by default). The prompt includes the task and the starting repository tree and asks for a terse contract and a dependency chain between the elves.
+- The answer is parsed through several possible Claude JSON envelopes, validated as a `WorkshopPlan`, and checked for exact elf assignments, unique task ids, non-overlapping ownership, valid relative paths, a sufficiently specific contract, valid port and non-empty start/test commands, and acyclic task-ID `depends_on` entries (real runs also require connected handoffs and non-empty `provides`). Santa gets one corrective retry; a second invalid answer fails the job. Every attempt's duration, output tokens and turns are kept in `plan_attempts`.
 - `plan.json` is written. Santa writes `CONTRACT.md` into `/work`, commits it and pushes it to the bare repository.
 - The plan is announced in chat, Santa's board entry is updated, and every elf receives a `queued` board entry.
 
@@ -167,12 +167,12 @@ jobs/<id>/
 ### Object contents
 
 - `task.md`: the original task text written once at INIT.
-- `plan.json`: `summary`, `contract`, `tasks`, `integration`. Each task has `id`, `agent`, `title`, `instructions`, `owns` and `depends_on`; integration has `install`, `test`, `start` and `port`.
+- `plan.json`: `summary`, `contract`, `tasks`, `integration`. Each task has `id`, `agent`, `title`, `instructions`, `owns`, `depends_on` (task ids that must finish first) and `provides` (what it hands to downstream tasks); integration has `install`, `test`, `start` and `port`.
 - `meta.json`: `job_id`, `task`, `created_at`, `mode` (`mock` or `claude`), `elves_count`, `status`, optional `app_url`, `santa_sandbox_id`, `duration_seconds`, `tests_passed` and `report_url`.
 - `board/<agent>.json`: `agent`, `status`, `summary`, `updated_ms`, and optionally `task_id` and `title` when written by the orchestrator.
 - `chat/<ms>-<agent>.json`: `ts_ms`, `agent`, `message`, and a sorted unique `mentions` list extracted from `@name` tokens. A single object put is atomic, so there is no need for a mutable chat log file or locking. Timestamps are made strictly increasing per writer process.
 - `logs/<agent>.jsonl`: one JSON object per line with `ts_ms`, `agent`, `tool`, `duration_ms`, `ok`, `args` and optional `error`. Bridge audit entries omit `kind` (readers treat the pydantic default as `tool`); brain-runner stream entries explicitly use `kind="stream"`.
-- `result/summary.json`: final status/error, app/report URLs, test result, merged branches, conflicts, repair rounds, sandboxes used, commits by agent, per-step timings, elf brain results, duration and keep-alive setting. (`test_output` is kept in the in-memory `RunResult` but is not currently written to this object.)
+- `result/summary.json`: final status/error, app/report URLs, test result, merged branches, conflicts, repair rounds, sandboxes used, commits by agent (each elf's own non-merge commits), per-step timings, planning attempts (`plan_attempts`), elf brain results, duration and keep-alive setting. (`test_output` is kept in the in-memory `RunResult` but is not currently written to this object.)
 - `result/report.html`: rendered HTML report. It is derived only from disk state, so it can be regenerated after the processes and most sandboxes are gone.
 
 Nothing in `workshop.py` deletes old job objects; `elves jobs` intentionally lists legacy jobs even if they predate `meta.json`.

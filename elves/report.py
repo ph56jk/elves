@@ -66,6 +66,28 @@ def collect_report_data(disk: Any, job_id: str) -> ReportData:
     )
 
 
+def planning_summary(summary: dict[str, Any]) -> str | None:
+    """Plan duration for the reports, e.g. ``92s; 1 attempt: 88s, 2,345 output tokens, 1 turn``; None if unknown."""
+    plan_s = (summary.get("step_timings") or {}).get("plan_s")
+    attempts = [a for a in (summary.get("plan_attempts") or []) if isinstance(a, dict)]
+    if not isinstance(plan_s, (int, float)) and not attempts:
+        return None
+    parts = [f"{plan_s:.0f}s"] if isinstance(plan_s, (int, float)) else []
+    if attempts:
+        details = []
+        for a in attempts:
+            bits = [f"{a['seconds']:.0f}s" if isinstance(a.get("seconds"), (int, float)) else "?s"]
+            if isinstance(a.get("output_tokens"), int):
+                bits.append(f"{a['output_tokens']:,} output tokens")
+            if isinstance(a.get("num_turns"), int):
+                bits.append(f"{a['num_turns']} turn{'' if a['num_turns'] == 1 else 's'}")
+            if a.get("problems"):
+                bits.append("rejected")
+            details.append(", ".join(bits))
+        parts.append(f"{len(attempts)} attempt{'' if len(attempts) == 1 else 's'}: " + "; ".join(details))
+    return "; ".join(parts)
+
+
 def _esc(value: Any) -> str:
     return html.escape(public_text(str(value)), quote=True)
 
@@ -353,6 +375,8 @@ def render_report_html(data: ReportData) -> str:
     contained = contained_brain_kinds(data)
     brain_rows = brain_summary_rows(data)
     qa_rounds = normalize_qa_rounds(summary.get("qa_rounds"))
+    plan_s = timings.get("plan_s")
+    planning = planning_summary(summary)
 
     def card(key: str, value: str) -> str:
         return f'<div class="card"><div class="k">{_esc(key)}</div><div class="v">{value}</div></div>'
@@ -362,6 +386,7 @@ def render_report_html(data: ReportData) -> str:
         card("Elves", str(elves)),
         card("Sandboxes", _esc(summary.get("sandboxes_used", elves + 1))),
         card("Time", _esc(f"{duration:.0f}s") if duration is not None else "-"),
+        card("Planning", _esc(f"{plan_s:.0f}s") if isinstance(plan_s, (int, float)) else "-"),
         card("Tests", tests_html),
         card("Merge conflicts", _esc(len(summary.get("merge_conflicts", [])))),
         card("Repair rounds", _esc(summary.get("heal_rounds", 0))),
@@ -401,6 +426,8 @@ def render_report_html(data: ReportData) -> str:
             + " &middot; ".join(f"{_esc(k.replace('_s', ''))} {v:.0f}s" for k, v in timings.items())
             + "</p>"
         )
+    if planning:
+        out.append(f'<p class="sub">Planning: {_esc(planning)}</p>')
 
     out.append(f'<h2>Task</h2><p class="full-task">{_esc(full_task)}</p>')
     if brain_rows:

@@ -7,6 +7,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 from collections import deque
 from pathlib import Path
 from typing import Any, Callable
@@ -45,8 +46,9 @@ PLAN_JSON_SCHEMA: dict[str, Any] = {
                     "instructions": {"type": "string"},
                     "owns": {"type": "array", "items": {"type": "string"}},
                     "depends_on": {"type": "array", "items": {"type": "string"}},
+                    "provides": {"type": "string"},
                 },
-                "required": ["id", "agent", "title", "instructions", "owns"],
+                "required": ["id", "agent", "title", "instructions", "owns", "depends_on", "provides"],
             },
         },
         "integration": {
@@ -236,14 +238,37 @@ def _validate_team_assignment(plan: WorkshopPlan, elves_count: int | str, max_el
     return problems
 
 
+def _validate_handoffs(plan: WorkshopPlan) -> list[str]:
+    """Require connected task-ID handoffs and non-empty ``provides`` on real multi-task plans."""
+    if len(plan.tasks) < 2:
+        return []
+    problems: list[str] = []
+    for task in plan.tasks:
+        dependents = [other.id for other in plan.tasks if task.id in other.depends_on]
+        if not task.depends_on and not dependents:
+            problems.append(
+                f"{task.id} ({task.agent}) neither depends on nor provides for another task; connect every task"
+            )
+        if dependents and not task.provides.strip():
+            problems.append(
+                f"{task.id} ({task.agent}) has dependents ({', '.join(dependents)}), so `provides` must say what it hands over"
+            )
+    return problems
+
+
 def validate_plan(
     plan: WorkshopPlan,
     elves_count: int | str,
     *,
     max_elves: int = MAX_ELVES,
     require_package_json: bool | None = None,
+    require_handoff: bool = False,
 ) -> list[str]:
-    """Return plan problems; by default infer whether a root Node package is required."""
+    """Return plan problems; by default infer whether a root Node package is required.
+
+    ``require_handoff`` (used for real Claude plans) also demands that multi-task plans connect every task
+    and fill ``provides`` when downstream tasks depend on it.
+    """
     problems: list[str] = []
     problems.extend(_validate_team_assignment(plan, elves_count, max_elves))
     ids = [t.id for t in plan.tasks]
@@ -293,10 +318,29 @@ def validate_plan(
         for agent_b, b in owned[i + 1 :]:
             if a == b or a.startswith(b + "/") or b.startswith(a + "/"):
                 problems.append(f"overlapping ownership: {agent_a} owns {a!r} and {agent_b} owns {b!r}")
+    if require_handoff:
+        problems.extend(_validate_handoffs(plan))
     return problems
 
 
 Runner = Callable[[str, str, str, int], str]
+
+
+def attempt_stats(attempt: int, raw: str, seconds: float, problems: list[str]) -> dict[str, Any]:
+    """What one planning call cost: wall time, plus Claude Code's own numbers from its JSON result envelope."""
+    stats: dict[str, Any] = {"attempt": attempt, "seconds": round(seconds, 1), "problems": problems[:5]}
+    try:
+        envelope = json.loads(raw)
+    except ValueError:
+        return stats
+    if isinstance(envelope, dict):
+        for key in ("duration_ms", "duration_api_ms", "num_turns"):
+            if isinstance(envelope.get(key), (int, float)):
+                stats[key] = envelope[key]
+        usage = envelope.get("usage")
+        if isinstance(usage, dict) and isinstance(usage.get("output_tokens"), int):
+            stats["output_tokens"] = usage["output_tokens"]
+    return stats
 
 
 def run_claude_json(
@@ -311,7 +355,8 @@ def run_claude_json(
 
     The prompt carries untrusted text (the task and a ``--repo`` file tree), so the call gets no MCP servers
     at all: ``--strict-mcp-config`` with an empty config, run from a fresh temporary directory so no
-    project ``.mcp.json`` or settings from the user's current directory are picked up.
+    project ``.mcp.json`` or settings from the user's current directory are picked up. It also disables
+    slash commands/skills and session persistence, and ``effort`` pins ``--effort``.
     """
     with tempfile.TemporaryDirectory(prefix="elves-plan-") as workdir:
         mcp_config = Path(workdir) / "mcp-none.json"
@@ -325,6 +370,8 @@ def run_claude_json(
             "--strict-mcp-config",
             "--mcp-config",
             str(mcp_config),
+            "--disable-slash-commands",
+            "--no-session-persistence",
             "--output-format",
             "json",
             "--json-schema",
@@ -362,8 +409,13 @@ def plan_with_santa(
     runner: Runner | None = None,
     timeout_seconds: int = 600,
     effort: str | None = None,
+    on_attempt: Callable[[dict[str, Any]], None] | None = None,
+    require_handoff: bool = False,
 ) -> WorkshopPlan:
-    """Ask Santa for a plan; if it is invalid, ask once more with the problems listed."""
+    """Ask Santa for a plan; if it is invalid, ask once more with the problems listed.
+
+    ``on_attempt`` receives :func:`attempt_stats` for every planning call, accepted or rejected.
+    """
     if elves_count == "auto":
         names = "elf-1 through elf-K (Santa chooses K)"
     elif isinstance(elves_count, int) and not isinstance(elves_count, bool):
@@ -375,6 +427,8 @@ def plan_with_santa(
     prompt = base
     problems: list[str] = []
     for attempt in range(2):
+        started = time.monotonic()
+        raw = ""
         try:
             if runner is None:
                 raw = run_claude_json(prompt, schema, model, timeout_seconds, effort=effort)
@@ -382,12 +436,13 @@ def plan_with_santa(
                 raw = runner(prompt, schema, model, timeout_seconds)
             data = extract_structured_json(raw)
             plan = WorkshopPlan.model_validate(data)
-            problems = validate_plan(plan, elves_count, require_package_json=True)
+            problems = validate_plan(plan, elves_count, require_package_json=True, require_handoff=require_handoff)
         except (PlanningError, ValidationError) as exc:
             problems = [str(exc)[:500]]
-        else:
-            if not problems:
-                return plan
+        if on_attempt is not None:
+            on_attempt(attempt_stats(attempt + 1, raw, time.monotonic() - started, problems))
+        if not problems:
+            return plan
         prompt = (
             base
             + "\n\n# Your previous plan was rejected\n\nFix these problems and answer again:\n"

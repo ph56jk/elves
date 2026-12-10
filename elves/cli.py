@@ -97,6 +97,7 @@ def bridge(
     sandbox: str = typer.Option(..., "--sandbox", help="Sandbox id this agent controls."),
     cwd: str = typer.Option("/work", "--cwd", help="Working directory inside the sandbox."),
     env_file: Optional[Path] = typer.Option(None, "--env-file", help="Path of the .env file."),
+    team: str = typer.Option("", "--team", help="Comma-separated agent names that @mentions may use."),
 ) -> None:
     """Run the MCP stdio bridge for one agent (started by Claude Code, not by hand)."""
     from .archil_client import create_client, open_workshop_disk
@@ -116,7 +117,8 @@ def bridge(
         _fail_friendly(exc)
         return
     try:
-        run_bridge_stdio(BridgeCore(box, disk, job_id=job, agent=agent, cwd=cwd))
+        roster = [name for name in team.split(",") if name] or None
+        run_bridge_stdio(BridgeCore(box, disk, job_id=job, agent=agent, cwd=cwd, team=roster))
     except Exception as exc:
         _fail_friendly(exc)
 

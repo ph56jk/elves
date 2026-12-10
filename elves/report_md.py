@@ -14,6 +14,7 @@ from .report import (
     contained_brain_kinds,
     contained_notice_notes,
     normalize_qa_rounds,
+    planning_summary,
     public_text,
 )
 
@@ -116,6 +117,7 @@ def render_report_markdown(data: ReportData) -> str:
         ["Elves", elves],
         ["Sandboxes", summary.get("sandboxes_used", elves + 1)],
         ["Time", f"{duration:.0f}s" if duration else "-"],
+        ["Planning", planning_summary(summary) or "-"],
         ["Tests", tests_text],
         ["Merge conflicts", len(summary.get("merge_conflicts", []) or [])],
         ["Repair rounds", summary.get("heal_rounds", 0)],

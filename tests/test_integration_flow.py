@@ -35,7 +35,10 @@ def wiring(monkeypatch):
 
     monkeypatch.setattr(orchestrator, "run_brains_parallel", fake_brains)
 
-    def fake_heal(*, prompt, mcp_config, model, job_id, disk, cwd, timeout_seconds=600, cancel_event=None, **_kw):
+    def fake_heal(
+        *, prompt, mcp_config, model, job_id, disk, cwd, timeout_seconds=600, cancel_event=None, effort=None, **_kw
+    ):
+        state["effort"] = effort
         state["heals"] += 1
         state["healed"] = True
         state["prompts"].append((prompt, model, json.loads(mcp_config.read_text())))
@@ -50,6 +53,38 @@ def go(state, **kwargs):
     result = run_job(Settings(), TASK, elves=2, client=client, disk=disk, console=quiet(), verify_url=False,
                      keep_alive_minutes=0, mock=kwargs.pop("mock", False), **kwargs)
     return result, client, disk
+
+
+def test_planning_attempts_are_recorded_in_the_result(wiring, monkeypatch):
+    def fake_plan(task, tree, n, model, **kw):
+        kw["on_attempt"]({"attempt": 1, "seconds": 42.0, "output_tokens": 1500, "num_turns": 1, "problems": []})
+        assert kw["effort"] == "medium"  # ELVES_SANTA_EFFORT default reaches the planning call
+        return build_mock_plan(task, n)
+
+    monkeypatch.setattr(orchestrator, "plan_with_santa", fake_plan)
+    result, client, disk = go(wiring)
+    assert result.status == "done", result.error
+    assert result.plan_attempts == [{"attempt": 1, "seconds": 42.0, "output_tokens": 1500, "num_turns": 1,
+                                     "problems": []}]
+    summary = json.loads(disk.store[f"jobs/{result.job_id}/result/summary.json"])
+    assert summary["plan_attempts"][0]["output_tokens"] == 1500 and "plan_s" in summary["step_timings"]
+
+
+def test_commits_are_attributed_to_their_author_and_the_plan_lists_handoffs(wiring, monkeypatch):
+    def fake_handoff_plan(task, tree, n, model, **kw):
+        p = build_mock_plan(task, n)
+        p.tasks[1].depends_on = [p.tasks[0].id]
+        return p
+
+    monkeypatch.setattr(orchestrator, "plan_with_santa", fake_handoff_plan)
+    result, client, disk = go(wiring)
+    assert result.status == "done", result.error
+    logs = [c for box in client.created for c in box.commands if c.startswith("git log --format")]
+    elf2 = next(c for c in logs if "origin/elf-2" in c)
+    assert "--no-merges --author=elf-2@elves.local" in elf2  # elf-2 merged elf-1's branch; not its commits
+    chat = [json.loads(v) for k, v in disk.store.items() if "/chat/" in k]
+    plan_msg = next(m["message"] for m in chat if m["message"].startswith("Plan ready"))
+    assert "Handoffs: @elf-1 -> @elf-2" in plan_msg
 
 
 def test_clean_claude_run_builds_prompts_and_publishes_a_report(wiring):
@@ -83,6 +118,7 @@ def test_merge_conflict_is_repaired_by_santa(wiring):
     assert result.merge_conflicts == ["elf-2"] and result.heal_rounds == 1 and wiring["heals"] == 1
     prompt, model, cfg = wiring["prompts"][0]
     assert model == "opus" and "conflict" in prompt and "repair round 1 of 2" in prompt
+    assert wiring["effort"] == "medium"  # ELVES_SANTA_EFFORT default reaches the repair brain
     server = cfg["mcpServers"]["elves"]["args"]
     assert "santa" in server and "--sandbox" in server
     assert result.merged_branches == ["elf-1", "elf-2"]

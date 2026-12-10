@@ -109,7 +109,7 @@ def test_brain_specs_have_clean_env_and_pass_env_file_to_the_credential_consumer
 
     run = SimpleNamespace(
         job_id="job-env-test",
-        settings=SimpleNamespace(elves_model="sonnet"),
+        settings=SimpleNamespace(elves_model="sonnet", elves_elf_effort="medium"),
         elves={"elf-1": SimpleNamespace(id="sbx-1")},
     )
     specs = _elf_specs(

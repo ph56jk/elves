@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from elves.brain_runner import write_mcp_config
 from elves.bridge import BridgeCore, TOOL_NAMES, build_mcp_server, resolve_sandbox_path, truncate_output
 
 
@@ -196,6 +197,56 @@ def test_chat_say_and_read(core):
     after = core.chat_read(since_ms=ts_first)
     assert "hello" not in after and "second" in after
     assert core.chat_read(since_ms=ts_second) == "No new messages."
+
+
+def test_chat_read_waits_for_mentions_and_does_not_repeat_what_was_shown(core):
+    other = BridgeCore(core.sandbox, core.disk, job_id=core.job_id, agent="elf-2", cwd=core.cwd)
+    core.chat_say("note for nobody")
+    core.chat_say("@elf-2 store ready")
+    got = other.chat_read(wait_seconds=5, mentions_only=True)
+    assert "store ready" in got and "note for nobody" not in got
+    assert other.chat_read(wait_seconds=1, mentions_only=True) == "No new messages after waiting 1s."
+    assert "note for nobody" in other.chat_read()  # plain reads are unchanged
+
+
+def test_chat_read_wait_ignores_own_messages_and_is_capped(core, monkeypatch):
+    import elves.bridge as bridge_mod
+
+    naps = []
+    monkeypatch.setattr(bridge_mod.time, "sleep", lambda s: naps.append(s))
+    clock = iter(range(0, 10_000, 30))
+    monkeypatch.setattr(bridge_mod.time, "monotonic", lambda: next(clock))
+    core.chat_say("my own note")
+    assert core.chat_read(wait_seconds=600) == "No new messages after waiting 60s."
+    assert naps and all(n <= bridge_mod.CHAT_POLL_SECONDS for n in naps)
+
+
+def test_chat_say_rejects_unknown_teammates(core):
+    core.team = {"elf-1", "elf-2", "santa"}
+    assert "no teammate named @elf-7" in core.chat_say("@elf-7 hi")
+    assert core.chat_say("mail elf-1@elves.local, @elf-2 ok").startswith("Posted")  # e-mail tokens are not mentions
+    assert core.chat_say("@frontend is not an agent name").startswith("Posted")
+
+
+def test_chat_say_attach_commit_appends_only_a_pushed_head(core, monkeypatch):
+    heads = {"out": "abc1234\nabc1234\n"}
+    monkeypatch.setattr(core.sandbox, "exec", lambda command, **_: FakeResult(stdout=heads["out"]))
+    assert core.chat_say("@elf-2 store ready", attach_commit=True).endswith("[pushed elf-1@abc1234]")
+    heads["out"] = "def5678\nabc1234\n"
+    assert "is not pushed" in core.chat_say("@elf-2 v2 ready", attach_commit=True)
+    heads["out"] = ""
+    assert "not found" in core.chat_say("@elf-2 v3 ready", attach_commit=True)
+    texts = [json.loads(v)["message"] for k, v in core.disk.store.items() if "/chat/" in k]
+    assert texts == ["@elf-2 store ready [pushed elf-1@abc1234]"]  # refused messages are never posted
+
+
+def test_mcp_config_passes_the_team_roster(tmp_path):
+    cfg = write_mcp_config(
+        tmp_path, elves_bin="elves", job_id="j", agent="elf-1", sandbox_id="s", cwd="/work", env_file=None,
+        team=["elf-1", "elf-2", "santa"],
+    )
+    args = json.loads(cfg.read_text())["mcpServers"]["elves"]["args"]
+    assert args[args.index("--team") + 1] == "elf-1,elf-2,santa"
 
 
 def test_board_update(core):

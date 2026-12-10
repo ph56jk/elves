@@ -336,6 +336,7 @@ def build_mock_plan(task: str, elves_count: int = 2) -> WorkshopPlan:
             title="HTTP API and server",
             instructions="Implement the JSON API and static file serving from the contract, with node:test tests.",
             owns=["package.json", "server.js", "src/api.js", "tests/api.test.js"],
+            provides="the /api/items routes from CONTRACT.md, served by server.js" if elves_count >= 2 else "",
         )
     ]
     if elves_count >= 2:

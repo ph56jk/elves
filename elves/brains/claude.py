@@ -74,8 +74,9 @@ class ClaudeAdapter(BrainAdapter):
         env_file: str | None,
         model: str | None = None,
         effort: str | None = None,
+        team: list[str] | None = None,
     ) -> BrainInvocation:
-        args = bridge_args(job_id, agent, sandbox_id, sandbox_cwd, env_file)
+        args = bridge_args(job_id, agent, sandbox_id, sandbox_cwd, env_file, team=team)
         workdir.mkdir(parents=True, exist_ok=True)
         mcp_path = workdir / f"mcp-{agent}.json"
         mcp_path.write_text(json.dumps(mcp_server_config(elves_bin, args)), encoding="utf-8")
@@ -92,6 +93,7 @@ class ClaudeAdapter(BrainAdapter):
             "mcp__elves__*",
             "--model",
             model or self.default_model,
+            "--disable-slash-commands",
         ]
         if effort:
             command += ["--effort", effort]

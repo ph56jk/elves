@@ -70,9 +70,9 @@ Santa has two roles. Planning is a local structured-output Claude call with tool
 A run has six phases:
 
 1. **INIT** — create Santa's sandbox, write `task.md` and `meta.json`, and create or clone the bare git repository at `/workshop/repo.git` inside the job-isolated mount.
-2. **PLAN** — Santa returns validated JSON: a concrete `CONTRACT.md`, dependency-aware tasks (`depends_on`), disjoint owned paths, and install/test/start commands. With `--elves auto`, Santa picks the team size (`1–19` elves, bounded by Archil's 20-sandbox account limit minus 1 for Santa and `ELVES_MAX_BRAINS=8` concurrent laptop processes). `--mock` uses a deterministic plan instead.
+2. **PLAN** — Santa returns validated JSON: a concise `CONTRACT.md`, dependency-aware tasks (`depends_on`/`provides`), disjoint owned paths, and install/test/start commands. With `--elves auto`, Santa picks the team size (`1–19` elves, bounded by Archil's 20-sandbox account limit minus 1 for Santa and `ELVES_MAX_BRAINS=8` concurrent laptop processes). Every planning attempt's timing and token telemetry is recorded in `plan_attempts`. `--mock` uses a deterministic plan instead.
 3. **SPAWN** — create one labelled, TTL-limited sandbox per elf slot (`elf-1..elf-K`), cloning `/workshop/repo.git` into `/work`.
-4. **WORK** — the DAG scheduler (`TaskQueue`) dispatches dependency waves across available elf sandboxes (reusing sandboxes cleanly between waves and merging prerequisite wave branches before downstream `depends_on` tasks start), with stall/rate-limit/crash auto-failover across enabled brains when configured. Through MCP elves use `bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, and `board_update`.
+4. **WORK** — the DAG scheduler (`TaskQueue`) dispatches dependency waves across available elf sandboxes (reusing sandboxes cleanly between waves and merging prerequisite wave branches before downstream `depends_on` tasks start), with stall/rate-limit/crash auto-failover across enabled brains when configured. Through MCP elves use `bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, and `board_update` (with verified commit IDs via `attach_commit=true` and `chat_read(wait_seconds=..., mentions_only=true)`).
 5. **INTEGRATE** — Santa's sandbox merges completed branches, installs dependencies, and runs tests. Real mode allows at most two Santa repair rounds for conflicts or test failures.
 6. **SHOWTIME & QA** — start the app with `Sandbox.run`, expose its port, verify the HTTPS URL, optionally run an automated QA elf against the live public URL (up to 2 rounds with attributed `@elf-N` findings and Santa repair unless `--no-qa` is passed), upload self-contained HTML and Markdown reports (with multi-model table, QA findings, and any Contained Mode notice), mint a 7-day `disk.share()` link, and reconcile cleanup in `finally`.
 
@@ -140,7 +140,7 @@ cp .env.example .env
 uv run elves init
 ```
 
-`elves init` creates the shared `elves-workshop` disk, or verifies the existing disk when `ELVES_DISK_ID` is already set, and updates only that line in `.env`.
+`elves init` creates (or verifies) the shared `elves-workshop` disk and updates only the `ELVES_DISK_ID=` line in `.env`. Optional settings include `ARCHIL_REGION`, `ELVES_MODEL`, `ELVES_SANTA_MODEL`, `ELVES_SANTA_EFFORT` / `ELVES_ELF_EFFORT` (default `medium`; one of `low`, `medium`, `high`, `xhigh`, `max`, passed to `claude --effort`), `ELVES_MAX_BRAINS`, and `ELVES_STALL_TIMEOUT`.
 
 ### Configuration
 
@@ -238,6 +238,7 @@ Elves is a hackathon demonstration, not a production orchestrator.
 - `--mock` always uses the fixed tiny Node app plan; it demonstrates orchestration rather than solving arbitrary tasks.
 - File ownership is validated in the plan and emphasized in prompts, but it is not a per-file access-control mechanism inside a checkout.
 - An elf team is capped at `19` concurrent sandboxes (leaving `1` of Archil's default `20` account sandboxes for Santa); larger `depends_on` task DAGs reuse those sandboxes across waves.
+- Each planning call is recorded in `result/summary.json` (`plan_attempts`: seconds, output tokens, turns, rejections) and in the report's Planning entry, so a slow or repeated plan is visible.
 - Only `claude` (`isolated`) and `codex` (`contained`, requiring explicit `--allow-contained`) are enabled as brains; other local CLIs (`devin`, `pi`, `agy`, `opencode`, `hermes`) remain disabled due to containment or API-key/credit billing policies.
 - `--best-of` is not user-available yet, even though the underlying fork/scoring helper exists.
 - Santa has at most two repair rounds; difficult conflicts or failing tests still fail the job.

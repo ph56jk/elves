@@ -80,13 +80,14 @@ class DevinAdapter(BrainAdapter):
         env_file: str | None,
         model: str | None = None,
         effort: str | None = None,
+        team: list[str] | None = None,
     ) -> BrainInvocation:
         del effort  # Devin has no documented reasoning-effort flag.
         workdir.mkdir(parents=True, exist_ok=True)
         project_dir = Path(tempfile.mkdtemp(prefix=f"devin-project-{agent}-", dir=workdir))
         config_dir = project_dir / ".devin"
         config_dir.mkdir()
-        args = bridge_args(job_id, agent, sandbox_id, sandbox_cwd, env_file)
+        args = bridge_args(job_id, agent, sandbox_id, sandbox_cwd, env_file, team=team)
         (config_dir / "mcp_config.local.json").write_text(
             json.dumps(mcp_server_config(elves_bin, args)), encoding="utf-8"
         )

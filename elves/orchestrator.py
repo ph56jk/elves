@@ -535,6 +535,58 @@ def _git_commits(sandbox: Any, rev_range: str) -> list[str]:
     return [line.strip() for line in res.stdout.splitlines() if line.strip()] if res.exit_code == 0 else []
 
 
+def _team_lines(plan: WorkshopPlan, me: str) -> str:
+    """One line per elf for the elf prompt: role, owned files, what it hands over and whose code it runs."""
+    by_id = {task.id: task.agent for task in plan.tasks}
+    lines = []
+    for o in plan.tasks:
+        line = f"- {o.agent}{' (you)' if o.agent == me else ''}: {o.title}. Owns {', '.join(o.owns)}."
+        if o.provides.strip():
+            line += f" Hands over: {o.provides.strip().rstrip('.')}."
+        dep_agents = list(dict.fromkeys(by_id[dep] for dep in o.depends_on if dep in by_id))
+        if dep_agents:
+            line += f" Runs code from: {', '.join(dep_agents)}."
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _ownership_lines(plan: WorkshopPlan) -> str:
+    """Who owns what, for Santa's repair prompt (so it @mentions the real owner of a file it fixed)."""
+    return "\n".join(f"- {t.agent}: {', '.join(t.owns)}" for t in plan.tasks) + "\n- santa: CONTRACT.md"
+
+
+def _team_roster(plan: WorkshopPlan) -> list[str]:
+    """Every agent name a bridge may @mention in this job."""
+    return [*dict.fromkeys(t.agent for t in plan.tasks), "santa"]
+
+
+def _call_plan_with_santa(
+    task: str,
+    repo_tree: str,
+    elves_count: int | str,
+    model: str,
+    *,
+    effort: str | None = None,
+    on_attempt: Callable[[dict[str, Any]], None] | None = None,
+    require_handoff: bool = False,
+) -> WorkshopPlan:
+    """Call the current or a monkeypatched ``plan_with_santa`` safely."""
+    kwargs: dict[str, Any] = {}
+    try:
+        parameters = inspect.signature(plan_with_santa).parameters.values()
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters)
+        names = {p.name for p in parameters}
+    except (TypeError, ValueError):
+        has_var_kw, names = False, set()
+    if has_var_kw or "effort" in names:
+        kwargs["effort"] = effort
+    if has_var_kw or "on_attempt" in names:
+        kwargs["on_attempt"] = on_attempt
+    if has_var_kw or "require_handoff" in names:
+        kwargs["require_handoff"] = require_handoff
+    return plan_with_santa(task, repo_tree, elves_count, model, **kwargs)
+
+
 def _elf_specs(
     run: _Run,
     plan: WorkshopPlan,
@@ -563,11 +615,14 @@ def _elf_specs(
             continue
         cfg = write_mcp_config(
             Path(brain_dir), elves_bin=elves_bin, job_id=run.job_id, agent=t.agent, sandbox_id=sandbox_id,
-            cwd=WORK, env_file=str(env_file) if env_file else None,
+            cwd=WORK, env_file=str(env_file) if env_file else None, team=_team_roster(plan),
         )
         peers = "\n".join(
             f"- {o.agent}: {o.title} (owns: {', '.join(o.owns)})" for o in plan.tasks if o.agent != t.agent
         ) or "none"
+        by_id = {o.id: o for o in plan.tasks}
+        upstream = list(dict.fromkeys(by_id[dep].agent for dep in t.depends_on if dep in by_id and by_id[dep].agent != t.agent))
+        downstream = list(dict.fromkeys(o.agent for o in plan.tasks if t.id in o.depends_on and o.agent != t.agent))
         prompt = render_prompt(
             "elf_work.md",
             agent=t.agent,
@@ -579,6 +634,10 @@ def _elf_specs(
             owned_files="\n".join(f"- {o}" for o in t.owns),
             peers=peers,
             minutes=max(1, brain_timeout // 60),
+            team=_team_lines(plan, t.agent),
+            upstream=", ".join(upstream) or "none",
+            downstream=", ".join(downstream) or "none",
+            provides=t.provides.strip() or "nothing (no teammate runs your code)",
         )
         specs.append(
             BrainSpec(
@@ -649,6 +708,9 @@ def _build_task_spec(
     peers = "\n".join(
         f"- {o.agent}: {o.title} (owns: {', '.join(o.owns)})" for o in plan.tasks if o.agent != slot
     ) or "none"
+    by_id = {o.id: o for o in plan.tasks}
+    upstream = list(dict.fromkeys(by_id[dep].agent for dep in task_spec.depends_on if dep in by_id and by_id[dep].agent != slot))
+    downstream = list(dict.fromkeys(o.agent for o in plan.tasks if task_spec.id in o.depends_on and o.agent != slot))
     prompt = render_prompt(
         "elf_work.md",
         agent=slot,
@@ -660,6 +722,10 @@ def _build_task_spec(
         owned_files="\n".join(f"- {o}" for o in task_spec.owns),
         peers=peers,
         minutes=max(1, brain_timeout // 60),
+        team=_team_lines(plan, slot),
+        upstream=", ".join(upstream) or "none",
+        downstream=", ".join(downstream) or "none",
+        provides=task_spec.provides.strip() or "nothing (no teammate runs your code)",
     )
     adapter = _brain_adapter(brain_kind)
     model = getattr(run.settings, "elves_model", None) if brain_kind == "claude" else None
@@ -674,6 +740,7 @@ def _build_task_spec(
         env_file=str(env_file.resolve()) if env_file else None,
         model=model,
         effort=getattr(run.settings, "elves_elf_effort", None),
+        team=_team_roster(plan),
     )
     return (
         BrainSpec(
@@ -707,7 +774,10 @@ def _merge_intermediate_branches(
         branch_ref = f"origin/{branch}"
         if not _remote_branch_exists(run.santa, branch):
             raise OrchestratorError(f"{slot} did not push {branch_ref}; nothing to merge")
-        commits = _git_commits(run.santa, f"HEAD..{shlex.quote(branch_ref)}")
+        commits = _git_commits(
+            run.santa,
+            f"--no-merges --author={shlex.quote(slot + '@elves.local')} HEAD..{shlex.quote(branch_ref)}",
+        )
         if commits:
             existing = result.commits_by_agent.setdefault(slot, [])
             for commit in commits:
@@ -1007,7 +1077,7 @@ def _integrate(
         run.stage(f"Santa repair round {result.heal_rounds}/{MAX_HEAL_ROUNDS}: {kind}")
         cfg = write_mcp_config(
             Path(brain_dir), elves_bin=elves_bin, job_id=run.job_id, agent="santa", sandbox_id=santa.id,
-            cwd=WORK, env_file=str(env_file) if env_file else None,
+            cwd=WORK, env_file=str(env_file) if env_file else None, team=_team_roster(plan),
         )
         prompt = render_prompt(
             "santa_integrate.md",
@@ -1018,6 +1088,7 @@ def _integrate(
             contract=plan.contract,
             install_cmd=plan.integration.install,
             test_cmd=plan.integration.test,
+            ownership=_ownership_lines(plan),
         )
         post_chat(run.disk, run.job_id, "santa", f"Repair round {result.heal_rounds}: {kind}")
         brain = heal_with_santa(
@@ -1048,7 +1119,11 @@ def _integrate(
     _sh(santa, _fetch_until_pushed_cmd(fetch_branches), cwd=WORK, timeout=150, what="santa: fetch")
 
     for agent, branch_name, _task_id in items:
-        commits = _git_commits(santa, f"origin/{shlex.quote(main_branch)}..origin/{shlex.quote(branch_name)}")
+        commits = _git_commits(
+            santa,
+            f"--no-merges --author={shlex.quote(agent + '@elves.local')} "
+            f"origin/{shlex.quote(main_branch)}..origin/{shlex.quote(branch_name)}",
+        )
         existing = result.commits_by_agent.setdefault(agent, [])
         for commit in commits:
             if commit not in existing:
@@ -1295,6 +1370,7 @@ def _run_qa_loop(
                 sandbox_id=run.santa.id,
                 cwd=WORK,
                 env_file=str(env_file) if env_file else None,
+                team=_team_roster(plan),
             )
             prompt = render_prompt(
                 "santa_integrate.md",
@@ -1305,6 +1381,7 @@ def _run_qa_loop(
                 contract=plan.contract,
                 install_cmd=plan.integration.install,
                 test_cmd=plan.integration.test,
+                ownership=_ownership_lines(plan),
             )
             repair = heal_with_santa(
                 prompt=prompt,
@@ -1474,6 +1551,7 @@ def run_job(
             "duration_seconds": round(time.monotonic() - started, 1),
             "keep_alive_minutes": keep_alive_minutes,
             "elf_results": result.elf_results,
+            "plan_attempts": result.plan_attempts,
             "remaining_sandboxes": remaining_sandbox_ids,
             "team": dict(meta.team),
             "contained_brains": list(meta.contained_brains),
@@ -1547,13 +1625,28 @@ def run_job(
             run.stage("Planning (mock plan)")
             plan: WorkshopPlan = build_mock_plan(task, elves_count or 2)
         else:
-            run.stage(f"Santa is planning with Claude ({settings.elves_santa_model})")
-            plan = plan_with_santa(
+            santa_effort = getattr(settings, "elves_santa_effort", "medium")
+            run.stage(
+                f"Santa is planning with Claude ({settings.elves_santa_model}, effort {santa_effort})"
+            )
+
+            def record_attempt(stats: dict[str, Any]) -> None:
+                result.plan_attempts.append(stats)
+                tokens = stats.get("output_tokens")
+                run.stage(
+                    f"Plan attempt {stats['attempt']}: {stats['seconds']:.0f}s"
+                    + (f", {tokens} output tokens" if tokens is not None else "")
+                    + (" (rejected, asking again)" if stats["problems"] else "")
+                )
+
+            plan = _call_plan_with_santa(
                 task,
                 repo_tree,
                 planner_count,
                 settings.elves_santa_model,
-                effort=getattr(settings, "elves_santa_effort", None),
+                effort=santa_effort,
+                on_attempt=record_attempt,
+                require_handoff=True,
             )
 
         if elves_count is None:
@@ -1588,12 +1681,22 @@ def run_job(
             cwd=WORK,
             what="santa: commit CONTRACT.md",
         )
+        by_id = {t.id: t for t in plan.tasks}
+        handoffs = list(
+            dict.fromkeys(
+                f"@{by_id[dep].agent} -> @{t.agent}"
+                for t in plan.tasks
+                for dep in t.depends_on
+                if dep in by_id and by_id[dep].agent != t.agent
+            )
+        )
         post_chat(
             disk,
             job_id,
             "santa",
             "Plan ready: "
             + "; ".join(f"@{t.agent} takes '{t.title}'" for t in plan.tasks)
+            + (f". Handoffs: {', '.join(handoffs)}" if handoffs else "")
             + ". Read CONTRACT.md and own only your files.",
         )
         update_board(disk, job_id, "santa", "planning", "plan written")

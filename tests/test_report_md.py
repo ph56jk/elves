@@ -186,6 +186,13 @@ def test_table_cells_escape_pipes_backticks_and_newlines_and_keep_mentions_plain
             assert line.startswith("| ") and line.endswith(" |")
 
 
+def test_markdown_report_records_plan_duration():
+    summary = {"step_timings": {"plan_s": 61.0}, "plan_attempts": [{"attempt": 1, "seconds": 58.0, "problems": []}]}
+    md = render_report_markdown(data(summary=summary))
+    assert "| Planning | 61s; 1 attempt: 58s |" in md
+    assert "| Planning | - |" in render_report_markdown(data(summary={}))
+
+
 def test_app_url_row_is_present_only_for_http_urls():
     for url in (None, "", "javascript:alert(1)", "ftp://files.example"):
         summary = {"status": "done"}

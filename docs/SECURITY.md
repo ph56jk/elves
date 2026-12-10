@@ -82,7 +82,7 @@ Cleanup is best-effort at the application layer: deletion errors are logged, but
 ### 4. `.env` handling is narrow and permission-preserving
 
 - `.env` is excluded by the repository `.gitignore`.
-- `load_settings()` reads `ARCHIL_API_KEY`, `ARCHIL_REGION`, `ELVES_DISK_ID`, `ELVES_MODEL` and `ELVES_SANTA_MODEL` with `python-dotenv`; existing process environment variables win over file values.
+- `load_settings()` reads `ARCHIL_API_KEY`, `ARCHIL_REGION`, `ELVES_DISK_ID`, `ELVES_MODEL`, `ELVES_SANTA_MODEL`, `ELVES_SANTA_EFFORT` and `ELVES_ELF_EFFORT` with `python-dotenv`; existing process environment variables win over file values.
 - `Settings.__repr__`/`__str__` render the Archil key as `<set>` or `<unset>`, not as its value.
 - The token returned when Archil creates a disk is never stored by `create_workshop_disk()`.
 - `elves init` updates only the first line matching `ELVES_DISK_ID=`. `update_env_disk_id()` works byte-by-byte, preserves CRLF endings and unrelated lines, preserves the file mode, uses mode `0600` for a newly created file, writes a temporary sibling and atomically replaces the original with `os.replace()`.

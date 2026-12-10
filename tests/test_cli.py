@@ -34,6 +34,8 @@ def isolated_offline_environment(monkeypatch, tmp_path):
         "ELVES_DISK_ID",
         "ELVES_MODEL",
         "ELVES_SANTA_MODEL",
+        "ELVES_SANTA_EFFORT",
+        "ELVES_ELF_EFFORT",
         "FORCE_COLOR",
         "CLICOLOR_FORCE",
     ):

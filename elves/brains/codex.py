@@ -81,10 +81,11 @@ class CodexAdapter(BrainAdapter):
         env_file: str | None,
         model: str | None = None,
         effort: str | None = None,
+        team: list[str] | None = None,
     ) -> BrainInvocation:
         workdir.mkdir(parents=True, exist_ok=True)
         empty_dir = Path(tempfile.mkdtemp(prefix=f"codex-empty-{agent}-", dir=workdir))
-        args = bridge_args(job_id, agent, sandbox_id, sandbox_cwd, env_file)
+        args = bridge_args(job_id, agent, sandbox_id, sandbox_cwd, env_file, team=team)
         command = [
             "codex",
             "exec",

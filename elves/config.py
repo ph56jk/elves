@@ -18,14 +18,17 @@ class ConfigError(RuntimeError):
     """Raised when required configuration is missing."""
 
 
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")  # the choices of `claude --effort`
+
+
 class Settings(BaseModel):
     archil_api_key: str | None = None
     archil_region: str = "aws-us-east-1"
     elves_disk_id: str | None = None
     elves_model: str = "sonnet"
     elves_santa_model: str = "opus"
-    elves_santa_effort: str = "medium"
-    elves_elf_effort: str = "medium"
+    elves_santa_effort: str = "medium"  # `claude --effort` for Santa's planning and repair calls
+    elves_elf_effort: str = "medium"  # `claude --effort` for every elf brain
     elves_max_brains: int = 8
     elves_stall_timeout_seconds: int = 300
 
@@ -51,7 +54,7 @@ def _clean(value: str | None) -> str | None:
     return value or None
 
 
-_VALID_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
+_VALID_EFFORTS = set(EFFORT_LEVELS)
 
 
 def _clean_effort(value: str | None, var: str) -> str | None:
@@ -60,7 +63,7 @@ def _clean_effort(value: str | None, var: str) -> str | None:
         return None
     effort = value.lower()
     if effort not in _VALID_EFFORTS:
-        valid = ", ".join(sorted(_VALID_EFFORTS))
+        valid = ", ".join(EFFORT_LEVELS)
         raise ConfigError(f"{var} must be one of {valid}; got {value!r}.")
     return effort
 
