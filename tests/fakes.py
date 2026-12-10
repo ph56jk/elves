@@ -144,6 +144,8 @@ class ScriptedSandbox(FakeSandbox):
             return FakeResult(stdout="abc1234 feat: some work\n")
         if "urllib.request" in command:
             return FakeResult(stdout="200\n")
+        if "ELVES_DEPTH" in (kwargs.get("env") or {}):
+            return FakeResult(stdout="[]\n")
         return FakeResult(stdout="ok\n")
 
     def run(self, command, **kwargs):
