@@ -413,16 +413,25 @@ def _prepare_slot_for_branch(
     if not already_used and branch == slot:
         return
     box = run.elves[slot]
+    clear_conflict = ""
+    if branch.startswith(f"{slot}/"):
+        q_slot = shlex.quote(slot)
+        clear_conflict = (
+            f"git checkout -q --detach origin/{shlex.quote(main_branch)} "
+            f"&& (git branch -D {q_slot} >/dev/null 2>&1 || true) "
+            f"&& (git push -q origin --delete {q_slot} >/dev/null 2>&1 || true) && "
+        )
     if expected_main_sha:
         sync = (
-            f"for i in $(seq 1 30); do git fetch -q origin && "
+            f"for i in $(seq 1 30); do git fetch -q --prune origin && "
             f"git merge-base --is-ancestor {shlex.quote(expected_main_sha)} origin/{shlex.quote(main_branch)} "
             f">/dev/null 2>&1 && exit 0; sleep 1; done; exit 1"
         )
         _sh(box, sync, cwd=WORK, timeout=90, what=f"{slot}: wait for wave merge")
     _sh(
         box,
-        f"git fetch -q origin && git checkout -q -B {shlex.quote(branch)} origin/{shlex.quote(main_branch)} "
+        f"{clear_conflict}git fetch -q --prune origin "
+        f"&& git checkout -q -B {shlex.quote(branch)} origin/{shlex.quote(main_branch)} "
         "&& git clean -fd",
         cwd=WORK,
         timeout=120,
@@ -765,7 +774,7 @@ def _execute_task_waves(
         if any(brain.cancelled for brain in brain_results.values()):
             raise KeyboardInterrupt()
 
-        _sh(run.santa, "git fetch -q origin", cwd=WORK, what="santa: fetch elf branches")
+        _sh(run.santa, "git fetch -q --prune origin", cwd=WORK, what="santa: fetch elf branches")
         wave_completed: list[tuple[str, str, str]] = []
         final_failures: list[str] = []
         for item in assignments:
@@ -908,7 +917,7 @@ def _integrate(
         if not brain.ok:
             raise OrchestratorError(f"Santa's repair round {result.heal_rounds} failed: {brain.error}")
 
-    _sh(santa, "git fetch -q origin", cwd=WORK, what="santa: fetch")
+    _sh(santa, "git fetch -q --prune origin", cwd=WORK, what="santa: fetch")
     items = completed_branches if completed_branches is not None else [(t.agent, t.agent, t.id) for t in plan.tasks]
     premerged = set(premerged_branches or ())
     for agent, branch_name, _task_id in items:

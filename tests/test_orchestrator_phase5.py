@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from rich.console import Console
@@ -212,3 +214,47 @@ def test_contained_empty_dir_check_records_clean_and_dirty_runs(monkeypatch):
         for k, v in disk_dirty.store.items()
         if "/chat/" in k
     )
+
+
+def test_prepare_slot_for_branch_clears_git_df_ref_conflict(tmp_path):
+    bare = tmp_path / "repo.git"
+    seed = tmp_path / "seed"
+    work = tmp_path / "work"
+
+    def git(*args, cwd):
+        return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)
+
+    git("init", "--bare", "-b", "main", str(bare), cwd=tmp_path)
+    git("clone", "-q", str(bare), str(seed), cwd=tmp_path)
+    git("config", "user.name", "santa", cwd=seed)
+    git("config", "user.email", "santa@elves.local", cwd=seed)
+    (seed / "README.md").write_text("seed\n", encoding="utf-8")
+    git("add", "README.md", cwd=seed)
+    git("commit", "-q", "-m", "init", cwd=seed)
+    git("push", "-q", "origin", "main", cwd=seed)
+
+    git("clone", "-q", str(bare), str(work), cwd=tmp_path)
+    git("config", "user.name", "elf-1", cwd=work)
+    git("config", "user.email", "elf-1@elves.local", cwd=work)
+    git("checkout", "-q", "-b", "elf-1", cwd=work)
+    (work / "stale.txt").write_text("stale\n", encoding="utf-8")
+    git("add", "stale.txt", cwd=work)
+    git("commit", "-q", "-m", "stale", cwd=work)
+    git("push", "-q", "origin", "elf-1", cwd=work)
+
+    class LocalGitSandbox:
+        def exec(self, command, cwd=None, **kwargs):
+            del kwargs
+            real_cwd = work if cwd == orchestrator.WORK else tmp_path
+            proc = subprocess.run(["bash", "-lc", command], cwd=real_cwd, capture_output=True, text=True)
+            return SimpleNamespace(exit_code=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
+
+    fake_run = SimpleNamespace(elves={"elf-1": LocalGitSandbox()})
+    orchestrator._prepare_slot_for_branch(fake_run, "elf-1", "elf-1/core-lib", "main", already_used=False)
+
+    head = git("rev-parse", "--abbrev-ref", "HEAD", cwd=work).stdout.strip()
+    assert head == "elf-1/core-lib"
+    (work / "core.js").write_text("module.exports = {};\n", encoding="utf-8")
+    git("add", "core.js", cwd=work)
+    git("commit", "-q", "-m", "feat: core lib", cwd=work)
+    git("push", "-q", "origin", "elf-1/core-lib", cwd=work)
