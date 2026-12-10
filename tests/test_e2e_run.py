@@ -127,7 +127,7 @@ def test_commits_are_attributed_and_the_bundle_lands_on_the_disk(story):
     assert [c.split(" ", 1)[1] for c in by_agent["elf-2"]] == ["feat: http api server"]
     santa = [c.split(" ", 1)[1] for c in by_agent["santa"]]
     assert "Merge elf-3/ui (ui)" in santa and not any(s.startswith("feat:") for s in santa)
-    bundle = story.world.disk.text(f"jobs/{story.job_id}/result/repo.bundle")
+    bundle = story.world.disk.text(f"jobs/{story.job_id}/export/repo.bundle")
     assert story.result.bundle_key and "refs/heads/main" in bundle and "refs/remotes/origin/elf-2/api" in bundle
 
 

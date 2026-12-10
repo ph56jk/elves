@@ -230,7 +230,7 @@ def test_santa_keeps_the_merge_commits_of_earlier_waves(monkeypatch):
 
     class SantaBox(ScriptedSandbox):
         def exec(self, command, **kwargs):
-            if command == "git log --format='%h %s' HEAD~1..HEAD":
+            if command == "git log --format='%h %s' --committer=santa HEAD~1..HEAD":
                 self.commands.append(command)
                 return FakeResult(stdout=next(premerges) + "\n")
             if command.startswith("git log --format='%h %s' --committer=santa"):

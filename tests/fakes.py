@@ -1258,8 +1258,9 @@ class FakeGit:
         wt = self.wt()
         if wt is None:
             return 128
-        a = [x for x in a if x not in ("-q", "--quiet")]
-        if wt.unmerged or wt.merge_head:
+        force = "-f" in a or "--force" in a
+        a = [x for x in a if x not in ("-q", "--quiet", "-f", "--force")]
+        if not force and (wt.unmerged or wt.merge_head):
             self.err("error: you need to resolve your current index first\n")
             return 1
         if a[:1] in (["-b"], ["-B"]):
@@ -1276,7 +1277,10 @@ class FakeGit:
                 return 128
             if not self.set_branch(wt, name, wt.branches.get(name, sha)):
                 return 128
-            self.switch(wt, sha)
+            if force:
+                self.reset_hard(wt, sha)
+            else:
+                self.switch(wt, sha)
             wt.branches[name], wt.branch, wt.detached = sha, name, None
             return 0
         if a[:1] == ["--detach"]:
@@ -1375,6 +1379,24 @@ class FakeGit:
             repo.refs[dst] = sha
             wt.remote_refs[dst] = sha
         return 0
+
+    def git_rebase(self, a: list[str]) -> int:
+        wt = self.wt()
+        if wt is None:
+            return 128
+        if "--abort" in a:
+            self.err("fatal: No rebase in progress?\n")
+            return 128
+        return self.unsupported()
+
+    def git_cherry_pick(self, a: list[str]) -> int:
+        wt = self.wt()
+        if wt is None:
+            return 128
+        if "--abort" in a:
+            self.err("error: no cherry-pick or revert in progress\n")
+            return 128
+        return self.unsupported()
 
     def git_merge(self, a: list[str]) -> int:
         wt = self.wt()
@@ -3218,6 +3240,13 @@ class E2EHarness:
         self.scenario = scenario or WishListScenario(**scenario_kwargs)
         self.claude = FakeClaude(self.world, self.scenario).install(monkeypatch)
         monkeypatch.setattr(urllib.request, "urlopen", self.world.urlopen)
+        world = self.world
+
+        class _FakeOpener:
+            def open(self, url, data=None, timeout=None):
+                return world.urlopen(url, data=data, timeout=timeout)
+
+        monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: _FakeOpener())
         # Secrets in the user's shell must never reach a brain: FakeClaude flags any that do.
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-e2e-must-not-leak-00000000")
         monkeypatch.setenv("ARCHIL_API_KEY", "key-e2e-must-not-leak-00000000")

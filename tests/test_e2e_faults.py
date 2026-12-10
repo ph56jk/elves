@@ -27,8 +27,8 @@ def test_a_crashed_elf_is_retried_from_its_checkout(monkeypatch):
     assert summary["merged_branches"] == ["elf-1/store", "elf-3/ui", "elf-2/api-r2"]
     elf2 = summary["elf_results"]["elf-2"]
     assert elf2["attempts"] == 2 and elf2["ok"] is True
-    assert _chat_has(h, "santa", "@elf-2 switched from claude to claude for api: exit code 139")
-    # The retry saw the crashed attempt's README edit and did not append its section twice.
+    assert _chat_has(h, "santa", "@elf-2 failed api on claude: exit code 139")
+    # The retry reset cleanly from main, discarding half-written leftovers without duplicating the README section.
     assert h.main_tree()["README.md"].count("## API") == 1
     assert "half-written" not in h.main_tree()["src/api.js"]
     retry = h.elf_sessions("elf-2")[-1]
@@ -39,7 +39,7 @@ def test_an_elf_that_crashes_twice_fails_the_job_cleanly(monkeypatch):
     h = E2EHarness(monkeypatch, faults={("elf-2", 1): "crash", ("elf-2", 2): "crash"})
     h.run()
     summary = h.assert_clean_exit("failed")
-    assert "elves failed: elf-2: exit code 139" in summary["error"]
+    assert "elves failed: elf-2 (api): exit code 139" in summary["error"]
     assert h.board()["elf-2"]["status"] == "failed"
     assert "failed" in h.report_html()
     assert "Job " in h.console_text() and "failed" in h.console_text()

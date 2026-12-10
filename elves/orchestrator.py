@@ -1243,7 +1243,7 @@ def _merge_intermediate_branches(
         )
         if clean.exit_code != 0 or ancestor.exit_code != 0:
             raise OrchestratorError(f"merge of {branch} did not leave a clean ancestry-verified main branch")
-        merge_commits = _git_commits(run.santa, "HEAD~1..HEAD")
+        merge_commits = _git_commits(run.santa, "--committer=santa HEAD~1..HEAD")
         if merge_commits:
             santa_commits = result.commits_by_agent.setdefault("santa", [])
             for commit in merge_commits:
