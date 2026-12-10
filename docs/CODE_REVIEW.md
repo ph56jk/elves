@@ -1,8 +1,25 @@
 # Elves code review
 
-Read-only review of `elves/` (including `elves/prompts/`) and `tests/`. No source or test files were changed.
+> **Historical snapshot.** This review was written at commit `a82712b`, before the hardening fixes. Every "Where:" line number refers to that commit, not to the current code. The findings below are kept as written; their current status is in the table that follows and in [SECURITY.md](SECURITY.md#known-limitations-and-hardening-roadmap).
 
-Verification while reviewing: the offline suite passes (`80 passed, 1 skipped`). The requested `tests/test_security_audit.py` target does not exist in this worktree, so running that exact target exits with pytest's "file or directory not found" error. That missing file is itself one of the test gaps below.
+## Status at a glance (re-checked on 2026-12-10)
+
+| Finding | Status | Evidence in the current code |
+|---|---|---|
+| P0-1 whole-disk read-write mount | Open | `archil_client.create_elf_sandbox()` still mounts the whole disk at `/workshop` |
+| P0-2 shell injection via task id | Fixed | slug ids in `santa.validate_plan()`; `shlex.quote()` merge message and ref in `orchestrator._integrate()` |
+| P0-3 secrets inherited by brains | Fixed | allowlist `brain_runner.clean_claude_env()`; `config.load_settings()` no longer mutates `os.environ` |
+| P0-4 `--repo` credentials | Fixed | `orchestrator.run_job()` rewrites `origin` without userinfo; `redact_secrets()` always applies `redact_url_userinfo()` |
+| P0-5 public report redaction | Fixed | `report.public_text()` on every free-text field; URLs rendered as inert text |
+| P0-6 cleanup reconciliation and delete retries | Fixed | `archil_client.safe_delete_sandbox()` retries; `cleanup_job_sandboxes()` runs in the orchestrator's `finally` |
+| P1-1 missing elf branch counted as merged | Fixed | `rev-parse --verify` before each merge; conflict repair only with `MERGE_HEAD` or unmerged files |
+| P1-2 integration branch and dirty tree | **Partially fixed** | clean-tree and ancestry checks after each merge; no branch check and no clean-tree check after test repair rounds |
+| P1-3 to P1-9, P1-11, P1-12 | Open | see SECURITY.md "Open P1 and P2 leftovers" |
+| P1-10 `package.json` ownership | Fixed | `santa.validate_plan()`; real planning passes `require_package_json=True` |
+| P2-1 to P2-4, P2-6, P2-7 | Open | P2-4: `_safe_link` now never emits links, but report data is still not type-validated |
+| P2-5 raw exception text | Partially fixed | CLI errors go through `errors.format_friendly_error()`; three orchestrator warnings still print raw exception text |
+
+Original verification note: the review was read-only, and at the time the offline suite passed (`80 passed, 1 skipped`) and `tests/test_security_audit.py` did not exist. Both have since changed: the file exists, and the suite collects about 480 tests.
 
 ## P0 — could lose data, leak a secret, leak a paid sandbox, or break the demo
 
@@ -321,7 +338,7 @@ The rewrite preserves bytes and permissions well, but `.env.tmp` is predictable,
 
 **Where:** `elves/report.py:131-254`
 
-The normal string paths are consistently escaped and `_safe_link` rejects `javascript:` URLs; no direct HTML injection was found in the intended data model. However `summary` is an unvalidated dictionary. A corrupt or malicious shared object can make `{v:.0f}` or timestamp rendering raise and prevent report generation. Validate/coerce report data and render unknown values defensively.
+The normal string paths are consistently escaped and `_safe_link` rejects `javascript:` URLs (current code: `_safe_link` renders every URL as inert text and emits no links); no direct HTML injection was found in the intended data model. However `summary` is an unvalidated dictionary. A corrupt or malicious shared object can make `{v:.0f}` or timestamp rendering raise and prevent report generation. Validate/coerce report data and render unknown values defensively.
 
 ### P2-5. Generic exception paths can still expose sensitive details
 
@@ -343,22 +360,22 @@ Corrupt metadata, board, chat, and log objects are silently skipped. That is rea
 
 ## Test gaps
 
-The current suite is broad and useful, but it does not cover the highest-risk behaviors above:
+At the time of the review the suite was broad and useful, but it did not cover the highest-risk behaviors above. The status after each gap was added on 2026-12-10.
 
-1. `tests/test_security_audit.py` is absent entirely, so the required security-audit target cannot run.
-2. No test injects shell metacharacters into `TaskSpec.id`, branch names, agent names, repository URLs, or integration commands.
-3. Existing Ctrl+C coverage starts only during WORK (`tests/test_orchestrator_and_watch.py:224-233`). There is no SIGINT during Santa creation, during parallel sandbox creation, or between create-response and tracking.
-4. No fake simulates "create succeeded remotely but response failed", deletion 409/transient failure, or label-based reconciliation.
-5. Chat tests prove monotonicity only inside one process (`tests/test_models_and_workshop.py:62-65`, `tests/test_bridge.py:151-165`); there is no same-millisecond multi-writer or overwrite/missed-message test.
-6. There is no concurrent append/interleaving test for bridge audit events plus brain-stream events.
-7. No test asserts that `ARCHIL_API_KEY` and unrelated environment secrets are absent from Claude/mock environments.
-8. Redaction tests cover only the four current token shapes (`tests/test_models_and_workshop.py:124-130`), not URL userinfo, OpenAI/AWS/Slack tokens, private keys, or secrets appearing in reports.
-9. Brain-runner tests do not cover invalid UTF-8, very long lines, output floods, reader-thread failure, process grandchildren holding stdout open, or process-group termination.
-10. No test covers `--repo` at all: neither a `master` default branch nor an empty repository nor credential-bearing URLs.
-11. Merge tests cover real conflicts, but not missing elf branches, failed pushes, wrong current branch after repair, dirty worktrees, or missing merge ancestry.
-12. There is no test that exactly one elf owns `package.json`, despite the prompt claiming the check exists.
-13. Report tests cover escaping basics, but not redaction of secrets in chat/errors/contracts or malformed shared-state types.
-14. There are no resource-limit tests for huge command output, huge files, excessive bridge timeouts, or large `write_file` payloads.
+1. `tests/test_security_audit.py` is absent entirely, so the required security-audit target cannot run. **Status: covered** (the file now exists).
+2. No test injects shell metacharacters into `TaskSpec.id`, branch names, agent names, repository URLs, or integration commands. **Status: covered** for task ids, merge refs and integration commands (`tests/test_fix_santa_validation.py`, `tests/test_fix_orchestrator.py`).
+3. Existing Ctrl+C coverage starts only during WORK (`tests/test_orchestrator_and_watch.py:224-233`). There is no SIGINT during Santa creation, during parallel sandbox creation, or between create-response and tracking. **Status: partly covered.** Label reconciliation of untracked sandboxes is tested, but there is still no interrupt-during-create test.
+4. No fake simulates "create succeeded remotely but response failed", deletion 409/transient failure, or label-based reconciliation. **Status: covered** (`tests/test_fix_orchestrator.py`: reconciliation of orphaned sandboxes and delete retries).
+5. Chat tests prove monotonicity only inside one process (`tests/test_models_and_workshop.py:62-65`, `tests/test_bridge.py:151-165`); there is no same-millisecond multi-writer or overwrite/missed-message test. **Status: open** (P1-4 is open).
+6. There is no concurrent append/interleaving test for bridge audit events plus brain-stream events. **Status: open** (P1-5 is open).
+7. No test asserts that `ARCHIL_API_KEY` and unrelated environment secrets are absent from Claude/mock environments. **Status: covered** (`tests/test_fix_env_allowlist.py`).
+8. Redaction tests cover only the four current token shapes (`tests/test_models_and_workshop.py:124-130`), not URL userinfo, OpenAI/AWS/Slack tokens, private keys, or secrets appearing in reports. **Status: partly covered.** URL userinfo and report redaction are tested; other token families are still not recognized.
+9. Brain-runner tests do not cover invalid UTF-8, very long lines, output floods, reader-thread failure, process grandchildren holding stdout open, or process-group termination. **Status: partly covered** (an `xfail` test documents the invalid UTF-8 case).
+10. No test covers `--repo` at all: neither a `master` default branch nor an empty repository nor credential-bearing URLs. **Status: partly covered** (scrubbing of credential-bearing URLs is tested).
+11. Merge tests cover real conflicts, but not missing elf branches, failed pushes, wrong current branch after repair, dirty worktrees, or missing merge ancestry. **Status: partly covered** (missing elf branches are tested; wrong branch after a repair is not).
+12. There is no test that exactly one elf owns `package.json`, despite the prompt claiming the check exists. **Status: covered** (`tests/test_fix_santa_validation.py`).
+13. Report tests cover escaping basics, but not redaction of secrets in chat/errors/contracts or malformed shared-state types. **Status: partly covered** (redaction is tested; malformed types are not).
+14. There are no resource-limit tests for huge command output, huge files, excessive bridge timeouts, or large `write_file` payloads. **Status: open.**
 
 ## Top 5 fixes before the demo
 
