@@ -13,7 +13,6 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, is_dataclass
 from pathlib import Path
 from typing import Any
@@ -370,6 +369,11 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
         finally:
             lines.put(None)
 
+    if cancel_event is not None and cancel_event.is_set():
+        result.cancelled = True
+        result.error = "cancelled"
+        return result
+
     # Start the brain right before `try`: a Ctrl+C landing between the two would orphan the process.
     proc = subprocess.Popen(
         spec.command,
@@ -414,7 +418,7 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
                     _stop(proc)
                     break
             try:
-                line = lines.get(timeout=0.5)
+                line = lines.get(timeout=0.1)
             except queue.Empty:
                 continue
             if line is None:
@@ -483,6 +487,94 @@ def run_brain(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
     return result
 
 
+def _drain_threads(threads: list[threading.Thread]) -> None:
+    """Wait for every started worker thread to exit, ignoring secondary Ctrl+C until cleanup is safe."""
+    for thread in threads:
+        started_ev = getattr(thread, "_started", None)
+        deadline = time.monotonic() + 0.05
+        while started_ev is not None and not started_ev.is_set() and time.monotonic() < deadline:
+            try:
+                started_ev.wait(timeout=max(0.001, deadline - time.monotonic()))
+            except KeyboardInterrupt:
+                pass
+        while thread.is_alive():
+            try:
+                thread.join(timeout=0.1)
+            except KeyboardInterrupt:
+                pass
+
+
+def run_cancel_safe(
+    items: list[Any],
+    worker_fn: Callable[[Any], None],
+    cancel_event: threading.Event,
+    *,
+    max_concurrent: int | None = None,
+    name_fn: Callable[[Any], str] | None = None,
+    on_cancel: Callable[[], None] | None = None,
+) -> None:
+    """Run ``worker_fn(item)`` concurrently while ensuring every started thread is joined before cancellation unwinds."""
+    if not items:
+        return
+    workers = len(items) if max_concurrent is None else max(1, min(len(items), max_concurrent))
+    sem = threading.Semaphore(workers)
+    start_gate = threading.Event()
+    threads: list[threading.Thread] = []
+    started_threads: list[threading.Thread] = []
+
+    def runner(item: Any) -> None:
+        while not start_gate.wait(timeout=0.05):
+            if cancel_event.is_set():
+                return
+        if cancel_event.is_set():
+            return
+        acquired = False
+        while not cancel_event.is_set():
+            if sem.acquire(timeout=0.05):
+                acquired = True
+                break
+        if not acquired or cancel_event.is_set():
+            if acquired:
+                sem.release()
+            return
+        try:
+            worker_fn(item)
+        finally:
+            sem.release()
+
+    for idx, item in enumerate(items):
+        threads.append(
+            threading.Thread(
+                target=runner,
+                args=(item,),
+                name=name_fn(item) if name_fn is not None else f"elves-worker-{idx}",
+            )
+        )
+
+    try:
+        for thread in threads:
+            if cancel_event.is_set():
+                break
+            started_threads.append(thread)
+            thread.start()
+        start_gate.set()
+        for thread in started_threads:
+            while thread.is_alive():
+                thread.join(timeout=0.1)
+    except BaseException:
+        cancel_event.set()
+        start_gate.set()
+        try:
+            if on_cancel is not None:
+                try:
+                    on_cancel()
+                except KeyboardInterrupt:
+                    pass
+        finally:
+            _drain_threads(started_threads)
+        raise
+
+
 def run_brains_parallel(
     specs: list[BrainSpec],
     disk: Any,
@@ -495,17 +587,21 @@ def run_brains_parallel(
         return {}
     cancel_event = cancel_event or threading.Event()
     out: dict[str, BrainRunResult] = {}
-    workers = len(specs) if max_concurrent is None else max(1, min(len(specs), max_concurrent))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {spec.agent: pool.submit(run_brain, spec, disk, job_id, cancel_event) for spec in specs}
+    out_lock = threading.Lock()
+
+    def run_one(spec: BrainSpec) -> None:
         try:
-            for agent, fut in futures.items():
-                try:
-                    out[agent] = fut.result()
-                except Exception as exc:  # never lose the other results
-                    out[agent] = BrainRunResult(agent=agent, exit_code=-1, error=f"{type(exc).__name__}: {exc}")
-        except BaseException:
-            # Ctrl+C or SIGTERM: tell every brain to stop *before* the pool waits for them on exit.
-            cancel_event.set()
-            raise
+            res = run_brain(spec, disk, job_id, cancel_event)
+        except Exception as exc:  # never lose the other results
+            res = BrainRunResult(agent=spec.agent, exit_code=-1, error=f"{type(exc).__name__}: {exc}")
+        with out_lock:
+            out[spec.agent] = res
+
+    run_cancel_safe(
+        specs,
+        run_one,
+        cancel_event,
+        max_concurrent=max_concurrent,
+        name_fn=lambda spec: f"elves-brain-{spec.agent}",
+    )
     return out

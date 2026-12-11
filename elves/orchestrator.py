@@ -49,6 +49,7 @@ from .brain_runner import (
     claude_login_method,
     clean_claude_env,
     run_brains_parallel,
+    run_cancel_safe,
     write_mcp_config,
 )
 from .brains import get_adapter, parse_team_spec
@@ -902,6 +903,35 @@ def _sweep_unreported_forks(run: _Run) -> None:
         )
 
 
+def _run_parallel_setup(
+    slots: list[str],
+    setup_fn: Callable[[str], None],
+    cancel_event: threading.Event,
+    *,
+    name_prefix: str,
+    on_cancel: Callable[[], None],
+) -> list[str]:
+    """Run ``setup_fn(slot)`` concurrently with cancel-safe thread draining; returns error strings."""
+    errors: list[str] = []
+    errors_lock = threading.Lock()
+
+    def wrapped(slot: str) -> None:
+        try:
+            setup_fn(slot)
+        except Exception as exc:
+            with errors_lock:
+                errors.append(f"{type(exc).__name__}: {exc}")
+
+    run_cancel_safe(
+        slots,
+        wrapped,
+        cancel_event,
+        name_fn=lambda slot: f"{name_prefix}-{slot}",
+        on_cancel=on_cancel,
+    )
+    return errors
+
+
 def _spawn_elves_via_fork(
     run: _Run,
     slot_names: list[str],
@@ -917,21 +947,15 @@ def _spawn_elves_via_fork(
     started = time.monotonic()
     run.santa.stop(wait=True)  # if this raises, Santa was never stopped and the caller can fall back
     try:
-        with ThreadPoolExecutor(max_workers=len(slot_names)) as pool:
-            futures = [pool.submit(_fork_one_elf, run, slot, elf_ttl) for slot in slot_names]
-            errors: list[str] = []
-            try:
-                for fut in futures:
-                    try:
-                        fut.result()
-                    except Exception as exc:
-                        errors.append(f"{type(exc).__name__}: {exc}")
-            except BaseException:
-                run.cancel.set()
-                run.console.print(
-                    f"[{WARN_STYLE}]Stopping: waiting for the forked elf sandboxes to finish so they can be deleted...[/]"
-                )
-                raise
+        errors = _run_parallel_setup(
+            slot_names,
+            lambda slot: _fork_one_elf(run, slot, elf_ttl),
+            run.cancel,
+            name_prefix="elves-fork",
+            on_cancel=lambda: run.console.print(
+                f"[{WARN_STYLE}]Stopping: waiting for the forked elf sandboxes to finish so they can be deleted...[/]"
+            ),
+        )
         if errors:
             raise OrchestratorError("fork spawn failed: " + " | ".join(errors))
     finally:
@@ -2582,22 +2606,16 @@ def run_job(
         if not spawned_via_fork:
             result.spawn_mode = "create"
             run.stage(f"Spawning {len(slot_names)} elf sandbox(es) in parallel")
-            with ThreadPoolExecutor(max_workers=len(slot_names)) as pool:
-                futures = [pool.submit(_make_elf, run, slot, main_branch, repo, elf_ttl) for slot in slot_names]
-                errors: list[str] = []
-                try:
-                    for fut in futures:
-                        try:
-                            fut.result()
-                        except Exception as exc:
-                            errors.append(f"{type(exc).__name__}: {exc}")
-                except BaseException:
-                    run.cancel.set()  # Ctrl+C: _make_elf stops between its setup steps
-                    console.print(
-                        f"[{WARN_STYLE}]Stopping: waiting for the elf sandboxes being set up right now, so they can be "
-                        "deleted...[/]"
-                    )
-                    raise
+            errors = _run_parallel_setup(
+                slot_names,
+                lambda slot: _make_elf(run, slot, main_branch, repo, elf_ttl),
+                run.cancel,
+                name_prefix="elves-create",
+                on_cancel=lambda: console.print(
+                    f"[{WARN_STYLE}]Stopping: waiting for the elf sandboxes being set up right now, so they can be "
+                    "deleted...[/]"
+                ),
+            )
             if errors:
                 raise OrchestratorError("could not set up elves: " + " | ".join(errors))
         lap("spawn_s")

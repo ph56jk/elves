@@ -9,6 +9,7 @@ import os
 import stat
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,7 @@ import pytest
 
 from elves import archil_client, brain_runner
 from elves.archil_client import exec_with_retry
-from elves.brain_runner import BrainSpec, clean_claude_env, claude_login_method, run_brain, run_brains_parallel
+from elves.brain_runner import BrainRunResult, BrainSpec, clean_claude_env, claude_login_method, run_brain, run_brains_parallel
 from elves.bridge import BridgeCore, resolve_sandbox_path
 from elves.config import update_env_disk_id
 
@@ -267,6 +268,78 @@ def test_run_brains_parallel_honors_max_concurrent(tmp_path):
     assert len(results) == 4
     assert all(result.ok for result in results.values())
     assert elapsed >= 0.9
+
+
+def test_run_brains_parallel_joins_thread_interrupted_during_start(monkeypatch, tmp_path):
+    cancel_event = threading.Event()
+    started_names: list[str] = []
+    elf3_thread: threading.Thread | None = None
+    orig_start = threading.Thread.start
+
+    def flaky_start(self: threading.Thread) -> None:
+        nonlocal elf3_thread
+        if self.name == "elves-brain-elf-3":
+            elf3_thread = self
+            orig_start(self)
+            raise KeyboardInterrupt()
+        orig_start(self)
+
+    def fake_run_brain(spec: BrainSpec, disk, job_id: str, cancel: threading.Event | None = None) -> BrainRunResult:
+        started_names.append(spec.agent)
+        return BrainRunResult(agent=spec.agent, exit_code=0, cancelled=bool(cancel and cancel.is_set()))
+
+    monkeypatch.setattr(threading.Thread, "start", flaky_start)
+    monkeypatch.setattr(brain_runner, "run_brain", fake_run_brain)
+
+    specs = [
+        BrainSpec(agent=f"elf-{i}", command=[sys.executable, "-c", "pass"], cwd=str(tmp_path), env={})
+        for i in (1, 2, 3)
+    ]
+    with pytest.raises(KeyboardInterrupt):
+        run_brains_parallel(specs, MemDisk(), "j-start-interrupt", cancel_event=cancel_event)
+
+    assert cancel_event.is_set()
+    assert elf3_thread is not None and not elf3_thread.is_alive()
+    assert started_names == []
+
+
+def test_run_brains_parallel_drains_running_brain_before_cleanup_unwinds(monkeypatch, tmp_path):
+    import _thread
+
+    cancel_event = threading.Event()
+    elf3_entered = threading.Event()
+    cleaned_up = threading.Event()
+    post_cleanup_running: list[str] = []
+
+    def fake_run_brain(spec: BrainSpec, disk, job_id: str, cancel: threading.Event | None = None) -> BrainRunResult:
+        if spec.agent == "elf-3":
+            elf3_entered.set()
+            _thread.interrupt_main()
+            if cancel is not None:
+                cancel.wait(timeout=2.0)
+            time.sleep(0.02)
+            if cleaned_up.is_set():
+                post_cleanup_running.append(spec.agent)
+            return BrainRunResult(agent=spec.agent, cancelled=True, error="cancelled")
+        if cancel is not None:
+            cancel.wait(timeout=2.0)
+        return BrainRunResult(agent=spec.agent, cancelled=True, error="cancelled")
+
+    monkeypatch.setattr(brain_runner, "run_brain", fake_run_brain)
+    specs = [
+        BrainSpec(agent=f"elf-{i}", command=[sys.executable, "-c", "pass"], cwd=str(tmp_path), env={})
+        for i in (1, 2, 3)
+    ]
+    with pytest.raises(KeyboardInterrupt):
+        try:
+            run_brains_parallel(specs, MemDisk(), "j-drain", cancel_event=cancel_event)
+        except KeyboardInterrupt:
+            cleaned_up.set()
+            raise
+
+    assert elf3_entered.is_set()
+    assert post_cleanup_running == []
+    assert not any(t.name.startswith("elves-brain-") and t.is_alive() for t in threading.enumerate())
 
 
 # ----------------------------------------------------------------------------- bridge audit and paths

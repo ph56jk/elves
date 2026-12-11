@@ -7,6 +7,7 @@ restored signal handlers and no leftover brain processes or temp files (``E2EHar
 
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -252,3 +253,40 @@ def test_a_cancelled_run_never_keeps_santa_alive(monkeypatch):
     h.world.on("exec", "ctrl_c", when=lambda e: "fuser -k 3000/tcp" in e.command)  # restarting the repaired app
     h.run(keep_alive_minutes=5)
     h.assert_clean_exit("cancelled")  # keep-alive is only for a finished run: Santa is deleted too
+
+
+def test_ctrl_c_work_elf_start_stops_all_brains_before_sandbox_delete(monkeypatch):
+    """Deterministically interleave elf-3 doing sandbox work with elf-1 firing ctrl_c_on_start."""
+    h = E2EHarness(monkeypatch, faults={("elf-1", 1): "ctrl_c_on_start"})
+    elf3_in_work = threading.Event()
+    live_during_delete: list[tuple[list[str], list[str]]] = []
+
+    orig_elf = h.scenario.elf
+
+    def gated_elf(s):
+        if s.agent == "elf-3":
+            s.ok("board_update", status="working", summary="started before ctrl_c")
+            elf3_in_work.set()
+        return orig_elf(s)
+
+    orig_popen = h.claude.Popen
+
+    def coordinated_popen(argv, **kwargs):
+        if h.claude._bridge(argv, "spy").get("agent") == "elf-1":
+            assert elf3_in_work.wait(timeout=3.0), "elf-3 did not reach active sandbox work in time"
+        return orig_popen(argv, **kwargs)
+
+    def inspect_on_delete(event) -> None:
+        running = [p.session.agent for p in h.claude.running()]
+        alive = [p.thread.name for p in h.claude.processes if p.thread.is_alive()]
+        if running or alive:
+            live_during_delete.append((running, alive))
+
+    monkeypatch.setattr(h.scenario, "elf", gated_elf)
+    monkeypatch.setattr(h.claude, "Popen", coordinated_popen)
+    h.world.on("delete", inspect_on_delete, times=-1)
+
+    h.run()
+    h.assert_clean_exit("cancelled")
+    assert elf3_in_work.is_set()
+    assert live_during_delete == []
