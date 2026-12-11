@@ -457,7 +457,7 @@
       <div class="scroll" tabindex="0" role="region" aria-label="Architecture diagram, scrolls sideways on small screens">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" role="img" aria-labelledby="ea-title ea-desc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
   <title id="ea-title">Elves architecture: brains on your laptop, hands in Archil sandboxes, one shared disk</title>
-  <desc id="ea-desc">On the laptop, the elves CLI and deterministic orchestrator start a Santa brain and one brain per elf. Claude brains are isolated, Codex brains are contained and opt-in. Brains reach the world only through the elves bridge, an MCP server with nine tools and no local shell or file tools. Through the Archil SDK the bridge runs commands and uploads files in Archil sandboxes. Santa's sandbox forks itself into elf sandboxes with sandbox.fork. Every sandbox mounts only its own job folder of one shared Archil disk at /workshop, which holds the bare git repository, task, plan, chat, board, logs and results. Santa's sandbox exposes the finished app on port 3000 and a live dashboard on port 8080 with expose_port, and disk.share mints a seven-day link to the HTML report. The watcher on the laptop only reads the shared disk.</desc>
+  <desc id="ea-desc">On the laptop, the elves CLI and deterministic orchestrator start a Santa brain and one brain per elf. Both Claude and Codex brains are verified isolated (zero local shell or file tools). Brains reach the world only through the elves bridge, an MCP server with nine tools. Through the Archil SDK the bridge runs commands and uploads files in Archil sandboxes. Santa's sandbox forks itself into elf sandboxes with sandbox.fork. Every sandbox mounts only its own job folder of one shared Archil disk at /workshop, which holds the bare git repository, task, plan, chat, board, logs and results. Santa's sandbox exposes the finished app on port 3000 and a live dashboard on port 8080 with expose_port, and disk.share mints a seven-day link to the HTML report. The watcher on the laptop only reads the shared disk.</desc>
   <style>
     .ea-root { --ea-bg: #fbfaf6; --ea-text: #1b2420; --ea-muted: #56625c; --ea-box: #ffffff; --ea-box-line: #c8d0cb;
       --ea-lap: #fff8ea; --ea-lap-line: #dcc189; --ea-lap-ink: #7a5a12;
@@ -527,9 +527,9 @@
     <text class="ea-t1" x="52" y="281">Elf brains · one per elf</text>
     <rect class="ea-iso" x="52" y="292" width="108" height="20" rx="10"/>
     <text class="ea-badge ea-iso-ink" x="106" y="306" text-anchor="middle">Claude · isolated</text>
-    <rect class="ea-con" x="166" y="292" width="108" height="20" rx="10"/>
-    <text class="ea-badge ea-con-ink" x="220" y="306" text-anchor="middle">Codex · contained</text>
-    <text class="ea-mono ea-t2" x="52" y="329">Codex needs --allow-contained</text>
+    <rect class="ea-iso" x="166" y="292" width="108" height="20" rx="10"/>
+    <text class="ea-badge ea-iso-ink" x="220" y="306" text-anchor="middle">Codex · isolated</text>
+    <text class="ea-mono ea-t2" x="52" y="329">0 local tools (verified by doctor)</text>
 
     <path class="ea-flow" d="M160 338 V362"/>
     <text class="ea-t2" x="170" y="354">MCP stdio</text>
@@ -715,22 +715,21 @@
           <li>Runs on your <code>claude.ai</code> subscription login; <code>ANTHROPIC_*</code> keys are stripped from its environment.</li>
         </ul>
       </article>
-      <article class="card team-card con">
-        <h3>Codex CLI <span class="badge con">contained</span></h3>
-        <p class="sub">Opt-in only: Elves refuses it without <code>--allow-contained</code>.</p>
+      <article class="card team-card iso">
+        <h3>Codex CLI <span class="badge iso">isolated</span></h3>
+        <p class="sub">Ready via <code>--team</code> with no <code>--allow-contained</code> needed.</p>
         <ul>
-          <li>10 <code>--disable</code> feature flags (<code>shell_tool</code>, <code>unified_exec</code>, <code>apps</code>, <code>plugins</code>, <code>hooks</code>, …), <code>--ignore-user-config</code>, <code>--ignore-rules</code>.</li>
-          <li><code>-s read-only</code> and an empty <code>-C</code> working directory; approval scoped to <code>mcp_servers.elves</code>.</li>
-          <li>Live <code>elves doctor</code>: <strong>1</strong> MCP write succeeded, <strong>1</strong> built-in file edit blocked, laptop untouched.</li>
-          <li>After every run Elves checks that the empty directory stayed empty, and reports show a <strong>Contained Mode</strong> banner.</li>
+          <li>Stripped ephemeral <code>-c model_catalog_json=...</code> removes built-in <code>apply_patch</code>, shell, web search, and experimental tools (fail-closed in <code>check_auth</code>).</li>
+          <li>10 <code>--disable</code> flags, <code>--ignore-user-config</code>, <code>--ignore-rules</code>, <code>-s read-only</code>, and an empty <code>-C</code> directory.</li>
+          <li>Live <code>elves doctor --brains codex</code>: <strong>0</strong> local tool calls, <strong>2</strong> MCP calls, laptop untouched.</li>
+          <li>Historical Runs #2–#10 ran earlier under <code>contained</code> mode with <code>contained_dir_clean=true</code> before catalog stripping was added.</li>
         </ul>
-        <p class="why"><strong>Why not “isolated”?</strong> <code>codex-cli 0.175.0</code> still shows its built-in <code>apply_patch</code> tool to the model. The read-only sandbox and approval refusal block it, but blocked is not the same as absent.</p>
       </article>
     </div>
 
     <div class="code">
 <pre data-copy>uv run elves run "Build a multi-service workshop dashboard" \
-  --team claude:3,codex:3 --allow-contained</pre>
+  --team claude:3,codex:3</pre>
     </div>
 
     <p class="off-row"><span class="badge off">not enabled</span> <code>devin</code> <code>pi</code> <code>agy</code> <code>opencode</code> <code>hermes</code>: contained-only or billed by API key or credits, so <code>--team</code> refuses them. Details in <a href="BRAINS.md" data-gh>BRAINS.md</a>.</p>

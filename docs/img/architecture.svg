@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" role="img" aria-labelledby="ea-title ea-desc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
   <title id="ea-title">Elves architecture: brains on your laptop, hands in Archil sandboxes, one shared disk</title>
-  <desc id="ea-desc">On the laptop, the elves CLI and deterministic orchestrator start a Santa brain and one brain per elf. Claude brains are isolated, Codex brains are contained and opt-in. Brains reach the world only through the elves bridge, an MCP server with nine tools and no local shell or file tools. Through the Archil SDK the bridge runs commands and uploads files in Archil sandboxes. Santa's sandbox forks itself into elf sandboxes with sandbox.fork. Every sandbox mounts only its own job folder of one shared Archil disk at /workshop, which holds the bare git repository, task, plan, chat, board, logs and results. Santa's sandbox exposes the finished app on port 3000 and a live dashboard on port 8080 with expose_port, and disk.share mints a seven-day link to the HTML report. The watcher on the laptop only reads the shared disk.</desc>
+  <desc id="ea-desc">On the laptop, the elves CLI and deterministic orchestrator start a Santa brain and one brain per elf. Both Claude and Codex brains are verified isolated (zero local shell or file tools). Brains reach the world only through the elves bridge, an MCP server with nine tools. Through the Archil SDK the bridge runs commands and uploads files in Archil sandboxes. Santa's sandbox forks itself into elf sandboxes with sandbox.fork. Every sandbox mounts only its own job folder of one shared Archil disk at /workshop, which holds the bare git repository, task, plan, chat, board, logs and results. Santa's sandbox exposes the finished app on port 3000 and a live dashboard on port 8080 with expose_port, and disk.share mints a seven-day link to the HTML report. The watcher on the laptop only reads the shared disk.</desc>
   <style>
     .ea-root { --ea-bg: #fbfaf6; --ea-text: #1b2420; --ea-muted: #56625c; --ea-box: #ffffff; --ea-box-line: #c8d0cb;
       --ea-lap: #fff8ea; --ea-lap-line: #dcc189; --ea-lap-ink: #7a5a12;
@@ -70,9 +70,9 @@
     <text class="ea-t1" x="52" y="281">Elf brains · one per elf</text>
     <rect class="ea-iso" x="52" y="292" width="108" height="20" rx="10"/>
     <text class="ea-badge ea-iso-ink" x="106" y="306" text-anchor="middle">Claude · isolated</text>
-    <rect class="ea-con" x="166" y="292" width="108" height="20" rx="10"/>
-    <text class="ea-badge ea-con-ink" x="220" y="306" text-anchor="middle">Codex · contained</text>
-    <text class="ea-mono ea-t2" x="52" y="329">Codex needs --allow-contained</text>
+    <rect class="ea-iso" x="166" y="292" width="108" height="20" rx="10"/>
+    <text class="ea-badge ea-iso-ink" x="220" y="306" text-anchor="middle">Codex · isolated</text>
+    <text class="ea-mono ea-t2" x="52" y="329">0 local tools (verified by doctor)</text>
 
     <path class="ea-flow" d="M160 338 V362"/>
     <text class="ea-t2" x="170" y="354">MCP stdio</text>
