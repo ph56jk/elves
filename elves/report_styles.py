@@ -548,6 +548,12 @@ pre.patch-notes {
   line-height: 1.5;
 }
 
+.receipt-badge {
+  margin-left: 0.45rem;
+  font-size: 0.72rem;
+  vertical-align: middle;
+}
+
 footer {
   margin-top: 3rem;
   padding-top: 1rem;

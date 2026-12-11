@@ -167,6 +167,15 @@ Rebuilds `jobs/<job>/result/report.html` (and `jobs/<job>/result/PATCH_NOTES.md`
 | `--markdown` | off | Print the report as Markdown to the terminal instead of publishing HTML. Nothing is uploaded or shared. |
 | `--env-file PATH` | `.env` | The `.env` file. |
 
+## `elves receipts JOB`
+
+Extracts testable claims from the job's `chat/` and `board/` records (commit SHAs, branches, test counts, file delivery, QA checks, live app URL, and board `done` status) and checks each claim against `export/repo.bundle`, `tool_logs`, `ownership_checks`, `qa_rounds`, and `summary.json`, labeling each `verified`, `contradicted`, or `unverifiable`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--json` | off | Print the structured claim-verification report as JSON. |
+| `--env-file PATH` | `.env` | The `.env` file. |
+
 ## `elves cleanup`
 
 Stops and deletes sandboxes labelled `app=elves` in the configured region.

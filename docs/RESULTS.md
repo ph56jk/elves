@@ -28,6 +28,13 @@ Recorded 2026-12-10 16:39 UTC with `elves bench examples/secret-santa.md example
 - **Todo REST API** (job `20261210-1617Z-todo-rest-api-build-a-compact`): 16/16 checks from the example passed.
 - **North Pole workshop dashboard** (job `20261210-1622Z-north-pole-workshop-dashboard`): 24/24 checks from the example passed.
 
+## Claim receipts
+
+Offline verification against stored disk and git bundle (`export/repo.bundle`) artifacts (`elves receipts JOB`):
+
+- **Secret Santa web app** (job `20261210-1611Z-secret-santa-web-app-build-a-s`): 38 claims checked (38 verified, 0 contradicted, 0 unverifiable).
+- **North Pole workshop dashboard** (job `20261210-1622Z-north-pole-workshop-dashboard`): 93 claims checked (93 verified, 0 contradicted, 0 unverifiable).
+
 ## How to read the tables
 
 - **Tests** are the `node:test` counts parsed from the final `npm test` in Santa's sandbox.

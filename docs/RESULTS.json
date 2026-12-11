@@ -167,7 +167,13 @@
       "keep_alive_cost_usd": 0.006333,
       "sandbox_minutes": 16.96,
       "error": null,
-      "ok": true
+      "ok": true,
+      "receipts": {
+        "total": 38,
+        "verified": 38,
+        "contradicted": 0,
+        "unverifiable": 0
+      }
     },
     {
       "example": "todo-api.md",
@@ -606,7 +612,13 @@
       "keep_alive_cost_usd": 0.006333,
       "sandbox_minutes": 98.47,
       "error": null,
-      "ok": true
+      "ok": true,
+      "receipts": {
+        "total": 93,
+        "verified": 93,
+        "contradicted": 0,
+        "unverifiable": 0
+      }
     }
   ]
 }

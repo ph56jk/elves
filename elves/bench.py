@@ -128,6 +128,7 @@ class BenchRow:
     keep_alive_cost_usd: float = 0.0
     sandbox_minutes: float = 0.0
     error: str | None = None
+    receipts: dict[str, int] | None = None
 
     @property
     def ok(self) -> bool:
@@ -491,6 +492,25 @@ def render_results_markdown(
                     lines.append(f"    reproduce: {_code(item['curl'], 400)}")
         if row.error:
             lines.append(f"  - error: {_clean(row.error, 300)}")
+    receipt_rows = [row for row in rows if isinstance(row.receipts, dict) and row.receipts]
+    if receipt_rows:
+        lines += [
+            "",
+            "## Claim receipts",
+            "",
+            "Offline verification against stored disk and git bundle (`export/repo.bundle`) artifacts (`elves receipts JOB`):",
+            "",
+        ]
+        for row in receipt_rows:
+            rc = row.receipts or {}
+            head = f"- **{_clean(row.title, 60)}**"
+            if row.job_id:
+                head += f" (job {_code(row.job_id, 80)})"
+            lines.append(
+                f"{head}: {int(rc.get('total', 0))} claims checked "
+                f"({int(rc.get('verified', 0))} verified, {int(rc.get('contradicted', 0))} contradicted, "
+                f"{int(rc.get('unverifiable', 0))} unverifiable)."
+            )
     lines += ["", _HOW_TO_READ, ""]
     return "\n".join(lines)
 

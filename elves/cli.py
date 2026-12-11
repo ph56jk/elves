@@ -465,6 +465,40 @@ def report(
 
 
 @app.command()
+def receipts(
+    job: str = typer.Argument(..., help="Job id."),
+    json_output: bool = typer.Option(False, "--json", help="Print claim receipts as JSON."),
+    env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
+) -> None:
+    """Verify agent chat and board claims against stored disk and git bundle truth."""
+    from .archil_client import open_workshop_disk
+    from .receipts import format_receipts_table, inspect_bundle_facts, verify_job_receipts
+    from .report import collect_report_data
+
+    try:
+        disk = open_workshop_disk(_checked_settings(env_file))
+        data = collect_report_data(disk, job)
+        verified_report = data.receipts or verify_job_receipts(
+            data, bundle_facts=inspect_bundle_facts(disk, job)
+        )
+    except ConfigError as exc:
+        _fail_friendly(exc)
+        return
+    except Exception as exc:
+        _fail_friendly(exc, "Could not inspect receipts")
+        return
+
+    if json_output:
+        console.out(json.dumps(verified_report.to_dict(), indent=2), highlight=False)
+        return
+    if verified_report.total == 0:
+        console.print(safe_text(f"No verifiable claims recorded for job {job}."), soft_wrap=True)
+        return
+    console.print(format_receipts_table(verified_report))
+    console.print(safe_text(verified_report.summary_line(), style="dim"), soft_wrap=True)
+
+
+@app.command()
 def pull(
     job: str = typer.Argument(..., help="Job id."),
     dest: Optional[Path] = typer.Argument(None, help="Destination directory (default: ./<job-id>)."),

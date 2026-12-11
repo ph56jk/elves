@@ -300,6 +300,29 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
         lines.append("no messages")
     lines.append("")
 
+    from .receipts import verify_job_receipts
+
+    receipts = data.receipts if data.receipts is not None else verify_job_receipts(data)
+    if receipts.total > 0:
+        lines.extend(["## Receipts", "", receipts.summary_line(), ""])
+        lines.extend(
+            _table(
+                ["Source", "Agent", "Kind", "Claim", "Verdict", "Evidence"],
+                [
+                    [
+                        f"{item.source}#{item.source_index}",
+                        _agent_label(item.agent, brains),
+                        item.kind,
+                        item.claim,
+                        item.verdict,
+                        item.evidence,
+                    ]
+                    for item in receipts.claims
+                ],
+            )
+        )
+        lines.append("")
+
     lines.extend(["## What each agent did", ""])
     any_activity = False
     for agent in agents:

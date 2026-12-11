@@ -1,0 +1,707 @@
+"""Verify agent chat and board claims (``Receipts``) against stored disk and git bundle truth."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
+
+from rich.table import Table
+from rich.text import Text
+
+from .pull import _download_bundle, _Git
+from .report_visuals import public_text
+from .term import safe_text, terminal_safe
+
+if TYPE_CHECKING:
+    from .report import ReportData
+
+Verdict = Literal["verified", "contradicted", "unverifiable"]
+ClaimKind = Literal["commit", "branch", "tests", "file", "done", "qa", "app_url"]
+
+_VERDICT_PRIORITY: dict[Verdict, int] = {"contradicted": 2, "verified": 1, "unverifiable": 0}
+_TEST_CMD_RE = re.compile(
+    r"\b(?:npm\s+test|node\s+--test|pytest|jest|vitest|mocha|unittest|cargo\s+test|go\s+test|bun\s+test|deno\s+test)\b",
+    re.IGNORECASE,
+)
+
+# SHA candidates: require explicit git/claim context, ignore pure digits and <8-char pure alpha words.
+_SHA_PATTERNS = (
+    re.compile(r"\b(?:at|commit|pushed|merged|confirmed)\s+`?([0-9a-f]{7,40})`?\b"),
+    re.compile(r"\bREADY\s+[a-z0-9_-]+\s+`?([0-9a-f]{7,40})`?\b"),
+    re.compile(r"\(\s*`?([0-9a-f]{7,40})`?\s*\)"),
+)
+_ANY_SHA_RE = re.compile(r"\b([0-9a-f]{7,40})\b")
+_BRANCH_RE = re.compile(r"(?:origin/|@)?(elf-\d+/[a-z0-9][a-z0-9._-]*)\b")
+_BRANCH_CONTEXT_RE = re.compile(
+    r"\b(?:pushed|merge[sd]?|branch|ready|done|on|at|to|from)\b", re.IGNORECASE
+)
+_NEGATIVE_AFTER_RE = re.compile(
+    r"^\s*(?:not\s+found|not\s+on\s+my\s+branch|does\s+not\s+exist|missing|absent|not\s+run)\b",
+    re.IGNORECASE,
+)
+
+_TEST_PATTERNS = (
+    re.compile(
+        r"\b(?P<total>\d+)\s+tests?,\s*(?P<passed>\d+)\s+pass(?:ed|ing)?,\s*(?P<failed>\d+|zero)\s+fail(?:ed|ing|ures?)?",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bpass(?:ed|ing)?\s+(?P<passed>\d+)(?:\s+tests?)?,\s*(?:ℹ\s*)?fail(?:ed|ing|ures?)?\s+(?P<failed>\d+|zero)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?P<passed>\d+)\s+pass(?:ed|ing)?,\s*(?P<failed>\d+|zero)\s+fail(?:ed|ing|ures?)?\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bpassed\s+(?:all\s+)?(?P<passed>\d+)\s+tests?(?:\s+with\s+(?P<failed>\d+|zero)\s+failures?)?\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\ball\s+(?P<passed>\d+)\s+tests?(?:\s+on\s+[^.]{1,35})?\s+passed\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\btests?\s+pass(?:ed)?\s+(?P<passed>\d+)\s*/\s*(?P<total>\d+)\b",
+        re.IGNORECASE,
+    ),
+)
+_TEST_BOOL_RE = re.compile(
+    r"\b(?:Tests\s+PASSED|(?:npm\s+test|node\s+--test|pytest)\s+passed)\b",
+    re.IGNORECASE,
+)
+
+_FILE_CONTEXT_RE = re.compile(
+    r"\b(?:pushed|ready|has|contains|adds|added|wrote|written|created|committed|merged|owns)\b",
+    re.IGNORECASE,
+)
+_FILE_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_./:-])([A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+\.(?:js|mjs|cjs|ts|tsx|jsx|py|html|css|json|md|yml|yaml|txt)"
+    r"|(?:package\.json|server\.js|index\.js|README\.md|app\.js))(?![A-Za-z0-9_./-])"
+)
+_QA_CLAIM_RE = re.compile(r"\bQA\s+round\s+(\d+)\s+passed\s*\((\d+)\s+checks?\)", re.IGNORECASE)
+_APP_URL_CLAIM_RE = re.compile(r"\bapp\s+is\s+live\s+at\s+(https?://\S+)", re.IGNORECASE)
+
+
+def _clean_text(value: Any, limit: int = 180) -> str:
+    collapsed = " ".join(public_text(terminal_safe(str(value or ""))).split())
+    if len(collapsed) > limit:
+        return collapsed[: limit - 3].rstrip() + "..."
+    return collapsed
+
+
+def _is_plausible_sha(token: str) -> bool:
+    if token.isdigit():
+        return False
+    if token.isalpha() and len(token) < 8:
+        return False
+    return True
+
+
+def _parse_int_or_zero(raw: str | None) -> int | None:
+    if raw is None:
+        return None
+    if raw.lower() == "zero":
+        return 0
+    return int(raw)
+
+
+def _norm_branch(name: str) -> str:
+    branch = name.strip()
+    for prefix in ("refs/remotes/origin/", "refs/heads/", "origin/", "@"):
+        if branch.startswith(prefix):
+            branch = branch[len(prefix) :]
+    return branch.strip()
+
+
+@dataclass(frozen=True)
+class BundleFacts:
+    """Commits, branch refs, and tree paths extracted offline from ``export/repo.bundle``."""
+
+    available: bool = False
+    commit_shas: frozenset[str] = field(default_factory=frozenset)
+    branches: frozenset[str] = field(default_factory=frozenset)
+    head_files: frozenset[str] = field(default_factory=frozenset)
+
+
+@dataclass(frozen=True)
+class ClaimReceipt:
+    """One extracted agent claim paired with its verified, contradicted, or unverifiable verdict."""
+
+    source: Literal["chat", "board"]
+    source_index: int
+    agent: str
+    kind: ClaimKind
+    claim: str
+    verdict: Verdict
+    evidence: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "source": self.source,
+            "source_index": self.source_index,
+            "agent": self.agent,
+            "kind": self.kind,
+            "claim": self.claim,
+            "verdict": self.verdict,
+            "evidence": self.evidence,
+        }
+
+
+@dataclass(frozen=True)
+class ReceiptsReport:
+    """Complete claim-verification summary for one Elves job."""
+
+    job_id: str
+    bundle_inspected: bool
+    claims: list[ClaimReceipt] = field(default_factory=list)
+
+    @property
+    def total(self) -> int:
+        return len(self.claims)
+
+    @property
+    def verified(self) -> int:
+        return sum(1 for item in self.claims if item.verdict == "verified")
+
+    @property
+    def contradicted(self) -> int:
+        return sum(1 for item in self.claims if item.verdict == "contradicted")
+
+    @property
+    def unverifiable(self) -> int:
+        return sum(1 for item in self.claims if item.verdict == "unverifiable")
+
+    def by_chat_index(self) -> dict[int, list[ClaimReceipt]]:
+        grouped: dict[int, list[ClaimReceipt]] = {}
+        for item in self.claims:
+            if item.source == "chat":
+                grouped.setdefault(item.source_index, []).append(item)
+        return grouped
+
+    def chat_verdict(self, index: int) -> Verdict | None:
+        items = self.by_chat_index().get(index)
+        if not items:
+            return None
+        return max((item.verdict for item in items), key=lambda v: _VERDICT_PRIORITY[v])
+
+    def summary_line(self) -> str:
+        return (
+            f"{self.total} claim{'s' if self.total != 1 else ''}: "
+            f"{self.verified} verified, {self.contradicted} contradicted, {self.unverifiable} unverifiable"
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "job_id": self.job_id,
+            "bundle_inspected": self.bundle_inspected,
+            "counts": {
+                "total": self.total,
+                "verified": self.verified,
+                "contradicted": self.contradicted,
+                "unverifiable": self.unverifiable,
+            },
+            "claims": [item.to_dict() for item in self.claims],
+        }
+
+
+def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
+    """Inspect commits, branches, and HEAD files from the job's git bundle without executing repo code."""
+    try:
+        bundle_bytes = _download_bundle(disk, job_id)
+    except Exception:
+        return BundleFacts(available=False)
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="elves-receipts-") as tmpdir:
+            work = Path(tmpdir)
+            bundle_path = work / "repo.bundle"
+            bundle_path.write_bytes(bundle_bytes)
+            git = _Git(work)
+
+            heads_raw = git.output(None, "bundle", "list-heads", str(bundle_path))
+            branches: set[str] = set()
+            shas: set[str] = set()
+            for line in heads_raw.splitlines():
+                parts = line.strip().split(None, 1)
+                if len(parts) != 2:
+                    continue
+                sha, ref = parts
+                if len(sha) >= 7:
+                    shas.add(sha.lower())
+                if ref != "HEAD":
+                    norm = _norm_branch(ref)
+                    if norm:
+                        branches.add(norm)
+
+            repo = work / "repo"
+            git.must(
+                None,
+                "clone",
+                "--no-checkout",
+                "--template=",
+                "--no-hardlinks",
+                str(bundle_path),
+                str(repo),
+                what="git clone for receipts",
+            )
+            log_raw = git.output(repo, "log", "--all", "--format=%H")
+            for line in log_raw.splitlines():
+                sha = line.strip().lower()
+                if len(sha) >= 7:
+                    shas.add(sha)
+
+            head_files: set[str] = set()
+            if git.run("rev-parse", "--verify", "-q", "HEAD^{commit}", repo=repo).returncode == 0:
+                tree_raw = git.output(repo, "ls-tree", "-r", "--name-only", "-z", "HEAD")
+                for entry in tree_raw.split("\0"):
+                    if entry:
+                        head_files.add(entry)
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        return BundleFacts(available=False)
+
+    return BundleFacts(
+        available=True,
+        commit_shas=frozenset(shas),
+        branches=frozenset(branches),
+        head_files=frozenset(head_files),
+    )
+
+
+def _extract_test_claims(message: str) -> list[tuple[str, int | None, int | None]]:
+    """Return list of ``(raw_phrase, passed_count_or_None, failed_count_or_None)`` non-overlapping matches."""
+    if re.search(r"\bnot\s+run\b", message, re.IGNORECASE) and not any(p.search(message) for p in _TEST_PATTERNS):
+        return []
+    occupied: list[tuple[int, int]] = []
+    out: list[tuple[str, int | None, int | None]] = []
+
+    def overlaps(start: int, end: int) -> bool:
+        return any(not (end <= a or start >= b) for a, b in occupied)
+
+    for pattern in _TEST_PATTERNS:
+        for match in pattern.finditer(message):
+            s, e = match.span()
+            if overlaps(s, e):
+                continue
+            prefix = message[max(0, s - 16) : s].lower()
+            if prefix.endswith("not "):
+                continue
+            groups = match.groupdict()
+            passed = _parse_int_or_zero(groups.get("passed"))
+            failed = _parse_int_or_zero(groups.get("failed"))
+            total = _parse_int_or_zero(groups.get("total"))
+            if failed is None and total is not None and passed is not None:
+                failed = max(0, total - passed)
+            if failed is None:
+                failed = 0
+            occupied.append((s, e))
+            out.append((match.group(0), passed, failed))
+
+    if not out:
+        for match in _TEST_BOOL_RE.finditer(message):
+            s, e = match.span()
+            after = message[e : e + 24]
+            if _NEGATIVE_AFTER_RE.match(after):
+                continue
+            out.append((match.group(0), None, 0))
+    return out
+
+
+def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = None) -> ReceiptsReport:
+    """Cross-verify chat and board claims against bundle facts, tool logs, ownership checks, QA, and test summary."""
+    facts = bundle_facts if bundle_facts is not None else BundleFacts(available=False)
+    meta = data.meta
+    summary = data.summary
+
+    known_shas: set[str] = set(facts.commit_shas)
+    raw_commits = summary.get("commits_by_agent")
+    commits_by_agent: dict[str, list[str]] = {}
+    if isinstance(raw_commits, dict):
+        for agent, items in raw_commits.items():
+            if isinstance(items, (list, tuple)):
+                commits_by_agent[str(agent)] = [str(x) for x in items]
+                for entry in commits_by_agent[str(agent)]:
+                    for match in _ANY_SHA_RE.finditer(entry):
+                        sha = match.group(1).lower()
+                        if _is_plausible_sha(sha):
+                            known_shas.add(sha)
+
+    merge_graph = str(summary.get("merge_graph") or "")
+    for line in merge_graph.splitlines():
+        for match in _ANY_SHA_RE.finditer(line):
+            sha = match.group(1).lower()
+            if _is_plausible_sha(sha):
+                known_shas.add(sha)
+
+    raw_ownership = summary.get("ownership_checks") or []
+    ownership_rows = [row for row in raw_ownership if isinstance(row, dict)] if isinstance(raw_ownership, list) else []
+    ownership_by_agent: dict[str, list[dict[str, Any]]] = {}
+    known_branches: set[str] = set(facts.branches)
+    known_files: set[str] = set(facts.head_files)
+    for row in ownership_rows:
+        ag = str(row.get("agent") or "").strip()
+        if ag:
+            ownership_by_agent.setdefault(ag, []).append(row)
+        branch = str(row.get("branch") or "").strip()
+        if branch:
+            known_branches.add(_norm_branch(branch))
+        touched = row.get("touched")
+        if isinstance(touched, (list, tuple, set)):
+            for path in touched:
+                if str(path).strip():
+                    known_files.add(str(path).strip())
+
+    raw_merged_branches = summary.get("merged_branches")
+    if isinstance(raw_merged_branches, (list, tuple)):
+        for branch in raw_merged_branches:
+            norm = _norm_branch(str(branch))
+            if norm:
+                known_branches.add(norm)
+
+    commit_truth_available = facts.available or bool(known_shas)
+    branch_truth_available = facts.available or bool(known_branches)
+    file_truth_available = facts.available or bool(ownership_rows)
+
+    agent_ok_test_bash: dict[str, int] = {}
+    agent_any_bash_fail: dict[str, int] = {}
+    for ag, events in data.tool_logs.items():
+        for ev in events:
+            if ev.tool == "bash":
+                cmd = str(ev.args.get("command") or "")
+                if _TEST_CMD_RE.search(cmd):
+                    if ev.ok:
+                        agent_ok_test_bash[ag] = agent_ok_test_bash.get(ag, 0) + 1
+                    else:
+                        agent_any_bash_fail[ag] = agent_any_bash_fail.get(ag, 0) + 1
+
+    final_tests_passed = summary.get("tests_passed", meta.tests_passed if meta else None)
+    raw_counts = summary.get("test_counts")
+    final_passed: int | None = None
+    if isinstance(raw_counts, dict) and isinstance(raw_counts.get("passed"), int) and not isinstance(raw_counts.get("passed"), bool):
+        final_passed = raw_counts["passed"]
+
+    raw_qa_rounds = summary.get("qa_rounds")
+    qa_by_round: dict[int, dict[str, Any]] = {}
+    if isinstance(raw_qa_rounds, list):
+        for idx, item in enumerate(raw_qa_rounds, start=1):
+            if isinstance(item, dict):
+                rnum = item.get("round", idx)
+                if isinstance(rnum, int) and not isinstance(rnum, bool):
+                    qa_by_round[rnum] = item
+
+    summary_app_url = str(summary.get("app_url") or (meta.app_url if meta else "") or "").strip()
+
+    claims: list[ClaimReceipt] = []
+
+    # ------------------------------------------------------------------------- Chat claims
+    for idx, msg in enumerate(data.chat):
+        agent = msg.agent.strip()
+        text = msg.message or ""
+        stripped = text.lstrip()
+        if agent == "santa" and (stripped.startswith("Plan ready:") or stripped.startswith("Forked myself into")):
+            continue
+
+        # 1. Commit SHA claims
+        seen_shas: set[str] = set()
+        for pat in _SHA_PATTERNS:
+            for m in pat.finditer(text):
+                sha = m.group(1).lower()
+                if sha in seen_shas or not _is_plausible_sha(sha):
+                    continue
+                if _NEGATIVE_AFTER_RE.match(text[m.end() : m.end() + 25]):
+                    continue
+                seen_shas.add(sha)
+                matched = next((full for full in known_shas if full.startswith(sha) or sha.startswith(full)), None)
+                if matched:
+                    verdict: Verdict = "verified"
+                    evidence = f"commit {matched[:7]} present in bundle/history"
+                elif commit_truth_available:
+                    verdict = "contradicted"
+                    evidence = f"commit {sha} not found in git bundle or recorded commits"
+                else:
+                    verdict = "unverifiable"
+                    evidence = "no git bundle or commit history available to check SHA"
+                claims.append(
+                    ClaimReceipt(
+                        source="chat",
+                        source_index=idx,
+                        agent=agent,
+                        kind="commit",
+                        claim=_clean_text(f"commit {sha}"),
+                        verdict=verdict,
+                        evidence=_clean_text(evidence),
+                    )
+                )
+
+        # 2. Branch claims
+        if _BRANCH_CONTEXT_RE.search(text):
+            seen_branches: set[str] = set()
+            for m in _BRANCH_RE.finditer(text):
+                branch = m.group(1).lower()
+                if branch in seen_branches:
+                    continue
+                if _NEGATIVE_AFTER_RE.match(text[m.end() : m.end() + 25]):
+                    continue
+                seen_branches.add(branch)
+                if branch in known_branches:
+                    verdict = "verified"
+                    evidence = f"branch {branch} found in bundle refs / ownership guard"
+                elif branch_truth_available:
+                    verdict = "contradicted"
+                    evidence = f"branch {branch} not found in git bundle refs or merged branches"
+                else:
+                    verdict = "unverifiable"
+                    evidence = "no branch metadata available to verify ref"
+                claims.append(
+                    ClaimReceipt(
+                        source="chat",
+                        source_index=idx,
+                        agent=agent,
+                        kind="branch",
+                        claim=_clean_text(f"branch {branch}"),
+                        verdict=verdict,
+                        evidence=_clean_text(evidence),
+                    )
+                )
+
+        # 3. Test claims
+        for phrase, c_pass, c_fail in _extract_test_claims(text):
+            if c_fail is not None and c_fail > 0:
+                if final_tests_passed is False or agent_any_bash_fail.get(agent, 0) > 0:
+                    verdict = "verified"
+                    evidence = "recorded failing test execution matches failure claim"
+                elif final_tests_passed is True:
+                    verdict = "unverifiable"
+                    evidence = "final suite passed after earlier branch failure report"
+                else:
+                    verdict = "unverifiable"
+                    evidence = "no test result recorded for failure claim"
+            else:
+                if final_tests_passed is False:
+                    verdict = "contradicted"
+                    evidence = "final integration tests failed (`tests_passed=False`)"
+                elif final_tests_passed is True:
+                    if c_pass is not None and final_passed is not None and c_pass > final_passed:
+                        verdict = "contradicted"
+                        evidence = f"claimed {c_pass} passed exceeds final integration suite ({final_passed} passed)"
+                    elif c_pass is not None and final_passed is not None and c_pass == final_passed:
+                        verdict = "verified"
+                        evidence = f"matches final integration suite ({final_passed} passed)"
+                    elif c_pass is not None:
+                        if agent in data.tool_logs:
+                            if agent_ok_test_bash.get(agent, 0) > 0:
+                                verdict = "verified"
+                                evidence = f"{agent} ran passing test command in tool log"
+                            else:
+                                verdict = "contradicted"
+                                evidence = f"{agent} has tool logs but zero passing test bash calls"
+                        elif final_passed is not None:
+                            verdict = "verified"
+                            evidence = f"subset branch count ({c_pass}) within final passing suite ({final_passed})"
+                        else:
+                            verdict = "unverifiable"
+                            evidence = f"no per-agent tool log or counts stored for {agent}"
+                    else:
+                        verdict = "verified"
+                        evidence = "final integration tests passed"
+                elif agent_ok_test_bash.get(agent, 0) > 0:
+                    verdict = "verified"
+                    evidence = f"{agent} recorded passing test bash command in tool log"
+                else:
+                    verdict = "unverifiable"
+                    evidence = "no final test result or agent tool log stored"
+            claims.append(
+                ClaimReceipt(
+                    source="chat",
+                    source_index=idx,
+                    agent=agent,
+                    kind="tests",
+                    claim=_clean_text(phrase),
+                    verdict=verdict,
+                    evidence=_clean_text(evidence),
+                )
+            )
+
+        # 4. File delivery claims (elves only)
+        if agent not in {"santa", "qa-elf"} and _FILE_CONTEXT_RE.search(text):
+            seen_files: set[str] = set()
+            for m in _FILE_PATH_RE.finditer(text):
+                fpath = m.group(1)
+                if fpath == "CONTRACT.md" or fpath in seen_files:
+                    continue
+                if _NEGATIVE_AFTER_RE.match(text[m.end() : m.end() + 28]):
+                    continue
+                seen_files.add(fpath)
+                exact = fpath in known_files
+                basename_match = next((kf for kf in sorted(known_files) if kf.endswith("/" + fpath)), None) if "/" not in fpath else None
+                if exact:
+                    verdict = "verified"
+                    evidence = f"{fpath} present in bundle HEAD / touched files"
+                elif basename_match:
+                    verdict = "verified"
+                    evidence = f"matches {basename_match} in bundle HEAD"
+                elif file_truth_available:
+                    verdict = "contradicted"
+                    evidence = f"{fpath} not found in bundle HEAD or ownership touched files"
+                else:
+                    verdict = "unverifiable"
+                    evidence = "no bundle tree or touched-files list available"
+                claims.append(
+                    ClaimReceipt(
+                        source="chat",
+                        source_index=idx,
+                        agent=agent,
+                        kind="file",
+                        claim=_clean_text(fpath),
+                        verdict=verdict,
+                        evidence=_clean_text(evidence),
+                    )
+                )
+
+        # 5. QA round claims
+        if agent == "qa-elf":
+            for m in _QA_CLAIM_RE.finditer(text):
+                rnum = int(m.group(1))
+                claimed_checks = int(m.group(2))
+                rec = qa_by_round.get(rnum)
+                if rec is None:
+                    verdict = "contradicted" if raw_qa_rounds is not None else "unverifiable"
+                    evidence = (
+                        f"QA round {rnum} missing from recorded qa_rounds"
+                        if raw_qa_rounds is not None
+                        else "no qa_rounds metadata stored"
+                    )
+                else:
+                    rec_passed = rec.get("passed") is True or str(rec.get("status") or "").lower() == "passed"
+                    rec_checks = rec.get("checks_run")
+                    if not rec_passed:
+                        verdict = "contradicted"
+                        evidence = f"QA round {rnum} recorded as failed/not passed"
+                    elif isinstance(rec_checks, int) and not isinstance(rec_checks, bool) and rec_checks != claimed_checks:
+                        verdict = "contradicted"
+                        evidence = f"claimed {claimed_checks} checks vs {rec_checks} recorded in summary"
+                    else:
+                        verdict = "verified"
+                        evidence = f"QA round {rnum} passed ({rec_checks or claimed_checks} checks recorded)"
+                claims.append(
+                    ClaimReceipt(
+                        source="chat",
+                        source_index=idx,
+                        agent=agent,
+                        kind="qa",
+                        claim=_clean_text(m.group(0)),
+                        verdict=verdict,
+                        evidence=_clean_text(evidence),
+                    )
+                )
+
+        # 6. App URL live claims
+        if agent == "santa":
+            for m in _APP_URL_CLAIM_RE.finditer(text):
+                claimed_url = m.group(1).rstrip(".,);")
+                if not summary_app_url:
+                    verdict = "unverifiable"
+                    evidence = "no final app_url stored in job metadata/summary"
+                elif claimed_url == summary_app_url:
+                    verdict = "verified"
+                    evidence = "matches stored app_url"
+                else:
+                    verdict = "contradicted"
+                    evidence = f"claimed {claimed_url} != recorded {summary_app_url}"
+                claims.append(
+                    ClaimReceipt(
+                        source="chat",
+                        source_index=idx,
+                        agent=agent,
+                        kind="app_url",
+                        claim=_clean_text(f"live at {claimed_url}"),
+                        verdict=verdict,
+                        evidence=_clean_text(evidence),
+                    )
+                )
+
+    # ------------------------------------------------------------------------- Board done claims
+    for idx, entry in enumerate(data.board):
+        if entry.status.strip().lower() != "done":
+            continue
+        agent = entry.agent.strip()
+        claim_text = f"board done ({entry.summary})" if entry.summary.strip() else "board done"
+        if agent == "santa":
+            job_status = str(summary.get("status") or (meta.status if meta else "") or "").lower()
+            if job_status == "done":
+                verdict = "verified"
+                evidence = "job status is done"
+            elif job_status in {"failed", "cancelled", "error"}:
+                verdict = "contradicted"
+                evidence = f"job status is {job_status}"
+            else:
+                verdict = "unverifiable"
+                evidence = "final job status unknown"
+        elif agent == "qa-elf":
+            if qa_by_round:
+                any_passed = any(
+                    r.get("passed") is True or str(r.get("status") or "").lower() == "passed"
+                    for r in qa_by_round.values()
+                )
+                verdict = "verified" if any_passed else "contradicted"
+                evidence = "passing QA round recorded" if any_passed else "no passing QA round recorded"
+            else:
+                verdict = "unverifiable"
+                evidence = "no qa_rounds metadata stored"
+        else:
+            agent_rows = ownership_by_agent.get(agent, [])
+            violations = [str(v) for r in agent_rows for v in (r.get("violations") or [])]
+            has_branch = any(b.startswith(f"{agent.lower()}/") for b in known_branches)
+            has_commits = bool(commits_by_agent.get(agent))
+            if any(not r.get("clean", True) for r in agent_rows) or violations:
+                verdict = "contradicted"
+                evidence = f"ownership guard violations: {', '.join(violations) or 'out-of-scope edits'}"
+            elif has_commits or has_branch:
+                verdict = "verified"
+                evidence = f"{len(commits_by_agent.get(agent, []))} commit(s) / branch present"
+            elif commit_truth_available or branch_truth_available or ownership_rows:
+                verdict = "contradicted"
+                evidence = f"no commits or branch recorded for {agent}"
+            else:
+                verdict = "unverifiable"
+                evidence = "no commits or bundle metadata available"
+
+        claims.append(
+            ClaimReceipt(
+                source="board",
+                source_index=idx,
+                agent=agent,
+                kind="done",
+                claim=_clean_text(claim_text),
+                verdict=verdict,
+                evidence=_clean_text(evidence),
+            )
+        )
+
+    return ReceiptsReport(job_id=data.job_id, bundle_inspected=facts.available, claims=claims)
+
+
+def format_receipts_table(report: ReceiptsReport) -> Table:
+    """Format claim verification results as a safe Rich terminal table."""
+    table = Table(title=f"Receipts: {terminal_safe(report.job_id)}")
+    table.add_column("Source", no_wrap=True)
+    table.add_column("Agent", no_wrap=True)
+    table.add_column("Kind", no_wrap=True)
+    table.add_column("Claim")
+    table.add_column("Verdict", no_wrap=True)
+    table.add_column("Evidence")
+    styles = {"verified": "green", "contradicted": "bold red", "unverifiable": "yellow"}
+    for item in report.claims:
+        table.add_row(
+            safe_text(f"{item.source}#{item.source_index}"),
+            safe_text(item.agent),
+            safe_text(item.kind),
+            safe_text(item.claim),
+            Text(item.verdict, style=styles[item.verdict]),
+            safe_text(item.evidence),
+        )
+    return table

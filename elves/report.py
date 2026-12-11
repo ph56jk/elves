@@ -69,10 +69,13 @@ class ReportData:
     board: list[BoardEntry] = field(default_factory=list)
     chat: list[ChatMessage] = field(default_factory=list)
     tool_logs: dict[str, list[LogEvent]] = field(default_factory=dict)
+    receipts: Any = None
 
 
 def collect_report_data(disk: Any, job_id: str) -> ReportData:
-    return ReportData(
+    from .receipts import inspect_bundle_facts, verify_job_receipts
+
+    data = ReportData(
         job_id=job_id,
         task=read_task(disk, job_id).replace("# Task", "").strip(),
         meta=read_job_meta(disk, job_id),
@@ -82,6 +85,12 @@ def collect_report_data(disk: Any, job_id: str) -> ReportData:
         chat=read_chat(disk, job_id),
         tool_logs=read_all_tool_logs(disk, job_id),
     )
+    try:
+        bundle_facts = inspect_bundle_facts(disk, job_id)
+    except Exception:
+        bundle_facts = None
+    data.receipts = verify_job_receipts(data, bundle_facts=bundle_facts)
+    return data
 
 
 def planning_summary(summary: dict[str, Any]) -> str | None:
@@ -776,20 +785,61 @@ def render_report_html(
             + render_merge_graph_html(merge_graph, agents)
         )
 
+    from .receipts import verify_job_receipts
+
+    receipts = data.receipts if data.receipts is not None else verify_job_receipts(data)
+    receipts_by_chat = receipts.by_chat_index()
+
     out.append('<h2>Chat</h2><div class="chat">')
-    for m in data.chat:
+    for idx, m in enumerate(data.chat):
         stamp = clock_offset(m.ts_ms, origin)
         iso = utc_iso(m.ts_ms)
+        chat_claims = receipts_by_chat.get(idx)
+        badge_html = ""
+        if chat_claims:
+            verdict = receipts.chat_verdict(idx)
+            pill_cls = "done" if verdict == "verified" else "failed" if verdict == "contradicted" else "working"
+            n_bad = sum(1 for item in chat_claims if item.verdict == "contradicted")
+            n_ok = sum(1 for item in chat_claims if item.verdict == "verified")
+            n_unk = sum(1 for item in chat_claims if item.verdict == "unverifiable")
+            if n_bad:
+                label = f"{n_bad} contradicted" + (f" · {n_ok} verified" if n_ok else "")
+            elif n_ok:
+                label = f"{n_ok} verified"
+            else:
+                label = f"{n_unk} unverifiable"
+            tip = "; ".join(f"{item.claim}: {item.verdict}" for item in chat_claims)
+            badge_html = f'<span class="pill {pill_cls} receipt-badge" title="{_esc(tip)}">{_esc(label)}</span>'
         out.append(
             f'<div class="msg"><time class="t" datetime="{iso}" title="{iso} (UTC)">{stamp}</time>'
             f'<span class="who">{badge(m.agent)}</span>'
-            f'<div class="body">{_chat_body(m.message, agents)}</div></div>'
+            f'<div class="body">{_chat_body(m.message, agents)}{badge_html}</div></div>'
         )
     if not data.chat:
         out.append('<p class="muted">no messages</p>')
     out.append("</div>")
     if data.chat:
         out.append('<p class="sub small">Times are minutes:seconds since the job started.</p>')
+
+    if receipts.total > 0:
+        out.append(
+            "<h2>Receipts</h2>"
+            f'<p class="sub">{receipts.total} claim{"" if receipts.total == 1 else "s"} checked &middot; '
+            f"{receipts.verified} verified &middot; {receipts.contradicted} contradicted &middot; "
+            f"{receipts.unverifiable} unverifiable</p>"
+            "<table><tr><th>Source</th><th>Agent</th><th>Kind</th><th>Claim</th><th>Verdict</th><th>Evidence</th></tr>"
+        )
+        for item in receipts.claims:
+            pill_cls = "done" if item.verdict == "verified" else "failed" if item.verdict == "contradicted" else "working"
+            out.append(
+                f'<tr><td class="nowrap"><code>{_esc(f"{item.source}#{item.source_index}")}</code></td>'
+                f'<td class="nowrap">{badge(item.agent)}</td>'
+                f'<td class="nowrap"><code>{_esc(item.kind)}</code></td>'
+                f"<td>{_esc(item.claim)}</td>"
+                f'<td><span class="pill {pill_cls}">{_esc(item.verdict)}</span></td>'
+                f"<td>{_esc(item.evidence)}</td></tr>"
+            )
+        out.append("</table>")
 
     out.append("<h2>What each agent did</h2>")
     raw_commits = summary.get("commits_by_agent")
