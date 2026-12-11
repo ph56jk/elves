@@ -20,7 +20,7 @@ Live Archil HTTPS app, instant QR preview, 201 OK, safe git pull.
 
 6
 00:00:22,200 --> 00:00:25,800
-10/10 runs done. 51/51 HTTP checks. Up to 3.04× faster.
+10/10 runs done. 51/51 HTTP checks (runs #8–#10). Up to 3.04× faster.
 
 7
 00:00:26,200 --> 00:00:29,600

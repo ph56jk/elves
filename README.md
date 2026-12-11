@@ -17,7 +17,7 @@
 
 | Reliability | Speed | Verification |
 |---|---|---|
-| 10/10 runs done · 0 merge conflicts · 0 repair rounds | 8.8 s sandbox.fork() · 3.04× speedup (Todo API #9 vs #6) | 109/109 unit tests · 51/51 live HTTP checks · 0 host files written |
+| 10/10 runs done · 0 merge conflicts · 0 repair rounds | 8.8 s sandbox.fork() · 3.04× speedup (Todo API #9 vs #6) | 109/109 tests · 51/51 HTTP checks (runs #8–#10) · 0 host files written |
 
 ```bash
 uv sync && cp .env.example .env   # add ARCHIL_API_KEY
@@ -139,7 +139,7 @@ Elves uses Archil as both the execution boundary and the shared control plane (`
 Elves protects the laptop from agent execution; it is not a multi-user authorization system.
 
 - **Claude Code (`isolated`):** Santa and default elves run via `claude -p` with `--tools ""`, `--strict-mcp-config`, and `--allowedTools "mcp__elves__*"`, so built-in local shell and file tools are absent (`0` local tool calls verified live by `elves doctor`).
-- **Codex CLI (`isolated`, verified live by `elves doctor`):** Multi-brain teams (`--team claude:3,codex:3`, no `--allow-contained` needed) launch Codex with an ephemeral stripped `-c model_catalog_json=...` (removing built-in `apply_patch_tool_type`, `shell_type`, searches, and experimental tools, verified fail-closed in `check_auth`), 10 local-execution `--disable` feature flags (`shell_tool`, `unified_exec`, `unified_exec_tty`, `shell_snapshot`, `apps`, `browser_use`, `computer_use`, `view_image`, `plugins`, and `hooks`), `--ignore-user-config`, `--ignore-rules`, `-s read-only`, and an empty `-C` directory (`0` local tool calls, `2` MCP calls, laptop untouched). Historical live Runs `#2–#10` ran earlier when Codex required `--allow-contained` (`contained_dir_clean=true`, `0` host files written).
+- **Codex CLI (`isolated`, verified live by `elves doctor`):** Multi-brain teams (`--team claude:3,codex:3`, no `--allow-contained` needed) launch Codex with an ephemeral stripped `-c model_catalog_json=...` (removing built-in `apply_patch_tool_type`, `shell_type`, searches, and experimental tools, verified fail-closed in `check_auth`), 10 local-execution `--disable` feature flags (`shell_tool`, `unified_exec`, `unified_exec_tty`, `shell_snapshot`, `apps`, `browser_use`, `computer_use`, `view_image`, `plugins`, and `hooks`), `--ignore-user-config`, `--ignore-rules`, `-s read-only`, and an empty `-C` directory (`0` local tool calls, `2` MCP calls, laptop untouched). Earlier Codex runs used `--allow-contained` (`every Codex run: contained_dir_clean=true`, `0` host files written).
 - **Disabled local CLIs (`not enabled`):** `devin`, `pi`, `agy`, `opencode`, and `hermes` remain disabled by project policy (`contained` only or API-key / metered billing boundaries); see [docs/BRAINS.md](docs/BRAINS.md).
 - **Planning isolated from local MCP servers:** Santa's planning `claude -p` call runs with `--tools ""` and `--strict-mcp-config` pointed at an empty MCP config in a fresh temporary directory.
 - **Credentials & allowlisted environment:** Preflight accepts `claude auth status` `authMethod == "claude.ai"` (never `--bare`) and `codex` ChatGPT subscription auth (`billing_risk == False`). `filter_env()` / `clean_claude_env()` keep a minimal allowlist (`PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TERM`, `SHELL`, `TMPDIR`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, plus `LC_*`, `XDG_*`, and `ELVES_*`), with secret-name denial (`ANTHROPIC_*`, `OPENAI_*`, `ARCHIL_*`, `GOOGLE_*`, `*_API_KEY`, `*_AUTH_TOKEN`, `*_SECRET`) taking precedence.

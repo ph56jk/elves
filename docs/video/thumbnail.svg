@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="th-title th-desc">
   <title id="th-title">Elves — One command. A team of AI elves. Zero code on your laptop.</title>
-  <desc id="th-desc">Minimal Tech video thumbnail for Elves showing 10/10 runs, 0 conflicts, 51/51 HTTP checks, and a geometric santa to 3 elves sandbox.fork() diagram in 8.8s.</desc>
+  <desc id="th-desc">Minimal Tech video thumbnail for Elves showing 10/10 runs, 0 conflicts, 51/51 HTTP checks (runs #8–#10), and a geometric santa to 3 elves sandbox.fork() diagram in 8.8s.</desc>
   <defs>
     <pattern id="th-grid" width="24" height="24" patternUnits="userSpaceOnUse">
       <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#121820" stroke-width="1"/>
@@ -41,7 +41,7 @@
   <!-- Metrics strip card -->
   <rect x="64" y="430" width="568" height="162" rx="12" fill="#13181e" stroke="#232c35" stroke-width="1.25"/>
   <text x="90" y="466" font-family="JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="13" font-weight="700" letter-spacing="0.1em" fill="#94a3b2">VERIFIED LIVE BENCHMARKS</text>
-  <text x="90" y="512" font-family="JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="23" font-weight="700" fill="#34d399">10/10 runs · 0 conflicts · 51/51 HTTP</text>
+  <text x="90" y="512" font-family="JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="19.5" font-weight="700" fill="#34d399">10/10 runs · 0 conflicts · 51/51 HTTP (#8–#10)</text>
   <line x1="90" y1="532" x2="606" y2="532" stroke="#232c35" stroke-width="1"/>
   <text x="90" y="564" font-family="JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="17" fill="#dbe4ee">sandbox.fork() 8.8s  ·  3.04× speedup  ·  ~$0.05/run</text>
 

@@ -166,7 +166,7 @@ All public artifacts must cite **exact** persisted metrics from [`docs/RESULTS.m
 
 - **Run Reliability:** `10/10` real runs `done`, `0` merge conflicts, `0` repair rounds.
 - **Fork Speed:** `sandbox.fork()` clones Santa into 3–6 parallel elf sandboxes in **8.8 s**.
-- **Speedup:** **3.04×** faster on Todo API (**#9** `238.2 s` vs **#6** `724.0 s`); **2.71×** on Secret Santa (**#8** `300.7 s` vs **#4** `814.0 s`); **2.07×** on North Pole (**#10** `921.7 s` vs **#5** `1912.9 s`).
-- **Tests & HTTP Acceptance (Bench #8–#10):** `109/109` `node:test` passed (`30/0/0` + `28/0/0` + `51/0/0`), `51/51` HTTP acceptance checks (`11/11` + `16/16` + `24/24`).
-- **Archil Compute Estimates:** `~$0.054` (Run #8 Secret Santa), `~$0.041` (Run #9 Todo API), `~$0.312` (Run #10 6-elf North Pole).
-- **Replay & Mock Labels:** Historical replays show `"Replay of real run #N"`; live mock captures show `"Live Archil run · mock elves (no LLM)"`; isolation claims accurately note that Claude and Codex both verify `0 local tools` via `elves doctor` today, while Runs #2–#10 ran earlier under `contained_dir_clean=true` (`0` host files written).
+- **Speedup (before soft handoffs -> Wave 1):** **3.04×** faster on Todo API (**#9** `238.2 s` vs **#6 before soft handoffs** `724.0 s`); **2.07×** on North Pole (**#10** `921.7 s` vs **#5 before soft handoffs** `1912.9 s`).
+- **Tests & HTTP Acceptance (Bench runs #8–#10):** `109/109` `node:test` passed (`30/0/0` + `28/0/0` + `51/0/0`), `51/51` HTTP acceptance checks (`11/11` + `16/16` + `24/24`).
+- **Archil Compute Estimates:** `~$0.054` (Run #8 Secret Santa, `300.7 s`), `~$0.041` (Run #9 Todo API), `~$0.312` (Run #10 6-elf North Pole).
+- **Replay & Mock Labels:** Historical replays show `"Replay of real run #N"`; live mock captures show `"Live Archil run · mock elves (no LLM)"`; isolation claims accurately note that Claude and Codex both verify `0 local tools` via `elves doctor` today, while `every Codex run: contained_dir_clean=true` (`0` host files written).

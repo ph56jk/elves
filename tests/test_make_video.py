@@ -149,7 +149,7 @@ def test_all_7_scenes_html_honest_labels_mcp_tools_benchmarks_and_zero_emoji(tmp
         assert tool_name in html_by_idx[2]
     assert "claude isolated" in html_by_idx[2]
     assert "codex isolated" in html_by_idx[2]
-    assert "contained_dir_clean=true" in html_by_idx[2]
+    assert "every Codex run: contained_dir_clean=true" in html_by_idx[2]
 
     # Scene 3: Run #8 parallel split + @mentions + proof pills
     assert "Replay of real run #8" in html_by_idx[3]
@@ -168,8 +168,10 @@ def test_all_7_scenes_html_honest_labels_mcp_tools_benchmarks_and_zero_emoji(tmp
 
     # Scene 6: Verified RESULTS.md metrics
     s6 = html_by_idx[6]
-    for token in ("10 / 10", "51 / 51", "3.04×", "2.07×", "2.71×", "$0.041", "$0.312", "$0.054", "238.2", "724.0", "921.7", "1912.9", "300.7", "814.0", "contained_dir_clean=true"):
+    for token in ("10 / 10", "51 / 51", "runs #8–#10", "before soft handoffs", "3.04×", "2.07×", "$0.041", "$0.312", "$0.054", "238.2", "724.0", "921.7", "1912.9", "300.7", "every Codex run: contained_dir_clean=true"):
         assert token in s6
+    assert "2.71" not in s6
+    assert "814.0" not in s6
 
     assert "github.com/ph56jk/elves" in html_by_idx[7]
     assert "ph56jk.github.io/elves" in html_by_idx[7]

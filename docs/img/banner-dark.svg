@@ -48,8 +48,8 @@
       <rect x="270" y="0" width="132" height="30" rx="6" fill="#13181e" stroke="#232c35"/>
       <text class="b-mono" x="336" y="19" text-anchor="middle" font-size="12" font-weight="700" fill="#7dd3fc">3.04× speedup</text>
 
-      <rect x="412" y="0" width="126" height="30" rx="6" fill="#13181e" stroke="#232c35"/>
-      <text class="b-mono" x="475" y="19" text-anchor="middle" font-size="12" font-weight="700" fill="#34d399">51/51 HTTP</text>
+      <rect x="412" y="0" width="184" height="30" rx="6" fill="#13181e" stroke="#232c35"/>
+      <text class="b-mono" x="504" y="19" text-anchor="middle" font-size="12" font-weight="700" fill="#34d399">51/51 HTTP (#8–#10)</text>
     </g>
   </g>
 

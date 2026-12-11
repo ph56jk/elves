@@ -12,7 +12,7 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://ph56jk.github.io/elves/">
 <meta property="og:title" content="Elves — One command. A team of AI elves. Zero code on your laptop.">
-<meta property="og:description" content="Brains on your laptop. Hands in Archil sandboxes. 10/10 verified live runs, 0 merge conflicts, 3.04× speedup, 51/51 HTTP checks.">
+<meta property="og:description" content="Brains on your laptop. Hands in Archil sandboxes. 10/10 verified live runs, 0 merge conflicts, 3.04× speedup, 51/51 HTTP checks (runs #8–#10).">
 <meta property="og:image" content="https://ph56jk.github.io/elves/img/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -20,7 +20,7 @@
 <!-- Twitter Card -->
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Elves — One command. A team of AI elves. Zero code on your laptop.">
-<meta name="twitter:description" content="Brains on your laptop. Hands in Archil sandboxes. 10/10 verified live runs, 0 merge conflicts, 3.04× speedup, 51/51 HTTP checks.">
+<meta name="twitter:description" content="Brains on your laptop. Hands in Archil sandboxes. 10/10 verified live runs, 0 merge conflicts, 3.04× speedup, 51/51 HTTP checks (runs #8–#10).">
 <meta name="twitter:image" content="https://ph56jk.github.io/elves/img/og.png">
 
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23090b0d'/%3E%3Crect x='1' y='1' width='30' height='30' rx='6' fill='none' stroke='%2334d399' stroke-width='1.5'/%3E%3Ccircle cx='16' cy='8.5' r='2.5' fill='%23f0f4f8'/%3E%3Cpath d='M16 11v5.5M16 16.5H8.5V21M16 16.5V21M16 16.5h7.5V21' fill='none' stroke='%2334d399' stroke-width='1.8' stroke-linecap='round'/%3E%3Ccircle cx='8.5' cy='23' r='2.2' fill='%2334d399'/%3E%3Ccircle cx='16' cy='23' r='2.2' fill='%2334d399'/%3E%3Ccircle cx='23.5' cy='23' r='2.2' fill='%237dd3fc'/%3E%3C/svg%3E">
@@ -538,7 +538,7 @@
   .bar-pair { display: grid; gap: 6px; }
   .bar-line {
     display: grid;
-    grid-template-columns: 124px minmax(0, 1fr) 86px;
+    grid-template-columns: 224px minmax(0, 1fr) 86px;
     align-items: center;
     gap: 10px;
     font-family: var(--font-mono);
@@ -771,15 +771,14 @@
     .nav a { font-size: 0.82rem; padding: 6px 8px; }
     .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .grid-3, .grid-2, .qs-grid, .sdk-grid { grid-template-columns: minmax(0, 1fr); }
-    .bar-line { grid-template-columns: 98px minmax(0, 1fr) 74px; font-size: 0.72rem; }
+    .bar-line { grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 0.75rem; }
+    .bar-val { text-align: left; }
   }
   @media (max-width: 440px) {
     .nav a.opt-xs { display: none; }
   }
   @media (max-width: 400px) {
     .stats { grid-template-columns: minmax(0, 1fr); }
-    .bar-line { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-    .bar-val { text-align: left; }
   }
 
   /* Reduced motion */
@@ -908,7 +907,7 @@
       <div class="stat" role="listitem"><b class="mint">10/10</b><span>real Archil runs done</span></div>
       <div class="stat" role="listitem"><b>8.8 s</b><span>sandbox.fork() spawn</span></div>
       <div class="stat" role="listitem"><b class="mint">3.04×</b><span>Wave 1 Todo API speedup</span></div>
-      <div class="stat" role="listitem"><b>51/51</b><span>live HTTP acceptance checks</span></div>
+      <div class="stat" role="listitem"><b>51/51</b><span>HTTP checks (runs #8–#10)</span></div>
       <div class="stat" role="listitem"><b class="mint">0</b><span>conflicts · 0 local tools</span></div>
     </div>
   </div>
@@ -948,45 +947,34 @@
 <section class="alt" id="results" aria-labelledby="results-title">
   <div class="wrap">
     <p class="kicker">Real numbers</p>
-    <h2 id="results-title">10/10 runs done. 0 conflicts. 51/51 HTTP checks.</h2>
+    <h2 id="results-title">10/10 runs done. 0 conflicts. 51/51 HTTP checks (runs #8–#10).</h2>
     <p class="intro">Every number below comes directly from persisted Archil runs recorded in <a href="RESULTS.md" data-gh>RESULTS.md</a> and <a href="../README.md" data-gh>README.md</a>. Enabling Wave 1 parallel cross-elf soft handoffs cut wall time up to <strong>3.04×</strong> while cutting Archil sandbox compute cost over 3×.</p>
 
     <div class="bench-box">
       <div class="bench-box-head">
-        <h3>Sequential waves vs Wave 1 parallel soft handoffs</h3>
+        <h3>Before soft handoffs vs Wave 1 parallel soft handoffs</h3>
         <span>Lower wall time &amp; Archil cost estimate</span>
       </div>
       <div class="compare-list">
         <div class="compare-item">
           <div class="compare-top">
-            <strong>Todo REST API (<code>examples/todo-api.md</code>)</strong>
+            <strong>Todo REST API (<code>examples/todo-api.md</code> · <code>claude:3</code>)</strong>
             <span class="pill mint">3.04× speedup · 3.5× cheaper</span>
           </div>
           <div class="bar-pair">
-            <div class="bar-line"><span>Run #6 (seq)</span><span class="bar-track"><span class="bar-fill" style="width: 37.8%"></span></span><span class="bar-val">724.0 s</span></div>
-            <div class="bar-line"><span>Run #9 (Wave 1)</span><span class="bar-track"><span class="bar-fill fast" style="width: 12.5%"></span></span><span class="bar-val">238.2 s</span></div>
+            <div class="bar-line"><span>#6 before soft handoffs</span><span class="bar-track"><span class="bar-fill" style="width: 37.8%"></span></span><span class="bar-val">724.0 s</span></div>
+            <div class="bar-line"><span>#9 Wave 1</span><span class="bar-track"><span class="bar-fill fast" style="width: 12.5%"></span></span><span class="bar-val">238.2 s</span></div>
           </div>
         </div>
 
         <div class="compare-item">
           <div class="compare-top">
-            <strong>Secret Santa Web App (<code>examples/secret-santa.md</code>)</strong>
-            <span class="pill mint">2.71× speedup · 3.0× cheaper</span>
-          </div>
-          <div class="bar-pair">
-            <div class="bar-line"><span>Run #4 (seq)</span><span class="bar-track"><span class="bar-fill" style="width: 42.6%"></span></span><span class="bar-val">814.0 s</span></div>
-            <div class="bar-line"><span>Run #8 (Wave 1)</span><span class="bar-track"><span class="bar-fill fast" style="width: 15.7%"></span></span><span class="bar-val">300.7 s</span></div>
-          </div>
-        </div>
-
-        <div class="compare-item">
-          <div class="compare-top">
-            <strong>North Pole Dashboard (<code>examples/north-pole.md</code>, 8 packages)</strong>
+            <strong>North Pole Dashboard (<code>examples/north-pole.md</code> · <code>claude:3, codex:3</code> · 8 packages)</strong>
             <span class="pill mint">2.07× speedup · 2.2× cheaper</span>
           </div>
           <div class="bar-pair">
-            <div class="bar-line"><span>Run #5 (seq)</span><span class="bar-track"><span class="bar-fill" style="width: 100%"></span></span><span class="bar-val">1912.9 s</span></div>
-            <div class="bar-line"><span>Run #10 (Wave 1)</span><span class="bar-track"><span class="bar-fill fast" style="width: 48.2%"></span></span><span class="bar-val">921.7 s</span></div>
+            <div class="bar-line"><span>#5 before soft handoffs</span><span class="bar-track"><span class="bar-fill" style="width: 100%"></span></span><span class="bar-val">1912.9 s</span></div>
+            <div class="bar-line"><span>#10 Wave 1</span><span class="bar-track"><span class="bar-fill fast" style="width: 48.2%"></span></span><span class="bar-val">921.7 s</span></div>
           </div>
         </div>
       </div>
@@ -1128,7 +1116,7 @@
     </div>
 
     <div class="honesty-note">
-      <strong>Isolation history &amp; cost transparency:</strong> Both <strong>Claude</strong> and <strong>Codex</strong> are verified <code>isolated</code> (<code>0</code> local tools) via <code>elves doctor</code> today. Earlier historical Runs <code>#2–#10</code> ran before catalog stripping upgraded Codex to <code>isolated</code>, and recorded <code>contained_dir_clean=true</code> (<code>0</code> host files written). Archil compute estimates (<code>~$0.054</code>, <code>~$0.041</code>, <code>~$0.312</code>, plus at most <code>~$0.006</code> for keep-alive) reflect sandbox minutes × hourly vCPU/GiB rates and exclude Claude/OpenAI subscription usage.
+      <strong>Isolation history &amp; cost transparency:</strong> Both <strong>Claude</strong> and <strong>Codex</strong> are verified <code>isolated</code> (<code>0</code> local tools) via <code>elves doctor</code> today. Earlier Codex runs ran before catalog stripping upgraded Codex to <code>isolated</code>, and every Codex run recorded <code>contained_dir_clean=true</code> (<code>0</code> host files written). Archil compute estimates (<code>~$0.054</code>, <code>~$0.041</code>, <code>~$0.312</code>, plus at most <code>~$0.006</code> for keep-alive) reflect sandbox minutes × hourly vCPU/GiB rates and exclude Claude/OpenAI subscription usage.
     </div>
   </div>
 </section>

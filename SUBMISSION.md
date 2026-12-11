@@ -11,7 +11,7 @@
 | **Built Dec 3–14, 2026 (original project)** | Git history in this repository (`main`) | Built from scratch for the Archil Holiday Hackathon (`LICENSE`: MIT). |
 | **Public GitHub repository + clear README** | [github.com/ph56jk/elves](https://github.com/ph56jk/elves) · [README.md](README.md) · [docs/FAQ.md](docs/FAQ.md) | Explains problem, architecture Mermaid diagram, exact Archil SDK table, security model, quickstart, honest limits, and verified results. |
 | **Uses Archil platform meaningfully** | `elves/archil_client.py`, `elves/workshop.py`, `elves/orchestrator.py`, `elves/bridge.py`, `elves/hands.py`, `elves/report.py` | Combines `disks.create`/`get`/`put_object`/`get_object`/`append_object`/`list_objects`/`share` + per-job `SandboxMountSpec(subdirectory=f"jobs/{job_id}")` + `sandboxes.create`/`fork`/`set_timeout`/`exec`/`run`/`expose_port`/`files.upload_file`/`delete`. |
-| **Public or unlisted YouTube demo video** | `VIDEO_URL_HERE` · Kit in [docs/video/shot-list.md](docs/video/shot-list.md) | Reproducible 2:48 (168 s) video built via `scripts/make_video.py` (1080p + 4K master `3840x2160` + X teaser + [demo.gif](docs/img/demo.gif)) using real Run `#8` (`claude:2,codex:1`, 300.7 s, `30/0/0` tests, `11/11` HTTP, `65/65` QA, `~$0.054`) and Run `#10` (`claude:3,codex:3`, 24/24 HTTP, 22 commits); includes [demo.tape](docs/video/demo.tape), [subtitles.srt](docs/video/subtitles.srt), and [thumbnail.svg](docs/video/thumbnail.svg). |
+| **Public or unlisted YouTube demo video** | `VIDEO_URL_HERE` · Kit in [docs/video/shot-list.md](docs/video/shot-list.md) | Reproducible 0:30 (30 s) commercial launch video built via `scripts/make_video.py` (4K master `3840x2160` + 1080p + 9:16 vertical + [demo.gif](docs/img/demo.gif)) using real Run `#8` (`claude:2,codex:1`, 300.7 s, `30/0/0` tests, `11/11` HTTP, `65/65` QA, `~$0.054`) and Run `#10` (`claude:3,codex:3`, 24/24 HTTP, 22 commits); includes [CREDITS.md](docs/video/CREDITS.md), [subtitles.srt](docs/video/subtitles.srt), and [thumbnail.svg](docs/video/thumbnail.svg). |
 | **X post tagging `@archildata` with `#ArchilHolidayHack`** | `X_POST_URL_HERE` · Drafts in [docs/video/x-posts.md](docs/video/x-posts.md) | 3 tested variants (all <= 280 weighted chars including `REPO_URL` and `VIDEO_URL`). |
 
 ## Evidence Highlights for Judges
@@ -26,6 +26,6 @@
 
 - [x] Verify `.env` is untracked (`git status --ignored`) and no API key appears in tracked files
 - [x] Push clean `main` branch to public GitHub repo ([github.com/ph56jk/elves](https://github.com/ph56jk/elves))
-- [ ] Upload the 2:48 (168 s) demo built by `scripts/make_video.py` (following [docs/video/shot-list.md](docs/video/shot-list.md)) to YouTube (`VIDEO_URL_HERE`)
+- [ ] Upload the 0:30 (30 s) commercial demo built by `scripts/make_video.py` (following [docs/video/shot-list.md](docs/video/shot-list.md)) to YouTube (`VIDEO_URL_HERE`)
 - [ ] Publish chosen post from [docs/video/x-posts.md](docs/video/x-posts.md) on X (`X_POST_URL_HERE`)
 - [ ] Update `VIDEO_URL_HERE` in [README.md](README.md) and `VIDEO_URL_HERE` / `X_POST_URL_HERE` in this file

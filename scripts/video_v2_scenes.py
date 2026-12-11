@@ -62,7 +62,7 @@ VERIFIED_BENCHMARKS: tuple[dict[str, Any], ...] = (
     {
         "label": "Todo REST API",
         "team": "claude:3",
-        "baseline_label": "#6 sequential",
+        "baseline_label": "#6 before soft handoffs",
         "baseline_s": 724.0,
         "parallel_label": "#9 Wave 1",
         "parallel_s": 238.2,
@@ -71,20 +71,9 @@ VERIFIED_BENCHMARKS: tuple[dict[str, Any], ...] = (
         "checks": "16/16 HTTP · 28/0/0 tests",
     },
     {
-        "label": "Secret Santa",
-        "team": "claude:2, codex:1",
-        "baseline_label": "#4 initial fork",
-        "baseline_s": 814.0,
-        "parallel_label": "#8 Wave 1",
-        "parallel_s": 300.7,
-        "speedup": "2.71× faster",
-        "cost": "$0.054",
-        "checks": "11/11 HTTP · 30/0/0 tests",
-    },
-    {
         "label": "North Pole (8 pkgs)",
         "team": "claude:3, codex:3",
-        "baseline_label": "#5 sequential",
+        "baseline_label": "#5 before soft handoffs",
         "baseline_s": 1912.9,
         "parallel_label": "#10 Wave 1",
         "parallel_s": 921.7,
@@ -100,7 +89,7 @@ FALLBACK_SUBTITLES: tuple[dict[str, Any], ...] = (
     {"start": 8.2, "end": 13.8, "text": "Replay #8: Claude + Codex code in parallel with live @mentions."},
     {"start": 14.2, "end": 17.8, "text": "Zero merge conflicts. Full swimlane report. Scales to 6 elves."},
     {"start": 18.2, "end": 21.8, "text": "Live Archil HTTPS app, instant QR preview, 201 OK, safe git pull."},
-    {"start": 22.2, "end": 25.8, "text": "10/10 runs done. 51/51 HTTP checks. Up to 3.04× faster."},
+    {"start": 22.2, "end": 25.8, "text": "10/10 runs done. 51/51 HTTP checks (runs #8–#10). Up to 3.04× faster."},
     {"start": 26.2, "end": 29.6, "text": "Elves — brains on your laptop, hands in Archil sandboxes."},
 )
 
@@ -1209,7 +1198,7 @@ def _scene_2_html(spec: SceneSpec, cues: list[dict[str, Any]]) -> str:
         </div>
         <div class="s2-shield">
           <div class="mono" style="font-size:15px;font-weight:800;color:var(--accent-strong);">0 local tools · 0 host writes</div>
-          <div class="mono" style="font-size:12.5px;color:var(--ink);margin-top:4px;">elves doctor: contained_dir_clean=true</div>
+          <div class="mono" style="font-size:12.5px;color:var(--ink);margin-top:4px;">every Codex run: contained_dir_clean=true</div>
         </div>
       </div>
     </div>
@@ -2031,14 +2020,14 @@ def _scene_6_html(spec: SceneSpec, cues: list[dict[str, Any]]) -> str:
   display: flex;
   justify-content: space-between;
 }
-.s6-bars { padding: 22px 26px; display: flex; flex-direction: column; gap: 18px; background: rgba(12, 16, 22, 0.94); }
-.s6-group { display: flex; flex-direction: column; gap: 8px; }
+.s6-bars { padding: 24px 28px; display: flex; flex-direction: column; gap: 22px; background: rgba(12, 16, 22, 0.94); }
+.s6-group { display: flex; flex-direction: column; gap: 9px; }
 .s6-ghead { display: flex; justify-content: space-between; align-items: baseline; }
 .s6-gtitle { font-size: 21px; font-weight: 800; }
 .s6-gmeta { font-family: var(--font-mono); font-size: 14.5px; color: var(--accent-strong); font-weight: 700; }
-.s6-row { display: grid; grid-template-columns: 180px 1fr 130px; align-items: center; gap: 16px; }
-.s6-rlbl { font-family: var(--font-mono); font-size: 14px; color: var(--muted); }
-.s6-track { height: 22px; background: var(--surface-2); border-radius: 6px; overflow: hidden; position: relative; }
+.s6-row { display: grid; grid-template-columns: 248px 1fr 130px; align-items: center; gap: 16px; }
+.s6-rlbl { font-family: var(--font-mono); font-size: 14px; color: var(--muted); white-space: nowrap; }
+.s6-track { height: 24px; background: var(--surface-2); border-radius: 6px; overflow: hidden; position: relative; }
 .s6-fill { height: 100%; border-radius: 6px; width: 0%; position: relative; }
 .s6-fill-mint { background: linear-gradient(90deg, #10b981 0%, #34d399 70%, #6ee7b7 100%); box-shadow: 0 0 18px rgba(52, 211, 153, 0.45); }
 .s6-val { font-family: var(--font-mono); font-size: 16px; font-weight: 800; text-align: right; }
@@ -2072,15 +2061,16 @@ def _scene_6_html(spec: SceneSpec, cues: list[dict[str, Any]]) -> str:
   <div class="s6-kpis">
     <div id="k6-0" class="beam-box"><div id="kb-0" class="beam-spin"></div><div class="beam-inner s6-kpi-inner"><div id="kv-0" class="s6-kpi-v tabnum">10 / 10</div><div class="s6-kpi-l">runs done</div></div></div>
     <div id="k6-1" class="beam-box"><div id="kb-1" class="beam-spin"></div><div class="beam-inner s6-kpi-inner"><div class="s6-kpi-v tabnum">0</div><div class="s6-kpi-l">merge conflicts</div></div></div>
-    <div id="k6-2" class="beam-box"><div id="kb-2" class="beam-spin"></div><div class="beam-inner s6-kpi-inner"><div id="kv-2" class="s6-kpi-v tabnum">51 / 51</div><div class="s6-kpi-l">HTTP · 109 tests</div></div></div>
+    <div id="k6-2" class="beam-box"><div id="kb-2" class="beam-spin"></div><div class="beam-inner s6-kpi-inner"><div id="kv-2" class="s6-kpi-v tabnum">51 / 51</div><div class="s6-kpi-l">HTTP · 109 tests (runs #8–#10)</div></div></div>
     <div id="k6-3" class="beam-box"><div id="kb-3" class="beam-spin"></div><div class="beam-inner s6-kpi-inner"><div id="kv-3" class="s6-kpi-v tabnum">3.04×</div><div class="s6-kpi-l">peak Wave 1 speedup</div></div></div>
   </div>
   <div id="s6-iso" class="s6-iso">
     <span>elves doctor verified · claude isolated · codex isolated · 0 local tools</span>
-    <span>Runs #2-#10: contained_dir_clean=true</span>
+    <span>every Codex run: contained_dir_clean=true</span>
   </div>
   <div class="card s6-bars">
     {"".join(groups_html)}
+    <div class="mono" style="border-top:1px solid var(--border);padding-top:12px;font-size:14.5px;color:var(--muted);display:flex;justify-content:space-between;"><span>Secret Santa #8 (claude:2, codex:1) · Wave 1 measured</span><span style="color:var(--accent-strong);font-weight:700;">300.7 s · $0.054 · 11/11 HTTP · 30/0/0 tests · 65/65 QA</span></div>
   </div>
 </div>
 """
@@ -2103,7 +2093,7 @@ window.__setT = function(t) {
 
   document.getElementById('s6-iso').style.opacity = String(easeOut(prog(t, 0.35, 1.0)));
 
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 2; i++) {
     const p = easeOut(prog(t, 0.55 + i * 0.25, 1.85 + i * 0.25));
     const bSeq = document.getElementById('b-seq-' + i);
     const bPar = document.getElementById('b-par-' + i);
@@ -2366,7 +2356,7 @@ window.__setT = function(t) {
   <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:14px;">{tools_html}</div>
   <div class="vp-card card" style="border-color:var(--accent);background:var(--accent-soft);">
     <div class="mono" style="font-size:22px;font-weight:800;color:var(--accent-strong);">claude isolated · codex isolated</div>
-    <div class="mono" style="font-size:17px;color:var(--ink);">elves doctor verified · contained_dir_clean=true</div>
+    <div class="mono" style="font-size:17px;color:var(--ink);">every Codex run: contained_dir_clean=true</div>
   </div>
 </div>"""
         scene_js = """
@@ -2479,7 +2469,7 @@ window.__setT = function(t) {
   <h2 class="vp-h1" style="font-size:50px;">Verified Archil Results</h2>
   <div class="vp-kpi-grid">
     <div class="card vp-card"><div id="vp-k1" class="vp-kpi-num tabnum">10 / 10</div><div class="mono" style="font-size:18px;color:var(--muted)">Real runs done</div></div>
-    <div class="card vp-card"><div id="vp-k2" class="vp-kpi-num tabnum">51 / 51</div><div class="mono" style="font-size:18px;color:var(--muted)">HTTP checks pass</div></div>
+    <div class="card vp-card"><div id="vp-k2" class="vp-kpi-num tabnum">51 / 51</div><div class="mono" style="font-size:18px;color:var(--muted)">HTTP checks (runs #8–#10)</div></div>
   </div>
   <div class="card vp-card" style="gap:20px;">{bars}</div>
 </div>"""
@@ -2490,7 +2480,7 @@ window.__setT = function(t) {
   const p = easeOut(prog(t, 0.2, 2.2));
   document.getElementById('vp-k1').textContent = `${Math.round(10 * p)} / 10`;
   document.getElementById('vp-k2').textContent = `${Math.round(51 * p)} / 51`;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 2; i++) {
     const b = document.getElementById('vp-bar-' + i);
     b.style.width = `${(parseFloat(b.getAttribute('data-pct')) * p).toFixed(1)}%`;
   }
@@ -2551,7 +2541,7 @@ def build_thumbnail_html(raw_dir: Path) -> str:
     <div class="th-pills">
       <span class="th-pill">8.8s fork</span>
       <span class="th-pill">10/10 runs done</span>
-      <span class="th-pill">51/51 HTTP</span>
+      <span class="th-pill">51/51 HTTP (#8–#10)</span>
       <span class="th-pill">3.04× speedup</span>
     </div>
   </div>
@@ -2624,7 +2614,7 @@ def build_gif_loop_html(raw_dir: Path) -> str:
       <div style="display:flex;justify-content:space-between;" class="mono"><span>elf-3 [codex] · ui</span><span style="color:var(--info)">48190ea</span></div>
       <div class="g-bar"><div id="gf-3" class="g-fill" style="background:linear-gradient(90deg,#0284c7,#7dd3fc)"></div></div>
     </div></div>
-    <div class="mono" style="font-size:17px;color:var(--accent-strong);font-weight:800;">10/10 runs done · 0 conflicts · 51/51 HTTP · 3.04× speedup</div>
+    <div class="mono" style="font-size:17px;color:var(--accent-strong);font-weight:800;">10/10 runs done · 0 conflicts · 51/51 HTTP (#8–#10) · 3.04× speedup</div>
   </div>
   <div style="display:flex;flex-direction:column;align-items:center;gap:12px;">
     <div id="g-phone" style="width:274px;height:520px;border-radius:34px;background:#0d1117;border:2px solid var(--accent);padding:12px 10px;display:flex;flex-direction:column;gap:8px;align-items:center;box-shadow:0 24px 48px rgba(0,0,0,0.55),0 0 26px rgba(52,211,153,0.18);">
@@ -2650,7 +2640,7 @@ window.__setT = function(t) {
     return _wrap_html_doc(
         title="Elves · README Demo Loop",
         section_label="8.8s Fork · 0 Host Writes",
-        badge="10/10 runs · 51/51 HTTP",
+        badge="10/10 runs · 51/51 HTTP (#8–#10)",
         global_start_s=0.0,
         cues=[],
         body_html=body_html,

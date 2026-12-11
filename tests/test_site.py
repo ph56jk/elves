@@ -195,8 +195,16 @@ def test_no_stray_placeholders_in_site_or_brand(path: Path) -> None:
 
 def test_verified_numbers_and_no_secrets_or_private_paths() -> None:
     index_text = INDEX_HTML.read_text(encoding="utf-8")
-    for fact in ("10/10", "8.8", "3.04", "51/51", "$0.054", "$0.041", "$0.312"):
+    for fact in ("10/10", "8.8", "3.04", "2.07", "51/51", "runs #8–#10", "before soft handoffs", "$0.054", "$0.041", "$0.312"):
         assert fact in index_text, f"Missing verified metric {fact!r} in docs/index.html"
+    assert "2.71" not in index_text
+    assert "814.0" not in index_text
+
+    brand_text = BRAND_MD.read_text(encoding="utf-8")
+    assert "2.71" not in brand_text
+    assert "814.0" not in brand_text
+    assert "runs #8–#10" in brand_text
+    assert "before soft handoffs" in brand_text
 
     targets = [INDEX_HTML, BRAND_MD, *SVG_ASSETS]
     secret_patterns = (
