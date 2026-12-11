@@ -13,7 +13,7 @@ import elves.cli as cli
 from elves.config import Settings
 from elves.models import BoardEntry, ChatMessage, JobMetadata, LogEvent
 from elves.pull import bundle_key
-from elves.receipts import inspect_bundle_facts, verify_job_receipts
+from elves.receipts import BundleFacts, inspect_bundle_facts, verify_job_receipts
 from elves.report import ReportData, collect_report_data, render_report_html
 from elves.report_md import render_report_markdown
 from elves.workshop import (
@@ -256,3 +256,35 @@ def test_collect_report_data_and_cli_receipts_json_and_table(tmp_path, monkeypat
     assert parsed["job_id"] == job_id
     assert parsed["bundle_inspected"] is True
     assert parsed["counts"]["verified"] >= 4
+
+
+def test_receipts_verifies_all_digit_and_all_alpha_known_short_shas():
+    facts = BundleFacts(
+        available=True,
+        commit_shas={"1234567" + "a" * 33, "abcdefa" + "0" * 33},
+    )
+    data = ReportData(
+        job_id="20261211-all-digit-sha",
+        chat=[
+            ChatMessage(
+                ts_ms=1000,
+                agent="elf-1",
+                message="pushed at 1234567 and commit abcdefa; ignore date at 20261211 and word at decafed.",
+            )
+        ],
+    )
+    rep = verify_job_receipts(data, bundle_facts=facts)
+    commit_claims = {(c.claim, c.verdict) for c in rep.claims if c.kind == "commit"}
+    assert commit_claims == {("commit 1234567", "verified"), ("commit abcdefa", "verified")}
+    assert rep.contradicted == 0
+
+    no_bundle_data = ReportData(
+        job_id="20261211-all-digit-sha-summary",
+        summary={"commits_by_agent": {"elf-1": ["7654321 init"]}},
+        chat=[ChatMessage(ts_ms=1000, agent="elf-1", message="committed at 7654321, note date at 20261211.")],
+    )
+    rep_summary = verify_job_receipts(no_bundle_data)
+    assert {(c.claim, c.verdict) for c in rep_summary.claims if c.kind == "commit"} == {
+        ("commit 7654321", "verified")
+    }
+    assert rep_summary.contradicted == 0

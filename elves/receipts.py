@@ -35,6 +35,8 @@ _SHA_PATTERNS = (
     re.compile(r"\(\s*`?([0-9a-f]{7,40})`?\s*\)"),
 )
 _ANY_SHA_RE = re.compile(r"\b([0-9a-f]{7,40})\b")
+_LEADING_SHA_RE = re.compile(r"^([0-9a-f]{7,40})\b")
+_GRAPH_SHA_RE = re.compile(r"^[\s*|/\\-]+\s*([0-9a-f]{7,40})\b")
 _BRANCH_RE = re.compile(r"(?:origin/|@)?(elf-\d+/[a-z0-9][a-z0-9._-]*)\b")
 _BRANCH_CONTEXT_RE = re.compile(
     r"\b(?:pushed|merge[sd]?|branch|ready|done|on|at|to|from)\b", re.IGNORECASE
@@ -325,6 +327,9 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
             if isinstance(items, (list, tuple)):
                 commits_by_agent[str(agent)] = [str(x) for x in items]
                 for entry in commits_by_agent[str(agent)]:
+                    lead = _LEADING_SHA_RE.match(entry.strip())
+                    if lead:
+                        known_shas.add(lead.group(1).lower())
                     for match in _ANY_SHA_RE.finditer(entry):
                         sha = match.group(1).lower()
                         if _is_plausible_sha(sha):
@@ -332,6 +337,9 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
 
     merge_graph = str(summary.get("merge_graph") or "")
     for line in merge_graph.splitlines():
+        graph_sha = _GRAPH_SHA_RE.match(line)
+        if graph_sha:
+            known_shas.add(graph_sha.group(1).lower())
         for match in _ANY_SHA_RE.finditer(line):
             sha = match.group(1).lower()
             if _is_plausible_sha(sha):
@@ -412,12 +420,14 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
         for pat in _SHA_PATTERNS:
             for m in pat.finditer(text):
                 sha = m.group(1).lower()
-                if sha in seen_shas or not _is_plausible_sha(sha):
+                if sha in seen_shas:
                     continue
                 if _NEGATIVE_AFTER_RE.match(text[m.end() : m.end() + 25]):
                     continue
-                seen_shas.add(sha)
                 matched = next((full for full in known_shas if full.startswith(sha) or sha.startswith(full)), None)
+                if matched is None and not _is_plausible_sha(sha):
+                    continue
+                seen_shas.add(sha)
                 if matched:
                     verdict: Verdict = "verified"
                     evidence = f"commit {matched[:7]} present in bundle/history"
