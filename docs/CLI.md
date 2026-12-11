@@ -56,6 +56,7 @@ Hands a task to Santa and a team of elves. Pass exactly one task source: inline 
 | `--mock` | off | Use scripted mock elves: no Claude calls and no Claude quota. Real Archil sandboxes are still used, and the task text is ignored in favour of a fixed tiny Node app. |
 | `--keep-alive MINUTES` | `30` | How long Santa's sandbox, the app, and the live dashboard stay up after a successful run. `0` deletes Santa immediately, so the printed URLs stop working. |
 | `--timeout SECONDS` | `1200` | Per-attempt timeout for each elf brain (elf sandbox TTL scales via `elf_ttl_seconds(timeout)`). Planning and repair calls have their own fixed 600-second timeouts. |
+| `--no-keep-awake` | off | Do not inhibit laptop sleep while waiting on the run (default is to inhibit idle sleep on Linux, macOS, and Windows best-effort). |
 | `--env-file PATH` | `.env` | The `.env` file to read for configuration. |
 
 At the start of the run, the CLI prints the job id and `>> Live dashboard: https://...`. Each of the six phases gets a numbered header (`4/6 WORK · 2m 05s`) followed by short detail lines: the plan, each scheduler wave, the merge and test result, and the app URL. While Santa plans, a spinner (or, in logs, a line every 30 seconds) shows the elapsed time. At the end, `elves run` prints the "Elves run summary" box (`Status`, `QA`, `App`, `Dashboard`, `Report`, `Time`, `Phases`, `Cost`, `Stays up`, and a QR code of the app on interactive terminals).
@@ -95,6 +96,7 @@ Safe-hands mode ([guide](SAFE_HANDS.md)): creates one labelled, TTL-limited Arch
 | `--model MODEL` | Claude Code's default | Claude model for the session (not with `--print-config`). |
 | `--keep` | off | Leave the sandbox running at exit until its TTL (`elves cleanup --job JOB` deletes it sooner). With `--print-config`, return at once instead of holding the sandbox. |
 | `--no-snapshot` | off | Do not save `/work` as a git bundle at exit. |
+| `--no-keep-awake` | off | Do not inhibit laptop sleep while this session stays open. |
 | `--env-file PATH` | `.env` | The `.env` file. With `--print-config` it must hold the same `ARCHIL_API_KEY`, `ARCHIL_REGION` and `ELVES_DISK_ID` the command used, because the other client's bridge reads only that file. |
 
 ## `elves watch JOB`

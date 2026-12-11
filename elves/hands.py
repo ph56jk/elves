@@ -137,6 +137,7 @@ class HandsOptions:
     model: str | None = None
     keep: bool = False
     snapshot: bool = True
+    keep_awake: bool = True
 
     def validate(self) -> None:
         if not 1 <= self.ttl_minutes <= MAX_TTL_MINUTES:
@@ -883,11 +884,18 @@ def run_hands(
     session = _Session(settings, options, client=client, disk=disk, job_id=unique_job_id(disk, HANDS_MODE), out=out, err=err)
     restore_signals = _terminate_as_interrupt()
     try:
-        session.start()
-        if options.print_config:
-            session.serve_config(binary, env_file, waiter or wait_until_released)
-        else:
-            session.run_claude(binary, launcher or launch_interactive)
+        from .keep_awake import keep_awake
+
+        with keep_awake(
+            "Elves hands session active",
+            enabled=options.keep_awake,
+            on_warning=lambda msg: err.print(f"[yellow]Warning:[/yellow] {msg}"),
+        ):
+            session.start()
+            if options.print_config:
+                session.serve_config(binary, env_file, waiter or wait_until_released)
+            else:
+                session.run_claude(binary, launcher or launch_interactive)
     except KeyboardInterrupt:
         session.result.status = "cancelled"
         session.result.exit_code = EXIT_CANCELLED
@@ -927,6 +935,9 @@ def hands_command(
     model: Optional[str] = typer.Option(None, "--model", help="Claude model for the session (default: Claude Code's)."),
     keep: bool = typer.Option(False, "--keep", help="Leave the sandbox running at exit (Archil deletes it at its TTL)."),
     no_snapshot: bool = typer.Option(False, "--no-snapshot", help="Do not save /work as a git bundle at exit."),
+    no_keep_awake: bool = typer.Option(
+        False, "--no-keep-awake", help="Do not inhibit laptop sleep while this session stays open."
+    ),
     env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
 ) -> None:
     """Give Claude Code one Archil sandbox as its only hands: no local tools (or print the MCP config)."""
@@ -942,6 +953,7 @@ def hands_command(
         model=model,
         keep=keep,
         snapshot=not no_snapshot,
+        keep_awake=not no_keep_awake,
     )
     try:
         settings = load_settings(env_file)

@@ -215,6 +215,9 @@ def run(
     keep_alive: int = typer.Option(30, "--keep-alive", help="Minutes Santa's sandbox (and the app) stays up."),
     timeout: int = typer.Option(1200, "--timeout", help="Per-elf brain timeout in seconds."),
     env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
+    no_keep_awake: bool = typer.Option(
+        False, "--no-keep-awake", help="Do not inhibit laptop sleep while waiting on the run."
+    ),
 ) -> None:
     """Hand a task to Santa and a team of elves."""
     from . import preflight
@@ -250,24 +253,31 @@ def run(
         return
 
     try:
+        from .keep_awake import keep_awake
+
         settings = load_settings(env_file)
         preflight.check_run(settings, env_file, mock=mock)
-        result = run_job(
-            settings,
-            task_text,
-            elves=parsed_elves,
-            team=team,
-            santa_brain=santa,
-            allow_contained=allow_contained,
-            enable_qa=not no_qa,
-            repo_url=repo,
-            mock=mock,
-            keep_alive_minutes=keep_alive,
-            brain_timeout=timeout,
-            env_file=env_file.resolve(),
-            console=console,
-            source_issue=source_issue,
-        )
+        with keep_awake(
+            "Elves run waiting on agents and Archil sandboxes",
+            enabled=not no_keep_awake,
+            on_warning=lambda msg: err.print(f"[yellow]Warning:[/yellow] {msg}"),
+        ):
+            result = run_job(
+                settings,
+                task_text,
+                elves=parsed_elves,
+                team=team,
+                santa_brain=santa,
+                allow_contained=allow_contained,
+                enable_qa=not no_qa,
+                repo_url=repo,
+                mock=mock,
+                keep_alive_minutes=keep_alive,
+                brain_timeout=timeout,
+                env_file=env_file.resolve(),
+                console=console,
+                source_issue=source_issue,
+            )
     except (ConfigError, OrchestratorError) as exc:
         _fail_friendly(exc)
         return

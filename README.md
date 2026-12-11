@@ -195,7 +195,7 @@ Elves protects the laptop from agent execution; it is not a multi-user authoriza
 
 ### Complete CLI options
 
-- **`elves run [TASK]`:** `--task-file PATH`, `--issue URL`, `--elves <auto|1-19>`, `--team SPEC` (e.g. `claude:3,codex:3`), `--santa BRAIN` (hidden; default `claude`), `--allow-contained`, `--no-qa`, `--repo URL`, `--mock`, `--keep-alive MINUTES` (default `30`), `--timeout SECONDS` (default `1200`), `--env-file PATH`.
+- **`elves run [TASK]`:** `--task-file PATH`, `--issue URL`, `--elves <auto|1-19>`, `--team SPEC` (e.g. `claude:3,codex:3`), `--santa BRAIN` (hidden; default `claude`), `--allow-contained`, `--no-qa`, `--repo URL`, `--mock`, `--keep-alive MINUTES` (default `30`), `--timeout SECONDS` (default `1200`), `--no-keep-awake`, `--env-file PATH`.
 - **`elves watch JOB`:** `--interval SECONDS` (default `1.5`), `--once`, `--until-done`, `--replay`, `--speed MULTIPLIER` (default `20.0`), `--env-file PATH`.
 - **`elves report JOB`:** `--markdown`, `--env-file PATH`.
 - **`elves cleanup`:** `--job JOB`, `--yes` (`-y`), `--env-file PATH`.
