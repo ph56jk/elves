@@ -526,3 +526,36 @@ def test_update_env_disk_id_leaves_no_temporary_file_and_the_old_env_when_the_sw
 
     assert env_path.read_bytes() == b"A=1\n"
     assert [p.name for p in tmp_path.iterdir()] == [".env"]
+
+
+def test_run_brains_parallel_preserves_spec_order_regardless_of_completion_order(monkeypatch, tmp_path):
+    finished_others = threading.Event()
+    finished_count = 0
+    count_lock = threading.Lock()
+    completion_order: list[str] = []
+
+    def staggered_run_brain(spec: BrainSpec, disk, job_id: str, cancel: threading.Event | None = None) -> BrainRunResult:
+        nonlocal finished_count
+        if spec.agent == "elf-1":
+            assert finished_others.wait(timeout=2.0), "other elves did not finish in time"
+        else:
+            with count_lock:
+                completion_order.append(spec.agent)
+                finished_count += 1
+                if finished_count == 2:
+                    finished_others.set()
+            return BrainRunResult(agent=spec.agent, exit_code=0, tool_calls=1)
+        with count_lock:
+            completion_order.append(spec.agent)
+        return BrainRunResult(agent=spec.agent, exit_code=0, tool_calls=1)
+
+    monkeypatch.setattr(brain_runner, "run_brain", staggered_run_brain)
+    specs = [
+        BrainSpec(agent=name, command=[sys.executable, "-c", "pass"], cwd=str(tmp_path), env={})
+        for name in ("elf-1", "elf-2", "elf-3")
+    ]
+
+    results = run_brains_parallel(specs, MemDisk(), "order-job")
+
+    assert completion_order[-1] == "elf-1"
+    assert list(results) == ["elf-1", "elf-2", "elf-3"]

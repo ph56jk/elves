@@ -37,22 +37,29 @@ class MemDisk:
 
     def __init__(self) -> None:
         self.store: dict[str, bytes] = {}
+        self._mem_lock = threading.Lock()
 
     def put_object(self, key, body, content_type=None):
-        self.store[key] = body.encode() if isinstance(body, str) else bytes(body)
+        payload = body.encode() if isinstance(body, str) else bytes(body)
+        with self._mem_lock:
+            self.store[key] = payload
 
     def get_object(self, key):
-        if key not in self.store:
-            raise KeyError(key)
-        return self.store[key]
+        with self._mem_lock:
+            if key not in self.store:
+                raise KeyError(key)
+            return self.store[key]
 
     def append_object(self, key, body, content_type=None):
-        self.store[key] = self.store.get(key, b"") + bytes(body)
+        chunk = bytes(body)
+        with self._mem_lock:
+            self.store[key] = self.store.get(key, b"") + chunk
 
     def list_objects(self, prefix=None, *, recursive=False, **_):
         prefix = prefix or ""
         objects, prefixes = [], set()
-        snapshot = self.store.copy()  # the live dashboard thread may write while another thread lists
+        with self._mem_lock:
+            snapshot = self.store.copy()  # the live dashboard thread may write while another thread lists
         for key in sorted(snapshot):
             if not key.startswith(prefix):
                 continue

@@ -604,4 +604,4 @@ def run_brains_parallel(
         max_concurrent=max_concurrent,
         name_fn=lambda spec: f"elves-brain-{spec.agent}",
     )
-    return out
+    return {spec.agent: out[spec.agent] for spec in specs if spec.agent in out}

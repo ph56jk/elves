@@ -100,7 +100,7 @@ from .repo_inspect import (
     validate_repo_url,
 )
 from .report import publish_report
-from .report_visuals import format_test_counts, parse_test_counts
+from .report_visuals import agent_sort_key, format_test_counts, parse_test_counts
 from .run_progress import (
     heartbeat,
     print_detail,
@@ -299,9 +299,9 @@ class _Run:
                 )
 
     def usage_list(self) -> list[SandboxUsage]:
-        """Santa first, then the elves in name order."""
+        """Santa first, then elves in numeric order (elf-2 before elf-10), then everyone else."""
         with self._lock:
-            return sorted(self.usage.values(), key=lambda u: (u.agent != "santa", u.agent))
+            return sorted(self.usage.values(), key=lambda u: agent_sort_key(u.agent))
 
     def track_elf(self, agent: str, sandbox: Any, started_ms: int | None = None, max_ttl_seconds: int = 1800) -> None:
         with self._lock:
@@ -316,7 +316,7 @@ class _Run:
 
     def delete_elves(self) -> list[str]:
         with self._lock:
-            boxes = list(self.elves.items())
+            boxes = sorted(self.elves.items(), key=lambda item: agent_sort_key(item[0]))
             self.elves = {}
         if not boxes:
             return []
@@ -911,8 +911,8 @@ def _run_parallel_setup(
     name_prefix: str,
     on_cancel: Callable[[], None],
 ) -> list[str]:
-    """Run ``setup_fn(slot)`` concurrently with cancel-safe thread draining; returns error strings."""
-    errors: list[str] = []
+    """Run ``setup_fn(slot)`` concurrently with cancel-safe thread draining; returns error strings in ``slots`` order."""
+    errors_by_slot: dict[str, str] = {}
     errors_lock = threading.Lock()
 
     def wrapped(slot: str) -> None:
@@ -920,7 +920,7 @@ def _run_parallel_setup(
             setup_fn(slot)
         except Exception as exc:
             with errors_lock:
-                errors.append(f"{type(exc).__name__}: {exc}")
+                errors_by_slot[slot] = f"{type(exc).__name__}: {exc}"
 
     run_cancel_safe(
         slots,
@@ -929,7 +929,7 @@ def _run_parallel_setup(
         name_fn=lambda slot: f"{name_prefix}-{slot}",
         on_cancel=on_cancel,
     )
-    return errors
+    return [errors_by_slot[slot] for slot in slots if slot in errors_by_slot]
 
 
 def _spawn_elves_via_fork(

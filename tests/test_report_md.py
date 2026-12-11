@@ -1,7 +1,7 @@
 import re
 from datetime import datetime
 
-from elves.models import BoardEntry, ChatMessage, IntegrationConfig, JobMetadata, LogEvent, TaskSpec, WorkshopPlan
+from elves.models import BoardEntry, ChatMessage, IntegrationConfig, JobMetadata, LogEvent, SandboxUsage, TaskSpec, WorkshopPlan
 from elves.report import ReportData
 from elves.report_md import render_report_markdown
 
@@ -403,3 +403,26 @@ def test_markdown_contained_notice_renders_clean_and_dirty_post_run_dir_checks()
     assert "\\<bad.txt\\>" in dirty_md
     assert secret not in dirty_md
     assert "\\[REDACTED\\]" in dirty_md
+
+
+def test_markdown_sorts_archil_sandboxes_table_by_agent_order():
+    report = data()
+    report.meta = report.meta.model_copy(
+        update={
+            "sandboxes": [
+                SandboxUsage(agent="elf-10", sandbox_id="sbx-10-123456", started_ms=400, ended_ms=500),
+                SandboxUsage(agent="elf-2", sandbox_id="sbx-2-123456", started_ms=300, ended_ms=400),
+                SandboxUsage(agent="santa", sandbox_id="sbx-s-123456", started_ms=100, ended_ms=600),
+                SandboxUsage(agent="elf-1", sandbox_id="sbx-1-123456", started_ms=200, ended_ms=350),
+            ]
+        }
+    )
+
+    md = render_report_markdown(report)
+    section = md.split("## Archil sandboxes", 1)[1].split("## ", 1)[0]
+    agents_in_order = [
+        line.split("|")[1].strip()
+        for line in section.splitlines()
+        if line.startswith("| ") and not line.startswith("| Agent ") and not line.startswith("| ---")
+    ]
+    assert agents_in_order == ["santa", "elf-1", "elf-2", "elf-10"]

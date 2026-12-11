@@ -21,7 +21,7 @@ from .report import (
     public_text,
     repo_summary_rows,
 )
-from .report_visuals import format_test_counts, safe_float, safe_int, safe_time_hms
+from .report_visuals import agent_sort_key, format_test_counts, safe_float, safe_int, safe_time_hms
 
 _NOTABLE_MARKDOWN_TOOLS = {"bash", "write_file", "edit_file", "read_file", "grep"}
 _MAX_TOOL_EVENTS_PER_AGENT = 40
@@ -245,7 +245,7 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
                         "live" if usage.ended_ms is None else "done",
                         f"{usage.vcpu} vCPU / {usage.mem_mib} MiB",
                     ]
-                    for usage in meta.sandboxes
+                    for usage in sorted(meta.sandboxes, key=lambda u: (agent_sort_key(u.agent), u.started_ms))
                 ],
             )
         )

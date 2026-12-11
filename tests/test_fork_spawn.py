@@ -246,7 +246,9 @@ def test_a_fork_left_behind_by_a_failed_fork_call_is_deleted_before_the_fallback
 
     assert result.status == "done", result.error
     assert result.spawn_mode == "create"
-    first_fresh_elf = client.log.index(("create", "elf-1"))
+    first_fresh_elf = next(
+        i for i, (verb, agent) in enumerate(client.log) if verb == "create" and agent and agent.startswith("elf-")
+    )
     deleted_before_fallback = [agent for verb, agent in client.log[:first_fresh_elf] if verb == "delete"]
     assert sorted(deleted_before_fallback) == ["elf-1", "elf-2"]  # the good fork and the orphan
     assert all(box.deleted for box in client.created)

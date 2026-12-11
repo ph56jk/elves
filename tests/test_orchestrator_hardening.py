@@ -346,3 +346,27 @@ def test_sigterm_during_work_is_a_cancellation_that_cleans_up_and_restores_the_h
     assert seen["cancel"].is_set()  # brain subprocesses are told to stop
     assert client.created and all(box.deleted for box in client.created)
     assert handler_after is caller_handler  # the caller's SIGTERM handler is put back
+
+
+def test_run_parallel_setup_returns_errors_in_slot_order():
+    import threading
+
+    elf2_failed = threading.Event()
+
+    def setup(slot: str) -> None:
+        if slot == "elf-1":
+            assert elf2_failed.wait(timeout=2.0), "elf-2 did not fail first"
+            raise RuntimeError("elf-1 boom")
+        try:
+            raise RuntimeError("elf-2 boom")
+        finally:
+            elf2_failed.set()
+
+    errors = orchestrator._run_parallel_setup(
+        ["elf-1", "elf-2"],
+        setup,
+        threading.Event(),
+        name_prefix="elves-test",
+        on_cancel=lambda: None,
+    )
+    assert errors == ["RuntimeError: elf-1 boom", "RuntimeError: elf-2 boom"]
