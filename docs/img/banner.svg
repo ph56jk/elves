@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="260" viewBox="0 0 1200 260" role="img" aria-labelledby="ba-title ba-desc">
+  <title id="ba-title">Elves — One command. A team of AI elves. Zero code on your laptop.</title>
+  <desc id="ba-desc">Adaptive Minimal Tech banner showing Elves wordmark, tagline, verified benchmark strip, and a geometric sandbox.fork() diagram fanning from santa into elf-1, elf-2 (claude) and elf-3 (codex) in 8.8s.</desc>
+  <style>
+    .ba-root {
+      --bg: #fafafa;
+      --elev: #f3f5f7;
+      --card: #ffffff;
+      --border: #dfe5ec;
+      --border-strong: #c5cfd9;
+      --ink: #11161c;
+      --muted: #4b5766;
+      --accent: #047857;
+      --claude-bg: #e6f7f0;
+      --claude-border: #a7f3d0;
+      --codex-ink: #0369a1;
+      --codex-bg: #e0f2fe;
+      --codex-border: #bae6fd;
+      --grid: #e8edf2;
+    }
+    @media (prefers-color-scheme: dark) {
+      .ba-root {
+        --bg: #090b0d;
+        --elev: #0f1317;
+        --card: #13181e;
+        --border: #232c35;
+        --border-strong: #323f4d;
+        --ink: #f0f4f8;
+        --muted: #94a3b2;
+        --accent: #34d399;
+        --claude-bg: #0c261d;
+        --claude-border: #1f4f3c;
+        --codex-ink: #7dd3fc;
+        --codex-bg: #0f2433;
+        --codex-border: #234761;
+        --grid: #11161c;
+      }
+    }
+    .b-sans { font-family: "Inter", "Adwaita Sans", "Noto Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    .b-mono { font-family: "JetBrains Mono", "JetBrainsMono Nerd Font", "Adwaita Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .ba-bg { fill: var(--bg); }
+    .ba-frame { fill: none; stroke: var(--border); }
+    .ba-grid-line { stroke: var(--grid); stroke-width: 1; }
+    .ba-elev { fill: var(--elev); stroke: var(--border-strong); }
+    .ba-card { fill: var(--card); stroke: var(--border); }
+    .ba-card-acc { fill: var(--card); stroke: var(--accent); stroke-width: 1.5; }
+    .ba-card-acc-thin { fill: var(--card); stroke: var(--accent); stroke-width: 1.25; }
+    .ba-ink { fill: var(--ink); }
+    .ba-muted { fill: var(--muted); }
+    .ba-accent { fill: var(--accent); }
+    .ba-accent-stroke { stroke: var(--accent); fill: none; }
+    .ba-claude-pill { fill: var(--claude-bg); stroke: var(--claude-border); }
+    .ba-codex-pill { fill: var(--codex-bg); stroke: var(--codex-border); }
+    .ba-codex { fill: var(--codex-ink); }
+  </style>
+  <defs>
+    <pattern id="ba-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path class="ba-grid-line" d="M 24 0 L 0 0 0 24" fill="none"/>
+    </pattern>
+  </defs>
+
+  <g class="ba-root">
+    <rect class="ba-bg" width="1200" height="260" rx="12"/>
+    <rect width="1200" height="260" rx="12" fill="url(#ba-grid)" opacity="0.75"/>
+    <rect class="ba-frame" x="0.5" y="0.5" width="1199" height="259" rx="12"/>
+
+    <!-- Left brand block -->
+    <g transform="translate(48, 38)">
+      <rect class="ba-card-acc" x="0" y="4" width="44" height="44" rx="10"/>
+      <circle class="ba-ink" cx="22" cy="15" r="3.5"/>
+      <path class="ba-accent-stroke" d="M22 18.5 V25 M22 25 H12 V31 M22 25 V31 M22 25 H32 V31" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle class="ba-accent" cx="12" cy="34" r="3"/>
+      <circle class="ba-accent" cx="22" cy="34" r="3"/>
+      <circle class="ba-codex" cx="32" cy="34" r="3"/>
+
+      <text class="b-sans ba-ink" x="60" y="40" font-size="42" font-weight="800" letter-spacing="-0.03em">Elves</text>
+      <rect class="ba-claude-pill" x="180" y="16" width="212" height="22" rx="6"/>
+      <text class="b-mono ba-accent" x="286" y="31" text-anchor="middle" font-size="11" font-weight="700">ARCHIL SANDBOX TEAM</text>
+
+      <rect class="ba-accent" x="0" y="64" width="64" height="3" rx="1.5"/>
+
+      <text class="b-sans ba-ink" x="0" y="102" font-size="21" font-weight="650" letter-spacing="-0.015em">One command. A team of AI elves. Zero code on your laptop.</text>
+      <text class="b-sans ba-muted" x="0" y="130" font-size="14.5">Brains stay local with 0 local tools. Hands run in isolated Archil sandboxes.</text>
+
+      <g transform="translate(0, 152)">
+        <rect class="ba-card" x="0" y="0" width="126" height="30" rx="6"/>
+        <text class="b-mono ba-accent" x="63" y="19" text-anchor="middle" font-size="12" font-weight="700">10/10 runs</text>
+
+        <rect class="ba-card" x="136" y="0" width="124" height="30" rx="6"/>
+        <text class="b-mono ba-ink" x="198" y="19" text-anchor="middle" font-size="12" font-weight="700">0 conflicts</text>
+
+        <rect class="ba-card" x="270" y="0" width="132" height="30" rx="6"/>
+        <text class="b-mono ba-codex" x="336" y="19" text-anchor="middle" font-size="12" font-weight="700">3.04× speedup</text>
+
+        <rect class="ba-card" x="412" y="0" width="126" height="30" rx="6"/>
+        <text class="b-mono ba-accent" x="475" y="19" text-anchor="middle" font-size="12" font-weight="700">51/51 HTTP</text>
+      </g>
+    </g>
+
+    <!-- Right fork diagram panel -->
+    <g transform="translate(712, 28)">
+      <rect class="ba-elev" x="0" y="0" width="444" height="204" rx="12"/>
+
+      <rect class="ba-card-acc-thin" x="132" y="16" width="180" height="36" rx="8"/>
+      <circle class="ba-accent" cx="148" cy="34" r="4"/>
+      <text class="b-mono ba-ink" x="160" y="39" font-size="13" font-weight="700">santa</text>
+      <rect class="ba-claude-pill" x="216" y="23" width="84" height="22" rx="5"/>
+      <text class="b-mono ba-accent" x="258" y="38" text-anchor="middle" font-size="10.5" font-weight="700">claude</text>
+
+      <path class="ba-accent-stroke" d="M222 52 V84 M222 84 H82 V102 M222 84 V102 M222 84 H362 V102" stroke-width="1.75"/>
+      <polygon class="ba-accent" points="78,98 82,106 86,98"/>
+      <polygon class="ba-accent" points="218,98 222,106 226,98"/>
+      <polygon class="ba-accent" points="358,98 362,106 366,98"/>
+
+      <rect class="ba-card" x="28" y="56" width="174" height="22" rx="5"/>
+      <text class="b-mono ba-accent" x="115" y="71" text-anchor="middle" font-size="10.5" font-weight="700">sandbox.fork() · 8.8 s</text>
+
+      <rect class="ba-card" x="20" y="108" width="124" height="58" rx="8"/>
+      <text class="b-mono ba-ink" x="82" y="130" text-anchor="middle" font-size="13" font-weight="700">elf-1</text>
+      <rect class="ba-claude-pill" x="44" y="138" width="76" height="19" rx="4"/>
+      <text class="b-mono ba-accent" x="82" y="151" text-anchor="middle" font-size="10.5" font-weight="700">claude</text>
+
+      <rect class="ba-card" x="160" y="108" width="124" height="58" rx="8"/>
+      <text class="b-mono ba-ink" x="222" y="130" text-anchor="middle" font-size="13" font-weight="700">elf-2</text>
+      <rect class="ba-claude-pill" x="184" y="138" width="76" height="19" rx="4"/>
+      <text class="b-mono ba-accent" x="222" y="151" text-anchor="middle" font-size="10.5" font-weight="700">claude</text>
+
+      <rect class="ba-card" x="300" y="108" width="124" height="58" rx="8"/>
+      <text class="b-mono ba-ink" x="362" y="130" text-anchor="middle" font-size="13" font-weight="700">elf-3</text>
+      <rect class="ba-codex-pill" x="324" y="138" width="76" height="19" rx="4"/>
+      <text class="b-mono ba-codex" x="362" y="151" text-anchor="middle" font-size="10.5" font-weight="700">codex</text>
+
+      <text class="b-mono ba-muted" x="222" y="188" text-anchor="middle" font-size="11">9 MCP tools · 0 local tools · /workshop mount</text>
+    </g>
+  </g>
+</svg>

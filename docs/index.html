@@ -3,385 +3,792 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Elves · Santa's workshop for coding agents</title>
-<meta name="description" content="Brains on your laptop, hands in Archil sandboxes, one shared workbench. Give Santa one task; a team of AI elves plans, builds, tests, merges and ships a live app, and none of their code runs on your laptop.">
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#fbfaf6" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0c1310" media="(prefers-color-scheme: dark)">
-<meta property="og:title" content="Elves · Santa's workshop for coding agents">
-<meta property="og:description" content="Brains on your laptop, hands in Archil sandboxes, one shared workbench.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A7%9D%3C/text%3E%3C/svg%3E">
-<!--
-  Elves landing page for GitHub Pages (served from /docs).
-  One self-contained file: inline CSS, inline SVG, a few lines of inline JS, no external assets.
-  Before publishing: replace VIDEO_URL_HERE with the demo video URL, and fill the pending rows of the results table.
--->
+<title>Elves — One command. A team of AI elves. Zero code on your laptop.</title>
+<meta name="description" content="Brains on your laptop. Hands in Archil sandboxes. One shared workbench. A team of AI elves plans, builds, tests, merges, and ships live apps with zero local tools.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#090b0d">
+
+<!-- Open Graph -->
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://ph56jk.github.io/elves/">
+<meta property="og:title" content="Elves — One command. A team of AI elves. Zero code on your laptop.">
+<meta property="og:description" content="Brains on your laptop. Hands in Archil sandboxes. 10/10 verified live runs, 0 merge conflicts, 3.04× speedup, 51/51 HTTP checks.">
+<meta property="og:image" content="https://ph56jk.github.io/elves/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+
+<!-- Twitter Card -->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Elves — One command. A team of AI elves. Zero code on your laptop.">
+<meta name="twitter:description" content="Brains on your laptop. Hands in Archil sandboxes. 10/10 verified live runs, 0 merge conflicts, 3.04× speedup, 51/51 HTTP checks.">
+<meta name="twitter:image" content="https://ph56jk.github.io/elves/img/og.png">
+
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23090b0d'/%3E%3Crect x='1' y='1' width='30' height='30' rx='6' fill='none' stroke='%2334d399' stroke-width='1.5'/%3E%3Ccircle cx='16' cy='8.5' r='2.5' fill='%23f0f4f8'/%3E%3Cpath d='M16 11v5.5M16 16.5H8.5V21M16 16.5V21M16 16.5h7.5V21' fill='none' stroke='%2334d399' stroke-width='1.8' stroke-linecap='round'/%3E%3Ccircle cx='8.5' cy='23' r='2.2' fill='%2334d399'/%3E%3Ccircle cx='16' cy='23' r='2.2' fill='%2334d399'/%3E%3Ccircle cx='23.5' cy='23' r='2.2' fill='%237dd3fc'/%3E%3C/svg%3E">
+
 <style>
   :root {
-    color-scheme: light;
-    --bg: #fbfaf6;
-    --surface: #ffffff;
-    --surface-2: #f3f1ea;
-    --text: #1b2420;
-    --muted: #55615b;
-    --border: #e1ded3;
-    --accent: #17704a;
-    --accent-soft: #e3f3ea;
-    --berry: #b42318;
-    --berry-soft: #fdeceb;
-    --gold: #805a00;
-    --gold-soft: #fff4dc;
-    --iso-bg: #dff2e6;
-    --iso-ink: #14532d;
-    --con-bg: #ffefcc;
-    --con-ink: #6b4000;
-    --term-bg: #0f1714;
-    --term-text: #dce8e1;
-    --term-dim: #8fa39a;
-    --term-ok: #6fd99f;
-    --term-cyan: #6cc7e0;
-    --bar-accent: #0f8a50;
-    --bar-rest: #88928d;
-    --shadow: 0 1px 2px rgba(20, 30, 25, 0.06), 0 8px 24px rgba(20, 30, 25, 0.06);
-    --radius: 16px;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      color-scheme: dark;
-      --bg: #0c1310;
-      --surface: #131c18;
-      --surface-2: #18231e;
-      --text: #e6eee9;
-      --muted: #a2b2aa;
-      --border: #2a3832;
-      --accent: #5fd09a;
-      --accent-soft: #133222;
-      --berry: #ff8a7f;
-      --berry-soft: #2a1513;
-      --gold: #f0c35a;
-      --gold-soft: #2d2410;
-      --iso-bg: #143323;
-      --iso-ink: #93e6b6;
-      --con-bg: #3a2a0b;
-      --con-ink: #f6c766;
-      --term-bg: #080d0b;
-      --bar-accent: #34ad70;
-      --bar-rest: #5d6a64;
-      --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.25);
-    }
+    color-scheme: dark;
+
+    /* Surfaces */
+    --bg: #090b0d;
+    --bg-elevated: #0f1317;
+    --card: #13181e;
+    --card-soft: #161d24;
+    --surface: #13181e;
+    --surface-2: #192028;
+    --row-alt: #10151a;
+
+    /* Hairlines */
+    --border: #232c35;
+    --border-strong: #323f4d;
+    --line: #232c35;
+
+    /* Ink */
+    --ink: #f0f4f8;
+    --text: #f0f4f8;
+    --muted: #94a3b2;
+    --dim: #687786;
+
+    /* Single Mint Accent */
+    --accent: #34d399;
+    --accent-strong: #6ee7b7;
+    --accent-soft: #0c261d;
+    --accent-contrast: #06130e;
+    --focus: #6ee7b7;
+
+    /* Semantic Status */
+    --ok: #34d399;
+    --ok-bg: #0c261d;
+    --bad: #f87171;
+    --bad-bg: #2e1214;
+    --warn: #fbbf24;
+    --warn-bg: #2a200c;
+    --info: #7dd3fc;
+    --info-bg: #0f2433;
+
+    /* Code */
+    --code-bg: #0d1117;
+    --code-ink: #dbe4ee;
+
+    /* Brain Badges */
+    --brain-claude-ink: #34d399;
+    --brain-claude-bg: #0c261d;
+    --brain-claude-border: #1f4f3c;
+
+    --brain-codex-ink: #7dd3fc;
+    --brain-codex-bg: #0f2433;
+    --brain-codex-border: #234761;
+
+    --brain-santa-ink: #f0f4f8;
+    --brain-santa-bg: #141a21;
+    --brain-santa-border: #34d399;
+
+    /* Typography */
+    --font-sans: "Inter", "Adwaita Sans", "Noto Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", "JetBrainsMono Nerd Font", "Adwaita Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    /* Geometry & Motion */
+    --radius: 12px;
+    --radius-small: 6px;
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --shadow: 0 18px 44px rgb(0 0 0 / 0.45), 0 1px 0 rgb(255 255 255 / 0.04) inset;
+    --shadow-soft: 0 8px 24px rgb(0 0 0 / 0.28);
   }
 
   *, *::before, *::after { box-sizing: border-box; }
   html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
-  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
   body {
     margin: 0;
     background: var(--bg);
-    color: var(--text);
-    font: 17px/1.6 var(--sans);
+    color: var(--ink);
+    font: 400 16px/1.62 var(--font-sans);
     text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
   }
-  a { color: var(--accent); text-underline-offset: 0.18em; }
-  a:hover { text-decoration-thickness: 2px; }
-  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
-  code, pre, kbd { font-family: var(--mono); }
+
+  a { color: var(--accent); text-decoration: none; text-underline-offset: 0.2em; transition: color 300ms var(--ease-out); }
+  a:hover { color: var(--accent-strong); text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: var(--radius-small); }
+
+  code, pre, kbd { font-family: var(--font-mono); }
   :not(pre) > code {
-    font-size: 0.86em;
-    background: var(--surface-2);
+    font-size: 0.85em;
+    color: var(--code-ink);
+    background: var(--code-bg);
     border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.06em 0.36em;
-    white-space: nowrap;
+    border-radius: var(--radius-small);
+    padding: 0.1em 0.4em;
+    overflow-wrap: anywhere;
   }
-  @media (max-width: 360px) { :not(pre) > code { white-space: normal; overflow-wrap: anywhere; } }
-  h1, h2, h3 { line-height: 1.15; letter-spacing: -0.015em; margin: 0 0 0.5em; }
-  h2 { font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.25rem); }
-  h3 { font-size: 1.15rem; }
-  p { margin: 0 0 1em; }
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 32px); }
-  .skip { position: absolute; left: -9999px; top: 8px; background: var(--surface); padding: 8px 12px; border-radius: 8px; z-index: 10; }
-  .skip:focus { left: 8px; }
+
+  h1, h2, h3, h4 { margin: 0 0 0.55em; line-height: 1.15; letter-spacing: -0.02em; color: var(--ink); }
+  h2 { font-size: clamp(1.55rem, 1.2rem + 1.4vw, 2.2rem); }
+  h3 { font-size: 1.12rem; }
+  p { margin: 0 0 1em; color: var(--muted); }
+  p:last-child { margin-bottom: 0; }
+  strong { color: var(--ink); font-weight: 650; }
+  .num, .tabular { font-variant-numeric: tabular-nums; }
+
+  .wrap {
+    width: 100%;
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 0 clamp(16px, 4vw, 32px);
+  }
+  .skip {
+    position: absolute;
+    left: -9999px;
+    top: 8px;
+    background: var(--card);
+    color: var(--ink);
+    border: 1px solid var(--border-strong);
+    padding: 8px 12px;
+    border-radius: var(--radius-small);
+    z-index: 20;
+  }
+  .skip:focus { left: 12px; }
+
+  /* Subtle technical background grid on hero */
+  .grid-backdrop {
+    background-image:
+      linear-gradient(to right, rgb(35 44 53 / 0.25) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(35 44 53 / 0.25) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
 
   /* Header */
   .top {
-    position: sticky; top: 0; z-index: 5;
-    background: rgba(251, 250, 246, 0.86);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgb(9 11 13 / 0.88);
     border-bottom: 1px solid var(--border);
-    -webkit-backdrop-filter: saturate(1.4) blur(10px);
-    backdrop-filter: saturate(1.4) blur(10px);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
   }
-  @media (prefers-color-scheme: dark) { .top { background: rgba(12, 19, 16, 0.86); } }
-  .top .wrap { display: flex; align-items: center; gap: 20px; min-height: 60px; }
-  .brand { font-weight: 800; font-size: 1.15rem; color: var(--text); text-decoration: none; white-space: nowrap; }
-  .nav { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin-left: auto; }
+  .top .wrap {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 60px;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--ink);
+    font-weight: 800;
+    font-size: 1.08rem;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .brand:hover { color: var(--ink); text-decoration: none; }
+  .brand-mark { display: block; width: 28px; height: 28px; flex-shrink: 0; }
+  .nav {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+    overflow-x: auto;
+    scrollbar-width: none;
+    min-width: 0;
+  }
   .nav::-webkit-scrollbar { display: none; }
-  .nav a { color: var(--muted); text-decoration: none; font-size: 0.92rem; font-weight: 600; padding: 6px 10px; border-radius: 8px; white-space: nowrap; }
-  .nav a:hover { color: var(--text); background: var(--surface-2); }
+  .nav a {
+    color: var(--muted);
+    font-size: 0.88rem;
+    font-weight: 600;
+    padding: 6px 10px;
+    border-radius: var(--radius-small);
+    white-space: nowrap;
+    text-decoration: none;
+    transition: color 300ms var(--ease-out), background 300ms var(--ease-out);
+  }
+  .nav a:hover { color: var(--ink); background: var(--surface-2); text-decoration: none; }
 
   /* Hero */
   .hero {
-    position: relative;
-    padding: clamp(40px, 7vw, 88px) 0 40px;
-    background:
-      radial-gradient(circle at 12% 18%, var(--accent-soft) 0, transparent 38%),
-      radial-gradient(circle at 88% 8%, var(--berry-soft) 0, transparent 32%);
+    padding: clamp(36px, 6vw, 72px) 0 clamp(36px, 5vw, 56px);
+    border-bottom: 1px solid var(--border);
   }
-  .hero-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: clamp(24px, 4vw, 56px); align-items: center; }
-  .eyebrow { display: inline-flex; gap: 8px; align-items: center; font-size: 0.85rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--berry); margin-bottom: 14px; }
-  .hero h1 { font-size: clamp(2.3rem, 1.4rem + 4vw, 4rem); letter-spacing: -0.03em; margin-bottom: 18px; }
-  .hero h1 .hl { color: var(--accent); }
-  .pitch { font-size: clamp(1.15rem, 1rem + 0.6vw, 1.4rem); font-weight: 650; margin-bottom: 12px; }
-  .lede { color: var(--muted); max-width: 36em; }
-  .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+  .hero-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    gap: clamp(24px, 4vw, 48px);
+    align-items: center;
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--brain-claude-border);
+    padding: 4px 10px;
+    border-radius: var(--radius-small);
+    margin-bottom: 18px;
+  }
+  .eyebrow-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .hero h1 {
+    font-size: clamp(2.05rem, 1.35rem + 2.8vw, 3.35rem);
+    line-height: 1.08;
+    letter-spacing: -0.03em;
+    font-weight: 800;
+    margin-bottom: 16px;
+  }
+  .hero h1 .hl { color: var(--accent); display: block; margin-top: 4px; }
+  .pitch {
+    font-size: clamp(1.05rem, 0.95rem + 0.45vw, 1.24rem);
+    font-weight: 600;
+    color: var(--ink);
+    margin-bottom: 10px;
+  }
+  .lede {
+    color: var(--muted);
+    max-width: 44ch;
+    font-size: 0.98rem;
+  }
+
+  .cta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 24px;
+  }
   .btn {
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 11px 18px; border-radius: 999px;
-    font-weight: 700; font-size: 0.98rem; text-decoration: none;
-    border: 1.5px solid var(--border); background: var(--surface); color: var(--text);
-    box-shadow: var(--shadow);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 11px 18px;
+    border-radius: var(--radius-small);
+    font-size: 0.93rem;
+    font-weight: 700;
+    border: 1px solid var(--border-strong);
+    background: var(--card);
+    color: var(--ink);
+    text-decoration: none;
+    transition: border-color 300ms var(--ease-out), background 300ms var(--ease-out), color 300ms var(--ease-out);
   }
-  .btn:hover { border-color: var(--accent); }
-  .btn.primary { background: var(--berry); border-color: var(--berry); color: #fff; }
-  @media (prefers-color-scheme: dark) { .btn.primary { color: #2a0b08; } }
-  .btn.primary:hover { filter: brightness(1.06); }
-  .btn.ghost { background: transparent; box-shadow: none; }
-  .tri { display: inline-block; width: 0; height: 0; border-style: solid; border-width: 6px 0 6px 10px; border-color: transparent transparent transparent currentColor; }
-  .is-pending { opacity: 0.85; cursor: default; }
+  .btn:hover { border-color: var(--accent); color: var(--accent-strong); text-decoration: none; }
+  .btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-contrast);
+  }
+  .btn.primary:hover {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--accent-contrast);
+  }
+  .btn.is-pending { opacity: 0.72; cursor: default; }
+  .btn.is-pending:hover { border-color: var(--border-strong); color: var(--ink); }
+  .tri {
+    display: inline-block;
+    width: 0;
+    height: 0;
+    border-style: solid;
+    border-width: 5px 0 5px 9px;
+    border-color: transparent transparent transparent currentColor;
+  }
+  .hero-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    margin-top: 16px;
+    font-size: 0.88rem;
+    font-family: var(--font-mono);
+  }
+  .hero-links a { color: var(--muted); }
+  .hero-links a:hover { color: var(--accent); }
 
-  /* Terminal */
-  .term {
-    margin: 0;
-    background: var(--term-bg);
-    color: var(--term-text);
+  /* Fork Animation Card */
+  .fork-card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
     border-radius: var(--radius);
-    box-shadow: 0 20px 50px rgba(10, 20, 15, 0.25);
+    box-shadow: var(--shadow);
     overflow: hidden;
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    min-width: 0;
   }
-  .term-bar { display: flex; gap: 7px; padding: 12px 14px; background: rgba(255, 255, 255, 0.04); }
-  .term-bar i { width: 11px; height: 11px; border-radius: 50%; background: #3a4842; display: block; }
-  .term-bar i:nth-child(1) { background: #e0675c; }
-  .term-bar i:nth-child(2) { background: #e9b949; }
-  .term-bar i:nth-child(3) { background: #5cc98f; }
-  .term pre { margin: 0; padding: 16px 18px 18px; font-size: 12.5px; line-height: 1.7; overflow-x: auto; white-space: pre; }
-  .term .p { color: var(--term-ok); }
-  .term .s { color: var(--term-cyan); font-weight: 700; }
-  .term .d { color: var(--term-dim); }
-  .term .ok { color: var(--term-ok); font-weight: 700; }
-  .term figcaption { padding: 0 18px 14px; font-size: 12px; color: var(--term-dim); }
-  .term figcaption code { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.14); color: var(--term-text); }
+  .fork-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 11px 14px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+  }
+  .fork-head-title {
+    color: var(--muted);
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+  .fork-pills { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--radius-small);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 700;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .pill.mint { color: var(--brain-claude-ink); background: var(--brain-claude-bg); border-color: var(--brain-claude-border); }
+  .pill.codex { color: var(--brain-codex-ink); background: var(--brain-codex-bg); border-color: var(--brain-codex-border); }
+  .pill.warn { color: var(--warn); background: var(--warn-bg); border-color: #5c4312; }
 
-  /* Stat tiles */
-  .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 44px; }
-  .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
-  .stat b { display: block; font-size: 1.9rem; line-height: 1.1; font-weight: 750; letter-spacing: -0.02em; }
-  .stat span { display: block; font-size: 0.86rem; color: var(--muted); margin-top: 4px; }
-  .stats-note { font-size: 0.85rem; color: var(--muted); margin-top: 10px; }
+  .fork-stage {
+    padding: 18px 16px 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .fork-svg {
+    width: 100%;
+    height: auto;
+    display: block;
+    max-width: 460px;
+  }
+  .fork-pulse-line {
+    stroke-dasharray: 8 6;
+    animation: forkFlow 1.4s linear infinite;
+  }
+  .fork-node-ring {
+    transform-origin: center;
+    animation: forkBeat 2.8s var(--ease-out) infinite;
+  }
+  .fork-elf-1 { animation: elfFade 2.8s var(--ease-out) infinite; }
+  .fork-elf-2 { animation: elfFade 2.8s var(--ease-out) infinite 0.14s; }
+  .fork-elf-3 { animation: elfFade 2.8s var(--ease-out) infinite 0.28s; }
+
+  @keyframes forkFlow {
+    from { stroke-dashoffset: 28; }
+    to { stroke-dashoffset: 0; }
+  }
+  @keyframes forkBeat {
+    0%, 100% { stroke-opacity: 1; }
+    50% { stroke-opacity: 0.45; }
+  }
+  @keyframes elfFade {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.78; }
+  }
+
+  .fork-cmd {
+    border-top: 1px solid var(--border);
+    background: var(--code-bg);
+    padding: 11px 16px;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.5;
+    color: var(--code-ink);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .fork-cmd .p { color: var(--accent); font-weight: 700; }
+
+  /* Hero stats bar */
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 32px;
+  }
+  .stat {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+  .stat b {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 1.55rem;
+    font-weight: 750;
+    line-height: 1.15;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .stat b.mint { color: var(--accent); }
+  .stat span {
+    display: block;
+    margin-top: 4px;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
 
   /* Sections */
-  section { padding: clamp(56px, 8vw, 88px) 0; scroll-margin-top: 60px; }
-  .band { background: var(--surface-2); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-  .kicker { font-size: 0.8rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--berry); margin-bottom: 8px; }
-  .intro { color: var(--muted); max-width: 48em; font-size: 1.05rem; }
+  section {
+    padding: clamp(48px, 6.5vw, 76px) 0;
+    scroll-margin-top: 64px;
+  }
+  section.alt {
+    background: var(--bg-elevated);
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+  .kicker {
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 8px;
+  }
+  .intro {
+    max-width: 62ch;
+    color: var(--muted);
+    font-size: 1rem;
+    margin-bottom: 28px;
+  }
+
+  /* Grids & Cards */
   .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px 22px 18px; box-shadow: var(--shadow); }
-  .card h3 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .card p, .card li { color: var(--muted); font-size: 0.97rem; }
-  .card p:last-child { margin-bottom: 0; }
-  .card ul { margin: 0; padding-left: 1.15em; }
-  .card li { margin-bottom: 0.45em; }
-  .card li strong, .card p strong { color: var(--text); }
-  .icon { width: 34px; height: 34px; border-radius: 10px; display: inline-grid; place-items: center; font-size: 18px; background: var(--accent-soft); flex: none; }
-
-  /* Diagram */
-  .diagram { margin: 28px 0 30px; }
-  .diagram .scroll { overflow-x: auto; border-radius: var(--radius); border: 1px solid var(--border); background: var(--bg); box-shadow: var(--shadow); }
-  .diagram svg { display: block; width: 100%; height: auto; min-width: 760px; }
-  .diagram figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; }
-  .scroll-hint { display: none; }
-  @media (max-width: 800px) { .scroll-hint { display: inline; } }
-
-  .calls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
-  .call { border: 1px dashed var(--border); border-radius: 12px; padding: 12px 14px; background: var(--surface); }
-  .call code { font-weight: 700; }
-  .call span { display: block; font-size: 0.9rem; color: var(--muted); margin-top: 4px; }
-
-  /* Steps */
-  .steps { list-style: none; counter-reset: step; padding: 0; margin: 28px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-  .steps li { counter-increment: step; position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 20px 16px 72px; box-shadow: var(--shadow); }
-  .steps li::before {
-    content: counter(step);
-    position: absolute; left: 20px; top: 20px;
-    width: 36px; height: 36px; border-radius: 50%;
-    display: grid; place-items: center;
-    font-weight: 800; color: #fff; background: var(--accent);
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    min-width: 0;
+    transition: border-color 350ms var(--ease-out);
   }
-  @media (prefers-color-scheme: dark) { .steps li::before { color: #08140e; } }
-  .steps h3 { margin-bottom: 6px; }
-  .steps .phase { font-family: var(--mono); font-size: 0.78rem; font-weight: 700; letter-spacing: 0.06em; color: var(--berry); display: block; margin-bottom: 2px; }
-  .steps p { color: var(--muted); font-size: 0.96rem; margin-bottom: 10px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { font-family: var(--mono); font-size: 0.76rem; padding: 3px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text); }
+  .card:hover { border-color: var(--border-strong); }
+  .card p, .card li { font-size: 0.94rem; color: var(--muted); }
+  .card ul { margin: 10px 0 0; padding-left: 1.15em; }
+  .card li { margin-bottom: 6px; }
 
-  /* Badges */
-  .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; font-weight: 800; letter-spacing: 0.04em; padding: 3px 10px; border-radius: 999px; font-family: var(--mono); }
-  .badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-  .badge.iso { background: var(--iso-bg); color: var(--iso-ink); }
-  .badge.con { background: var(--con-bg); color: var(--con-ink); }
-  .badge.off { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
-  .badge.con::before { border-radius: 2px; }
-  .badge.off::before { background: transparent; border: 2px solid currentColor; width: 6px; height: 6px; }
-  .team-card .sub { font-weight: 700; color: var(--text); margin-bottom: 10px; }
-  .team-card.con { border-color: var(--con-ink); border-style: dashed; }
-  .why { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: var(--con-bg); color: var(--text); font-size: 0.93rem; }
-  .why strong { color: var(--con-ink); }
-  .off-row { margin-top: 18px; color: var(--muted); font-size: 0.94rem; line-height: 1.9; }
-  .off-row .badge { margin-right: 6px; }
-
-  /* Code blocks */
-  .code { position: relative; margin: 10px 0 0; }
-  .code pre {
-    margin: 0; padding: 16px 18px; padding-right: 76px;
-    background: var(--term-bg); color: var(--term-text);
-    border-radius: 12px; font-size: 13.5px; line-height: 1.65;
-    overflow-x: auto; white-space: pre;
+  /* How it works 3 steps */
+  .step-num {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--brain-claude-border);
+    padding: 3px 8px;
+    border-radius: var(--radius-small);
+    margin-bottom: 12px;
   }
-  .code .c { color: var(--term-dim); }
-  .copy {
-    position: absolute; top: 8px; right: 8px;
-    font: 700 12px var(--sans); color: var(--term-text);
-    background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16);
-    border-radius: 8px; padding: 5px 10px; cursor: pointer;
+  .step-meta {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
   }
-  .copy:hover { background: rgba(255, 255, 255, 0.16); }
 
-  /* Security */
-  .not-list { margin-top: 18px; border: 1.5px solid var(--berry); background: var(--berry-soft); border-radius: var(--radius); padding: 18px 22px; }
-  .not-list h3 { color: var(--berry); }
-  .not-list ul { margin: 0; padding-left: 1.15em; }
-  .not-list li { margin-bottom: 0.4em; }
+  /* Real numbers & comparison bars */
+  .bench-box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 22px;
+    margin-bottom: 20px;
+  }
+  .bench-box-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .bench-box-head h3 { margin: 0; }
+  .bench-box-head span { font-family: var(--font-mono); font-size: 0.8rem; color: var(--muted); }
+  .compare-list { display: grid; gap: 18px; }
+  .compare-item { display: grid; gap: 6px; }
+  .compare-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 0.92rem;
+  }
+  .compare-top strong { color: var(--ink); }
+  .bar-pair { display: grid; gap: 6px; }
+  .bar-line {
+    display: grid;
+    grid-template-columns: 124px minmax(0, 1fr) 86px;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .bar-track {
+    height: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .bar-fill {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--dim);
+  }
+  .bar-fill.fast { background: var(--accent); }
+  .bar-val { text-align: right; color: var(--ink); font-weight: 700; }
 
-  /* Results */
-  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); margin-top: 24px; }
-  table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
-  .results { min-width: 820px; }
-  .results td:first-child { min-width: 12rem; }
-  .results td:nth-child(2) { min-width: 9rem; }
-  .results th { white-space: normal; }
-  .results td.num, .results td:last-child { white-space: nowrap; }
-  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
-  th { font-size: 0.78rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); background: var(--surface-2); white-space: nowrap; }
+  /* Run summary cards & table */
+  .run-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .run-card-head h3 { margin: 0; font-size: 1.05rem; }
+  .run-kv {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .run-kv div span { display: block; color: var(--dim); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; }
+  .run-kv div b { color: var(--ink); }
+
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--card);
+    margin-top: 20px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+    min-width: 720px;
+  }
+  th, td {
+    text-align: left;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
+  }
+  th {
+    background: var(--surface-2);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+  tbody tr:nth-child(even) td { background: var(--row-alt); }
   tbody tr:last-child td { border-bottom: 0; }
-  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  tr.pending td { color: var(--muted); }
-  .tag { display: inline-block; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
-  .tag.ok { background: var(--iso-bg); color: var(--iso-ink); }
-  .tag.wait { background: var(--surface-2); color: var(--muted); border: 1px dashed var(--muted); }
-  .table-note { font-size: 0.86rem; color: var(--muted); margin-top: 10px; }
+  td.num, th.num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-  .chart { margin: 34px 0 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px 22px 16px; box-shadow: var(--shadow); }
-  .chart h3 { margin-bottom: 4px; }
-  .chart .sub { color: var(--muted); font-size: 0.93rem; margin-bottom: 18px; }
-  .bars { display: grid; gap: 10px; }
-  .bar-row { display: grid; grid-template-columns: minmax(150px, 15rem) minmax(0, 1fr); align-items: center; gap: 14px; position: relative; border-radius: 6px; }
-  .bar-row:hover .bar-label, .bar-row:focus-visible .bar-label { color: var(--text); }
-  .bar-label { font-size: 0.9rem; color: var(--muted); }
-  .bar-track { display: flex; align-items: center; border-left: 1px solid var(--border); min-height: 26px; }
-  .bar { display: block; height: 18px; min-width: 3px; width: calc((100% - 4.5rem) * var(--v) / 287); background: var(--bar-rest); border-radius: 0 4px 4px 0; }
-  .bar-row.em .bar { background: var(--bar-accent); }
-  .bar-val { font-size: 0.88rem; font-weight: 700; margin-left: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .bar-row::after {
-    content: attr(data-tip);
-    position: absolute; right: 0; top: -34px;
-    background: var(--text); color: var(--bg);
-    font-size: 0.8rem; font-weight: 600; padding: 5px 9px; border-radius: 8px;
-    white-space: nowrap; pointer-events: none; opacity: 0; transform: translateY(4px);
-    transition: opacity 0.12s, transform 0.12s; z-index: 2;
+  .honesty-note {
+    margin-top: 20px;
+    padding: 16px 18px;
+    background: var(--card);
+    border: 1px solid var(--border-strong);
+    border-left: 3px solid var(--info);
+    border-radius: var(--radius);
+    font-size: 0.92rem;
+    color: var(--muted);
   }
-  .bar-row:hover::after, .bar-row:focus-visible::after { opacity: 1; transform: none; }
-  .chart details { margin-top: 14px; font-size: 0.9rem; }
-  .chart summary { cursor: pointer; color: var(--accent); font-weight: 650; }
-  .chart details table { margin-top: 10px; }
+  .honesty-note strong { color: var(--ink); }
 
-  /* Quickstart */
-  .qs { counter-reset: qs; list-style: none; padding: 0; margin: 24px 0 0; display: grid; gap: 18px; }
-  .qs > li { counter-increment: qs; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 14px; }
-  .qs > li::before {
-    content: counter(qs);
-    width: 32px; height: 32px; border-radius: 50%;
-    display: grid; place-items: center;
-    font-weight: 800; border: 2px solid var(--accent); color: var(--accent);
+  /* Architecture section */
+  .arch-frame {
+    background: var(--card);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    padding: 12px;
+    box-shadow: var(--shadow-soft);
   }
-  .qs h3 { margin: 4px 0 2px; }
-  .qs p { color: var(--muted); margin: 0; font-size: 0.96rem; }
-  .prereq { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-  .prereq span { font-size: 0.88rem; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; }
+  .arch-frame img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 8px;
+  }
+  .arch-caption {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 12px;
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+  .sdk-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 20px;
+  }
+  .sdk-item {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 12px 14px;
+  }
+  .sdk-item code { font-weight: 700; color: var(--accent); background: transparent; border: 0; padding: 0; }
+  .sdk-item span { display: block; margin-top: 4px; font-size: 0.85rem; color: var(--muted); }
 
-  /* Report + video */
-  .feature { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: 28px; align-items: center; }
-  .report-mock figcaption { margin-top: 12px; font-size: 0.8rem; color: var(--muted); }
-  .report-mock { margin: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); }
-  .report-mock .lane { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: 10px; margin: 8px 0; font: 700 0.75rem var(--mono); color: var(--muted); }
-  .report-mock .seg { display: block; height: 12px; border-radius: 4px; background: var(--bar-rest); }
-  .report-mock .seg.a { background: var(--bar-accent); }
-  .report-mock .head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
-  .report-mock .head b { font-size: 0.95rem; }
-  .ticks { list-style: none; padding: 0; margin: 14px 0 22px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; }
-  .ticks li { padding-left: 24px; position: relative; color: var(--muted); font-size: 0.96rem; }
-  .ticks li::before { content: "✓"; position: absolute; left: 0; color: var(--accent); font-weight: 900; }
-  .video-wrap { margin-top: 40px; }
-  .video-card {
-    display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: center;
-    background: var(--term-bg); color: var(--term-text);
-    border-radius: var(--radius); padding: 24px; margin-top: 8px;
+  .report-cta {
+    margin-top: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    padding: 20px 22px;
+    background: var(--card);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
   }
-  .video-card .play { width: 64px; height: 64px; border-radius: 50%; background: var(--berry); display: grid; place-items: center; color: #fff; }
-  .video-card .play .tri { border-width: 11px 0 11px 18px; margin-left: 5px; }
-  .video-card h3 { margin: 0 0 4px; color: var(--term-text); }
-  .video-card p { margin: 0; color: var(--term-dim); font-size: 0.95rem; }
-  .video-card a { color: var(--term-ok); font-weight: 700; }
-  .video-card code { background: rgba(255, 255, 255, 0.08) !important; border-color: rgba(255, 255, 255, 0.14) !important; color: var(--term-text); }
+  .report-cta > div { flex: 1 1 360px; min-width: 0; }
+  .report-cta h3 { margin: 0 0 4px; }
+  .report-cta p { margin: 0; font-size: 0.92rem; }
+
+  /* Quickstart code blocks */
+  .qs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .qs-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+    min-width: 0;
+  }
+  .qs-card h3 { display: flex; align-items: center; gap: 8px; font-size: 1rem; margin-bottom: 6px; }
+  .qs-card .step-idx {
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--brain-claude-border);
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+  .qs-card p { font-size: 0.88rem; margin-bottom: 10px; }
+  .code-block { position: relative; }
+  .code-block pre {
+    margin: 0;
+    padding: 13px 78px 13px 14px;
+    background: var(--code-bg);
+    color: var(--code-ink);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    font-size: 0.76rem;
+    line-height: 1.55;
+    overflow-x: auto;
+    white-space: pre;
+    max-width: 100%;
+  }
+  .copy-btn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--ink);
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 4px 10px;
+    cursor: pointer;
+    transition: border-color 300ms var(--ease-out), color 300ms var(--ease-out);
+  }
+  .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
 
   /* Footer */
-  footer { border-top: 1px solid var(--border); padding: 40px 0 56px; color: var(--muted); font-size: 0.92rem; }
-  footer .cols { display: flex; flex-wrap: wrap; gap: 28px; justify-content: space-between; }
-  footer ul { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
-  footer b { color: var(--text); }
+  footer {
+    border-top: 1px solid var(--border);
+    padding: 36px 0 48px;
+    background: var(--bg);
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+  .foot-cols {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 24px;
+  }
+  .foot-links {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+  }
+  .foot-links a { color: var(--muted); font-family: var(--font-mono); font-size: 0.82rem; }
+  .foot-links a:hover { color: var(--accent); }
 
   /* Responsive */
-  @media (max-width: 980px) {
-    .hero-grid, .feature { grid-template-columns: minmax(0, 1fr); }
+  @media (max-width: 960px) {
+    .hero-grid { grid-template-columns: minmax(0, 1fr); }
     .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .grid-3, .calls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-3, .sdk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
-  @media (max-width: 720px) {
-    body { font-size: 16px; }
-    .nav a.opt { display: none; }
+  @media (max-width: 680px) {
+    .nav a.opt, .nav a.opt-sm { display: none; }
+    .nav a { font-size: 0.82rem; padding: 6px 8px; }
     .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .grid-3, .grid-2, .calls, .steps, .ticks { grid-template-columns: minmax(0, 1fr); }
-    .steps li { padding-left: 64px; }
-    .steps li::before { left: 16px; }
-    .bar-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-    .video-card { grid-template-columns: minmax(0, 1fr); }
-    .term pre { font-size: 11.5px; }
-    .code pre { padding: 44px 16px 14px; }
-    .nav { -webkit-mask-image: linear-gradient(to right, #000 82%, transparent); mask-image: linear-gradient(to right, #000 82%, transparent); padding-right: 24px; }
+    .grid-3, .grid-2, .qs-grid, .sdk-grid { grid-template-columns: minmax(0, 1fr); }
+    .bar-line { grid-template-columns: 98px minmax(0, 1fr) 74px; font-size: 0.72rem; }
   }
-  @media (max-width: 380px) {
+  @media (max-width: 440px) {
+    .nav a.opt-xs { display: none; }
+  }
+  @media (max-width: 400px) {
     .stats { grid-template-columns: minmax(0, 1fr); }
+    .bar-line { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .bar-val { text-align: left; }
   }
 
-  /* Print */
-  @media print {
-    .top, .cta, .copy, .skip { display: none !important; }
-    body { background: #fff; color: #000; font-size: 11pt; }
-    section { padding: 18pt 0; break-inside: avoid-page; }
-    .card, .steps li, .table-wrap, .chart, .diagram .scroll { box-shadow: none; }
-    .diagram svg { min-width: 0; }
-    a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 0.8em; }
+  /* Reduced motion */
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after {
+      animation: none !important;
+      transition: none !important;
+    }
   }
 </style>
 </head>
@@ -390,637 +797,465 @@
 
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="#top" aria-label="Elves home">🧝 Elves</a>
+    <a class="brand" href="#top" aria-label="Elves home">
+      <svg class="brand-mark" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <rect x="1" y="1" width="30" height="30" rx="6" fill="#13181e" stroke="#34d399" stroke-width="1.5"/>
+        <circle cx="16" cy="8.5" r="2.5" fill="#f0f4f8"/>
+        <path d="M16 11v5.5M16 16.5H8.5V21M16 16.5V21M16 16.5h7.5V21" fill="none" stroke="#34d399" stroke-width="1.8" stroke-linecap="round"/>
+        <circle cx="8.5" cy="23" r="2.2" fill="#34d399"/>
+        <circle cx="16" cy="23" r="2.2" fill="#34d399"/>
+        <circle cx="23.5" cy="23" r="2.2" fill="#7dd3fc"/>
+      </svg>
+      <span>Elves</span>
+    </a>
     <nav class="nav" aria-label="Sections">
-      <a href="#architecture">Architecture</a>
-      <a href="#how-it-runs">How it runs</a>
-      <a href="#teams">Teams</a>
-      <a href="#security">Security</a>
-      <a class="opt" href="#results">Results</a>
+      <a class="opt-sm" href="#how-it-works">How it works</a>
+      <a href="#results">Numbers</a>
+      <a class="opt-xs" href="#architecture">Architecture</a>
       <a href="#quickstart">Quickstart</a>
-      <a class="opt" href="../README.md" data-gh>Source</a>
+      <a class="opt" href="sample-report.html">Sample report</a>
+      <a href="../README.md" data-gh>Docs</a>
     </nav>
   </div>
 </header>
 
 <main id="main">
-<section class="hero" id="top" aria-labelledby="hero-title">
-  <div class="wrap hero-grid">
-    <div>
-      <p class="eyebrow">Archil Holiday Hackathon · December 2026</p>
-      <h1 id="hero-title">Santa's workshop for <span class="hl">coding agents</span></h1>
-      <p class="pitch">Brains on your laptop, hands in Archil sandboxes, one shared workbench.</p>
-      <p class="lede">Give Santa one task. A team of AI elves plans, builds, tests, merges and ships a live app in parallel, each elf in its own Archil sandbox. None of the code they write runs on your laptop.</p>
-      <div class="cta">
-        <a class="btn primary" href="VIDEO_URL_HERE" data-video><span class="tri" aria-hidden="true"></span><span data-video-label>Watch the demo video</span></a>
-        <a class="btn" href="sample-report.html">Sample report</a>
-        <a class="btn ghost" href="#quickstart">Quickstart →</a>
+<section class="hero grid-backdrop" id="top" aria-labelledby="hero-title">
+  <div class="wrap">
+    <div class="hero-grid">
+      <div>
+        <span class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Archil Holiday Hackathon · Dec 2026</span>
+        <h1 id="hero-title">One command. A team of AI elves.<span class="hl">Zero code on your laptop.</span></h1>
+        <p class="pitch">Brains on your laptop. Hands in Archil sandboxes. One shared workbench.</p>
+        <p class="lede">Give Santa one task. Santa writes a strict contract, forks its sandbox into parallel elves, coordinates merges and QA over a shared Archil disk, and ships a live HTTPS app without running a single tool locally.</p>
+        <div class="cta">
+          <a class="btn primary" href="https://github.com/ph56jk/elves">View on GitHub</a>
+          <a class="btn" href="VIDEO_URL_HERE" data-video><span class="tri" aria-hidden="true"></span><span data-video-label>Watch the demo</span></a>
+        </div>
+        <div class="hero-links">
+          <a href="sample-report.html">sample-report.html</a>
+          <a href="RESULTS.md" data-gh>RESULTS.md</a>
+          <a href="brand.md" data-gh>brand.md</a>
+        </div>
+      </div>
+
+      <figure class="fork-card" aria-label="Live sandbox fork topology: santa forks into elf-1, elf-2 (claude) and elf-3 (codex) in 8.8 seconds with 0 local tools">
+        <div class="fork-head">
+          <span class="fork-head-title">sandbox.fork() topology</span>
+          <div class="fork-pills">
+            <span class="pill mint">8.8 s</span>
+            <span class="pill">0 local tools</span>
+          </div>
+        </div>
+        <div class="fork-stage">
+          <svg class="fork-svg" viewBox="0 0 460 284" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Santa sandbox forks into elf-1 [claude], elf-2 [claude], and elf-3 [codex] in 8.8 seconds">
+            <!-- Santa root node -->
+            <rect class="fork-node-ring" x="110" y="8" width="240" height="54" rx="8" fill="#13181e" stroke="#34d399" stroke-width="1.5"/>
+            <circle cx="130" cy="27" r="4" fill="#34d399"/>
+            <text x="143" y="32" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="15" font-weight="700" fill="#f0f4f8">santa</text>
+            <rect x="256" y="15" width="78" height="22" rx="5" fill="#0c261d" stroke="#1f4f3c"/>
+            <text x="295" y="30" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="11" font-weight="700" fill="#34d399">claude</text>
+            <text x="130" y="49" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="11" fill="#94a3b2">CONTRACT.md · merge · QA</text>
+
+            <!-- Static rail + animated mint flow -->
+            <path d="M230 62 V96 M230 96 H74 V130 M230 96 V130 M230 96 H386 V130" fill="none" stroke="#232c35" stroke-width="2"/>
+            <path class="fork-pulse-line" d="M230 62 V96 M230 96 H74 V130 M230 96 V130 M230 96 H386 V130" fill="none" stroke="#34d399" stroke-width="2"/>
+            <polygon points="69,126 74,134 79,126" fill="#34d399"/>
+            <polygon points="225,126 230,134 235,126" fill="#34d399"/>
+            <polygon points="381,126 386,134 391,126" fill="#34d399"/>
+
+            <rect x="16" y="68" width="194" height="22" rx="5" fill="#13181e" stroke="#232c35"/>
+            <text x="113" y="83" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="11" font-weight="700" fill="#34d399">sandbox.fork() · 8.8 s</text>
+
+            <!-- Elf-1 [claude] -->
+            <g class="fork-elf-1">
+              <rect x="8" y="138" width="132" height="82" rx="8" fill="#13181e" stroke="#232c35"/>
+              <text x="74" y="163" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="14" font-weight="700" fill="#f0f4f8">elf-1</text>
+              <rect x="27" y="172" width="94" height="22" rx="5" fill="#0c261d" stroke="#1f4f3c"/>
+              <text x="74" y="187" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="11" font-weight="700" fill="#34d399">[claude]</text>
+              <text x="74" y="209" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="10.5" fill="#94a3b2">0 local tools</text>
+            </g>
+
+            <!-- Elf-2 [claude] -->
+            <g class="fork-elf-2">
+              <rect x="164" y="138" width="132" height="82" rx="8" fill="#13181e" stroke="#232c35"/>
+              <text x="230" y="163" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="14" font-weight="700" fill="#f0f4f8">elf-2</text>
+              <rect x="183" y="172" width="94" height="22" rx="5" fill="#0c261d" stroke="#1f4f3c"/>
+              <text x="230" y="187" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="11" font-weight="700" fill="#34d399">[claude]</text>
+              <text x="230" y="209" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="10.5" fill="#94a3b2">0 local tools</text>
+            </g>
+
+            <!-- Elf-3 [codex] -->
+            <g class="fork-elf-3">
+              <rect x="320" y="138" width="132" height="82" rx="8" fill="#13181e" stroke="#232c35"/>
+              <text x="386" y="163" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="14" font-weight="700" fill="#f0f4f8">elf-3</text>
+              <rect x="339" y="172" width="94" height="22" rx="5" fill="#0f2433" stroke="#234761"/>
+              <text x="386" y="187" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="11" font-weight="700" fill="#7dd3fc">[codex]</text>
+              <text x="386" y="209" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="10.5" fill="#94a3b2">0 local tools</text>
+            </g>
+
+            <!-- Shared mount bar -->
+            <path d="M74 220 V238 M230 220 V238 M386 220 V238" fill="none" stroke="#34d399" stroke-width="1.4" stroke-dasharray="4 3"/>
+            <rect x="8" y="238" width="444" height="38" rx="7" fill="#0c261d" stroke="#1f4f3c"/>
+            <text x="230" y="261" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="11.5" font-weight="700" fill="#34d399">mount /workshop · 9 MCP tools · 0 local tools</text>
+          </svg>
+        </div>
+        <div class="fork-cmd"><span class="p">$</span> uv run elves run --task-file examples/secret-santa.md --team claude:2,codex:1</div>
+      </figure>
+    </div>
+
+    <div class="stats" role="list" aria-label="Verified benchmark highlights">
+      <div class="stat" role="listitem"><b class="mint">10/10</b><span>real Archil runs done</span></div>
+      <div class="stat" role="listitem"><b>8.8 s</b><span>sandbox.fork() spawn</span></div>
+      <div class="stat" role="listitem"><b class="mint">3.04×</b><span>Wave 1 Todo API speedup</span></div>
+      <div class="stat" role="listitem"><b>51/51</b><span>live HTTP acceptance checks</span></div>
+      <div class="stat" role="listitem"><b class="mint">0</b><span>conflicts · 0 local tools</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="how-it-works" aria-labelledby="how-title">
+  <div class="wrap">
+    <p class="kicker">How it works</p>
+    <h2 id="how-title">Three deterministic stages from prompt to HTTPS</h2>
+    <p class="intro">A Python orchestrator — not the LLM — controls sandbox creation, git merges, test execution, port exposure, and cleanup. Models plan, implement disjoint files, and repair failures.</p>
+
+    <div class="grid-3">
+      <article class="card">
+        <span class="step-num">01 Plan &amp; Fork</span>
+        <h3>Contract first, instant fork</h3>
+        <p>Santa reads the prompt with all tools disabled (<code>claude -p --tools ""</code>), emits validated JSON defining <code>CONTRACT.md</code>, dependency waves, and disjoint file ownership, then commits to <code>/workshop/repo.git</code>. <code>sandbox.fork()</code> clones Santa into 3–6 elf sandboxes with pre-warmed <code>/work</code> checkouts.</p>
+        <div class="step-meta">sandbox.fork() in 8.8 s</div>
+      </article>
+
+      <article class="card">
+        <span class="step-num">02 Build in Parallel</span>
+        <h3>Local brains, sandbox hands</h3>
+        <p>Claude and Codex brains stay on your laptop with built-in local shell and file tools completely stripped. Their sole interface is <code>elves bridge</code> over MCP stdio: <code>bash</code>, <code>read_file</code>, <code>write_file</code>, <code>edit_file</code>, <code>list_files</code>, <code>grep</code>, <code>chat_say</code>, <code>chat_read</code>, and <code>board_update</code>.</p>
+        <div class="step-meta">9 MCP tools · 0 local tools</div>
+      </article>
+
+      <article class="card">
+        <span class="step-num">03 Merge, QA &amp; Ship</span>
+        <h3>Merge, probe, share &amp; tear down</h3>
+        <p>Santa's sandbox merges every elf branch, checks file ownership, runs <code>npm test</code> (up to 2 repair rounds), exposes the live app on port 3000 and dashboard on port 8080, runs an automated QA elf, deletes elf sandboxes, and mints a seven-day share link.</p>
+        <div class="step-meta">0 conflicts · live HTTPS + 7-day report</div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="alt" id="results" aria-labelledby="results-title">
+  <div class="wrap">
+    <p class="kicker">Real numbers</p>
+    <h2 id="results-title">10/10 runs done. 0 conflicts. 51/51 HTTP checks.</h2>
+    <p class="intro">Every number below comes directly from persisted Archil runs recorded in <a href="RESULTS.md" data-gh>RESULTS.md</a> and <a href="../README.md" data-gh>README.md</a>. Enabling Wave 1 parallel cross-elf soft handoffs cut wall time up to <strong>3.04×</strong> while cutting Archil sandbox compute cost over 3×.</p>
+
+    <div class="bench-box">
+      <div class="bench-box-head">
+        <h3>Sequential waves vs Wave 1 parallel soft handoffs</h3>
+        <span>Lower wall time &amp; Archil cost estimate</span>
+      </div>
+      <div class="compare-list">
+        <div class="compare-item">
+          <div class="compare-top">
+            <strong>Todo REST API (<code>examples/todo-api.md</code>)</strong>
+            <span class="pill mint">3.04× speedup · 3.5× cheaper</span>
+          </div>
+          <div class="bar-pair">
+            <div class="bar-line"><span>Run #6 (seq)</span><span class="bar-track"><span class="bar-fill" style="width: 37.8%"></span></span><span class="bar-val">724.0 s</span></div>
+            <div class="bar-line"><span>Run #9 (Wave 1)</span><span class="bar-track"><span class="bar-fill fast" style="width: 12.5%"></span></span><span class="bar-val">238.2 s</span></div>
+          </div>
+        </div>
+
+        <div class="compare-item">
+          <div class="compare-top">
+            <strong>Secret Santa Web App (<code>examples/secret-santa.md</code>)</strong>
+            <span class="pill mint">2.71× speedup · 3.0× cheaper</span>
+          </div>
+          <div class="bar-pair">
+            <div class="bar-line"><span>Run #4 (seq)</span><span class="bar-track"><span class="bar-fill" style="width: 42.6%"></span></span><span class="bar-val">814.0 s</span></div>
+            <div class="bar-line"><span>Run #8 (Wave 1)</span><span class="bar-track"><span class="bar-fill fast" style="width: 15.7%"></span></span><span class="bar-val">300.7 s</span></div>
+          </div>
+        </div>
+
+        <div class="compare-item">
+          <div class="compare-top">
+            <strong>North Pole Dashboard (<code>examples/north-pole.md</code>, 8 packages)</strong>
+            <span class="pill mint">2.07× speedup · 2.2× cheaper</span>
+          </div>
+          <div class="bar-pair">
+            <div class="bar-line"><span>Run #5 (seq)</span><span class="bar-track"><span class="bar-fill" style="width: 100%"></span></span><span class="bar-val">1912.9 s</span></div>
+            <div class="bar-line"><span>Run #10 (Wave 1)</span><span class="bar-track"><span class="bar-fill fast" style="width: 48.2%"></span></span><span class="bar-val">921.7 s</span></div>
+          </div>
+        </div>
       </div>
     </div>
-    <figure class="term" aria-label="Example elves run output">
-      <div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-<pre><span class="p">$</span> uv run elves run --task-file examples/secret-santa.md --elves 3
-<span class="s">&gt;&gt;</span> Job <b>20261210-0844Z-…</b> (Claude): creating Santa's sandbox
-<span class="s">&gt;&gt;</span> Live dashboard: <b>https://8080-….archil.app/live.html</b>
-<span class="s">&gt;&gt;</span> Santa is planning with Claude (opus, effort medium)
-<span class="s">&gt;&gt;</span> Forking Santa into 3 elf sandbox(es) in parallel
-<span class="s">&gt;&gt;</span> Elves are working (Claude sonnet)
-<span class="s">&gt;&gt;</span> Santa is merging the elf branches
-<span class="s">&gt;&gt;</span> Starting the app
-<span class="d">──────────── Elves run summary ────────────</span>
- Status     <span class="ok">done, tests passed</span>
- App        https://3000-….archil.app
- Report     https://&lt;seven-day share link&gt;
- Cost       <span class="d">~$0.07 Archil compute estimate</span></pre>
-      <figcaption>Abridged <code>elves run</code> output; hostnames and ids elided, cost illustrative.</figcaption>
-    </figure>
-  </div>
-  <div class="wrap">
-    <div class="stats" role="list" aria-label="Verified live run">
-      <div class="stat" role="listitem"><b>1</b><span>command</span></div>
-      <div class="stat" role="listitem"><b>4</b><span>Archil sandboxes (Santa + 3 elves)</span></div>
-      <div class="stat" role="listitem"><b>63 s</b><span>of parallel elf work</span></div>
-      <div class="stat" role="listitem"><b>0</b><span>merge conflicts, 0 repair rounds</span></div>
-      <div class="stat" role="listitem"><b>0</b><span>local tool calls by a Claude brain</span></div>
+
+    <div class="grid-3">
+      <article class="card">
+        <div class="run-card-head">
+          <h3>Run #8 · Secret Santa</h3>
+          <span class="pill mint">done</span>
+        </div>
+        <p><a href="../examples/secret-santa.md" data-gh>examples/secret-santa.md</a></p>
+        <div>
+          <span class="pill mint">claude ×2</span>
+          <span class="pill codex">codex ×1</span>
+        </div>
+        <div class="run-kv">
+          <div><span>Wall time</span><b>300.7 s (5m 00s)</b></div>
+          <div><span>Archil est.</span><b>~$0.054</b></div>
+          <div><span>Tests (p/f/s)</span><b>30 / 0 / 0</b></div>
+          <div><span>HTTP checks</span><b>11/11 pass</b></div>
+          <div><span>QA checks</span><b>65/65 (0 bugs)</b></div>
+          <div><span>Conflicts</span><b>0 / 0 heal</b></div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="run-card-head">
+          <h3>Run #9 · Todo REST API</h3>
+          <span class="pill mint">done</span>
+        </div>
+        <p><a href="../examples/todo-api.md" data-gh>examples/todo-api.md</a></p>
+        <div>
+          <span class="pill mint">claude ×3</span>
+          <span class="pill">fork 8.8 s</span>
+        </div>
+        <div class="run-kv">
+          <div><span>Wall time</span><b>238.2 s (3m 58s)</b></div>
+          <div><span>Archil est.</span><b>~$0.041</b></div>
+          <div><span>Tests (p/f/s)</span><b>28 / 0 / 0</b></div>
+          <div><span>HTTP checks</span><b>16/16 pass</b></div>
+          <div><span>QA checks</span><b>92/92 (0 bugs)</b></div>
+          <div><span>Conflicts</span><b>0 / 0 heal</b></div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="run-card-head">
+          <h3>Run #10 · North Pole</h3>
+          <span class="pill mint">done</span>
+        </div>
+        <p><a href="../examples/north-pole.md" data-gh>examples/north-pole.md</a></p>
+        <div>
+          <span class="pill mint">claude ×3</span>
+          <span class="pill codex">codex ×3</span>
+        </div>
+        <div class="run-kv">
+          <div><span>Wall time</span><b>921.7 s (15m 21s)</b></div>
+          <div><span>Archil est.</span><b>~$0.312</b></div>
+          <div><span>Tests (p/f/s)</span><b>51 / 0 / 0</b></div>
+          <div><span>HTTP checks</span><b>24/24 pass</b></div>
+          <div><span>QA checks</span><b>138/138 (0 bugs)</b></div>
+          <div><span>Conflicts</span><b>0 (22 commits)</b></div>
+        </div>
+      </article>
     </div>
-    <p class="stats-note">From the verified live Claude run on 2026-12-10 (<code>npm test</code> passed, app verified over HTTPS). The last tile is the live <code>elves doctor</code> isolation probe.</p>
+
+    <div class="table-wrap" role="region" aria-label="Measured bench breakdown for Runs 8, 9, and 10" tabindex="0">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Run &amp; Task</th>
+            <th scope="col">Team</th>
+            <th scope="col" class="num">Plan</th>
+            <th scope="col" class="num">Spawn</th>
+            <th scope="col" class="num">Work</th>
+            <th scope="col" class="num">Total</th>
+            <th scope="col" class="num">Tests</th>
+            <th scope="col" class="num">HTTP</th>
+            <th scope="col" class="num">Archil Est.</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>#8</strong> <a href="../examples/secret-santa.md" data-gh>Secret Santa</a></td>
+            <td><span class="pill mint">claude ×2</span> <span class="pill codex">codex ×1</span></td>
+            <td class="num">32.6 s</td>
+            <td class="num">9.4 s</td>
+            <td class="num">188.3 s</td>
+            <td class="num">300.7 s</td>
+            <td class="num">30/0/0</td>
+            <td class="num">11/11</td>
+            <td class="num">~$0.054</td>
+          </tr>
+          <tr>
+            <td><strong>#9</strong> <a href="../examples/todo-api.md" data-gh>Todo REST API</a></td>
+            <td><span class="pill mint">claude ×3</span></td>
+            <td class="num">31.0 s</td>
+            <td class="num">9.3 s</td>
+            <td class="num">133.3 s</td>
+            <td class="num">238.2 s</td>
+            <td class="num">28/0/0</td>
+            <td class="num">16/16</td>
+            <td class="num">~$0.041</td>
+          </tr>
+          <tr>
+            <td><strong>#10</strong> <a href="../examples/north-pole.md" data-gh>North Pole</a></td>
+            <td><span class="pill mint">claude ×3</span> <span class="pill codex">codex ×3</span></td>
+            <td class="num">57.7 s</td>
+            <td class="num">10.0 s</td>
+            <td class="num">700.5 s</td>
+            <td class="num">921.7 s</td>
+            <td class="num">51/0/0</td>
+            <td class="num">24/24</td>
+            <td class="num">~$0.312</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="grid-2" style="margin-top: 20px;">
+      <article class="card">
+        <h3>Claude Code <span class="pill mint">isolated · 0 local tools</span></h3>
+        <ul>
+          <li>Starts via <code>claude -p --tools "" --strict-mcp-config --allowedTools "mcp__elves__*"</code> so built-in local tools are absent.</li>
+          <li>Authenticates via local <code>claude.ai</code> subscription login; <code>ANTHROPIC_*</code> keys are stripped from child environments.</li>
+          <li>Verified live by <code>elves doctor</code>: <strong>0</strong> local tool calls, <strong>1</strong> MCP call, laptop untouched.</li>
+        </ul>
+      </article>
+
+      <article class="card">
+        <h3>Codex CLI <span class="pill codex">isolated · 0 local tools</span></h3>
+        <ul>
+          <li>Starts with stripped ephemeral <code>-c model_catalog_json=...</code> removing built-in <code>apply_patch</code>, shell, and search tools, plus 10 <code>--disable</code> flags and <code>-s read-only</code>.</li>
+          <li>Verified live by <code>elves doctor --brains codex</code>: <strong>0</strong> local tool calls, <strong>2</strong> MCP calls, laptop untouched.</li>
+          <li>Disabled by policy: <code>devin</code>, <code>pi</code>, <code>agy</code>, <code>opencode</code>, and <code>hermes</code> (<a href="BRAINS.md" data-gh>BRAINS.md</a>).</li>
+        </ul>
+      </article>
+    </div>
+
+    <div class="honesty-note">
+      <strong>Isolation history &amp; cost transparency:</strong> Both <strong>Claude</strong> and <strong>Codex</strong> are verified <code>isolated</code> (<code>0</code> local tools) via <code>elves doctor</code> today. Earlier historical Runs <code>#2–#10</code> ran before catalog stripping upgraded Codex to <code>isolated</code>, and recorded <code>contained_dir_clean=true</code> (<code>0</code> host files written). Archil compute estimates (<code>~$0.054</code>, <code>~$0.041</code>, <code>~$0.312</code>, plus at most <code>~$0.006</code> for keep-alive) reflect sandbox minutes × hourly vCPU/GiB rates and exclude Claude/OpenAI subscription usage.
+    </div>
   </div>
 </section>
 
 <section id="architecture" aria-labelledby="arch-title">
   <div class="wrap">
     <p class="kicker">Architecture</p>
-    <h2 id="arch-title">The laptop thinks. Archil does the work.</h2>
-    <p class="intro">A useful coding agent has to run commands, install packages, run tests and start servers. Elves lets a whole team of agents do that without any of it touching your machine: their brains stay local, their hands live in Archil sandboxes, and one Archil disk is the shared workbench.</p>
+    <h2 id="arch-title">Brains stay home. Hands run in Archil.</h2>
+    <p class="intro">Every sandbox mounts only its own <code>jobs/&lt;id&gt;/</code> directory from one shared Archil disk at <code>/workshop</code>. Agents never touch your host filesystem or other jobs' artifacts.</p>
 
-    <figure class="diagram">
-      <div class="scroll" tabindex="0" role="region" aria-label="Architecture diagram, scrolls sideways on small screens">
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" role="img" aria-labelledby="ea-title ea-desc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
-  <title id="ea-title">Elves architecture: brains on your laptop, hands in Archil sandboxes, one shared disk</title>
-  <desc id="ea-desc">On the laptop, the elves CLI and deterministic orchestrator start a Santa brain and one brain per elf. Both Claude and Codex brains are verified isolated (zero local shell or file tools). Brains reach the world only through the elves bridge, an MCP server with nine tools. Through the Archil SDK the bridge runs commands and uploads files in Archil sandboxes. Santa's sandbox forks itself into elf sandboxes with sandbox.fork. Every sandbox mounts only its own job folder of one shared Archil disk at /workshop, which holds the bare git repository, task, plan, chat, board, logs and results. Santa's sandbox exposes the finished app on port 3000 and a live dashboard on port 8080 with expose_port, and disk.share mints a seven-day link to the HTML report. The watcher on the laptop only reads the shared disk.</desc>
-  <style>
-    .ea-root { --ea-bg: #fbfaf6; --ea-text: #1b2420; --ea-muted: #56625c; --ea-box: #ffffff; --ea-box-line: #c8d0cb;
-      --ea-lap: #fff8ea; --ea-lap-line: #dcc189; --ea-lap-ink: #7a5a12;
-      --ea-arc: #edf5f8; --ea-arc-line: #9fc4d3; --ea-arc-ink: #1d5a73;
-      --ea-flow: #45534c; --ea-mount: #2f7d55;
-      --ea-disk: #e2f1e8; --ea-disk-line: #2f7d55;
-      --ea-out: #fdeeec; --ea-out-line: #c4473b; --ea-out-ink: #a12a1f;
-      --ea-iso-bg: #dff2e6; --ea-iso-ink: #14532d; --ea-con-bg: #ffefcc; --ea-con-ink: #714400; }
-    @media (prefers-color-scheme: dark) {
-      .ea-root { --ea-bg: #0c1310; --ea-text: #e6eee9; --ea-muted: #a2b2aa; --ea-box: #16201b; --ea-box-line: #3a4842;
-        --ea-lap: #221d12; --ea-lap-line: #6e5b2c; --ea-lap-ink: #e9c46a;
-        --ea-arc: #10202a; --ea-arc-line: #2e5668; --ea-arc-ink: #8fd0ea;
-        --ea-flow: #a9b8b0; --ea-mount: #62c994;
-        --ea-disk: #13281d; --ea-disk-line: #4fb47f;
-        --ea-out: #2a1513; --ea-out-line: #df6a5e; --ea-out-ink: #ff9d92;
-        --ea-iso-bg: #143323; --ea-iso-ink: #93e6b6; --ea-con-bg: #3a2a0b; --ea-con-ink: #f6c766; }
-    }
-    .ea-root text { fill: var(--ea-text); }
-    .ea-bg { fill: var(--ea-bg); }
-    .ea-h { font-size: 17px; font-weight: 700; }
-    .ea-cap { font-size: 12.5px; font-weight: 800; letter-spacing: 0.12em; }
-    .ea-sub { font-size: 12px; fill: var(--ea-muted) !important; }
-    .ea-t1 { font-size: 14px; font-weight: 650; }
-    .ea-t2 { font-size: 11.5px; fill: var(--ea-muted) !important; }
-    .ea-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; font-size: 11px; }
-    .ea-lap-panel { fill: var(--ea-lap); stroke: var(--ea-lap-line); stroke-width: 1.5; }
-    .ea-arc-panel { fill: var(--ea-arc); stroke: var(--ea-arc-line); stroke-width: 1.5; }
-    .ea-lap-ink { fill: var(--ea-lap-ink) !important; }
-    .ea-arc-ink { fill: var(--ea-arc-ink) !important; }
-    .ea-out-ink { fill: var(--ea-out-ink) !important; }
-    .ea-box { fill: var(--ea-box); stroke: var(--ea-box-line); stroke-width: 1.2; }
-    .ea-out { fill: var(--ea-out); stroke: var(--ea-out-line); stroke-width: 1.2; }
-    .ea-disk { fill: var(--ea-disk); stroke: var(--ea-disk-line); stroke-width: 1.5; }
-    .ea-disk-lid { fill: none; stroke: var(--ea-disk-line); stroke-width: 1.5; }
-    .ea-flow { fill: none; stroke: var(--ea-flow); stroke-width: 1.6; }
-    .ea-mount { fill: none; stroke: var(--ea-mount); stroke-width: 1.6; stroke-dasharray: 5 4; }
-    .ea-tip { fill: var(--ea-flow); }
-    .ea-iso { fill: var(--ea-iso-bg); }
-    .ea-con { fill: var(--ea-con-bg); }
-    .ea-iso-ink { fill: var(--ea-iso-ink) !important; font-weight: 700; }
-    .ea-con-ink { fill: var(--ea-con-ink) !important; font-weight: 700; }
-    .ea-badge { font-size: 10.5px; }
-  </style>
-  <defs>
-    <marker id="ea-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path class="ea-tip" d="M0 0 L10 5 L0 10 z"/>
-    </marker>
-  </defs>
-  <g class="ea-root">
-    <rect class="ea-bg" width="1000" height="600" rx="16"/>
-    <text class="ea-h" x="20" y="32">Brains on your laptop, hands in Archil sandboxes, one shared workbench</text>
-
-    <!-- Laptop panel -->
-    <rect class="ea-lap-panel" x="20" y="52" width="280" height="500" rx="18"/>
-    <text class="ea-cap ea-lap-ink" x="38" y="80">YOUR LAPTOP</text>
-    <text class="ea-sub" x="38" y="98">brains: think, never execute</text>
-
-    <rect class="ea-box" x="38" y="114" width="244" height="54" rx="10"/>
-    <text class="ea-t1" x="52" y="137">elves CLI · orchestrator</text>
-    <text class="ea-t2" x="52" y="156">deterministic: plan → merge → ship</text>
-
-    <rect class="ea-box" x="38" y="186" width="244" height="54" rx="10"/>
-    <text class="ea-t1" x="52" y="209">Santa brain · Claude</text>
-    <text class="ea-t2" x="52" y="228">writes CONTRACT.md · repairs</text>
-
-    <rect class="ea-box" x="38" y="258" width="244" height="80" rx="10"/>
-    <text class="ea-t1" x="52" y="281">Elf brains · one per elf</text>
-    <rect class="ea-iso" x="52" y="292" width="108" height="20" rx="10"/>
-    <text class="ea-badge ea-iso-ink" x="106" y="306" text-anchor="middle">Claude · isolated</text>
-    <rect class="ea-iso" x="166" y="292" width="108" height="20" rx="10"/>
-    <text class="ea-badge ea-iso-ink" x="220" y="306" text-anchor="middle">Codex · isolated</text>
-    <text class="ea-mono ea-t2" x="52" y="329">0 local tools (verified by doctor)</text>
-
-    <path class="ea-flow" d="M160 338 V362"/>
-    <text class="ea-t2" x="170" y="354">MCP stdio</text>
-
-    <rect class="ea-box" x="38" y="362" width="244" height="70" rx="10"/>
-    <text class="ea-t1" x="52" y="385">elves bridge · MCP server</text>
-    <text class="ea-t2" x="52" y="404">9 tools: bash, files, grep, chat</text>
-    <text class="ea-t2" x="52" y="421">zero local shell or file tools</text>
-
-    <rect class="ea-box" x="38" y="452" width="244" height="48" rx="10"/>
-    <text class="ea-t1" x="52" y="473">watch · jobs · report · pull</text>
-    <text class="ea-t2" x="52" y="490">reads the shared disk only</text>
-
-    <text class="ea-t2" x="38" y="532">Claude login and Archil key stay here</text>
-
-    <!-- Archil panel -->
-    <rect class="ea-arc-panel" x="380" y="52" width="600" height="500" rx="18"/>
-    <text class="ea-cap ea-arc-ink" x="400" y="80">ARCHIL</text>
-    <text class="ea-sub" x="400" y="98">hands: every command, test and app runs here</text>
-    <text class="ea-cap ea-out-ink" x="730" y="80">PUBLIC LINKS</text>
-
-    <rect class="ea-box" x="400" y="114" width="260" height="96" rx="10"/>
-    <text class="ea-t1" x="414" y="137">Santa sandbox</text>
-    <text class="ea-t2" x="414" y="157">merge · npm install · npm test · repair</text>
-    <text class="ea-t2" x="414" y="175">serves app :3000 and dashboard :8080</text>
-    <text class="ea-mono ea-t2" x="414" y="196">node:24 · 2 vCPU · 4 GiB · TTL</text>
-
-    <!-- fork -->
-    <path class="ea-flow" d="M520 210 V240 M520 240 H437 V258 M520 240 V258 M520 240 H603 V258"/>
-    <path class="ea-tip" d="M433 252 L437 260 L441 252 z M516 252 L520 260 L524 252 z M599 252 L603 260 L607 252 z"/>
-    <text class="ea-mono" x="512" y="232" text-anchor="end">sandbox.fork()</text>
-    <text class="ea-t2" x="528" y="232">pre-warmed /work</text>
-
-    <rect class="ea-box" x="572" y="268" width="74" height="74" rx="10" opacity="0.55"/>
-    <rect class="ea-box" x="569" y="265" width="74" height="74" rx="10" opacity="0.8"/>
-    <rect class="ea-box" x="400" y="262" width="74" height="74" rx="10"/>
-    <text class="ea-t1" x="437" y="294" text-anchor="middle">elf-1</text>
-    <text class="ea-t2" x="437" y="313" text-anchor="middle">own branch</text>
-    <rect class="ea-box" x="483" y="262" width="74" height="74" rx="10"/>
-    <text class="ea-t1" x="520" y="294" text-anchor="middle">elf-2</text>
-    <text class="ea-t2" x="520" y="313" text-anchor="middle">own branch</text>
-    <rect class="ea-box" x="566" y="262" width="74" height="74" rx="10"/>
-    <text class="ea-t1" x="603" y="294" text-anchor="middle">elf-N</text>
-    <text class="ea-t2" x="603" y="313" text-anchor="middle">up to 19</text>
-
-    <!-- mounts -->
-    <path class="ea-mount" d="M437 336 V392 M520 336 V392 M603 336 V392 M652 210 V392"/>
-    <text class="ea-mono" x="662" y="372" style="fill: var(--ea-mount)">mount /workshop</text>
-
-    <!-- shared disk -->
-    <path class="ea-disk" d="M400 404 A280 12 0 0 1 960 404 V508 A280 12 0 0 1 400 508 Z"/>
-    <path class="ea-disk-lid" d="M400 404 A280 12 0 0 0 960 404"/>
-    <text class="ea-t1" x="680" y="442" text-anchor="middle">Shared Archil disk · the workbench</text>
-    <text class="ea-t2" x="680" y="463" text-anchor="middle">jobs/&lt;id&gt;/ is mounted at /workshop, so each job sees only its own folder</text>
-    <text class="ea-mono" x="680" y="487" text-anchor="middle">repo.git · task.md · plan.json · chat/ · board/ · logs/ · result/</text>
-
-    <!-- public links -->
-    <rect class="ea-out" x="730" y="114" width="230" height="52" rx="10"/>
-    <text class="ea-t1" x="744" y="136">Live app (HTTPS)</text>
-    <text class="ea-mono ea-out-ink" x="744" y="155">expose_port(3000)</text>
-    <rect class="ea-out" x="730" y="180" width="230" height="52" rx="10"/>
-    <text class="ea-t1" x="744" y="202">Live dashboard</text>
-    <text class="ea-mono ea-out-ink" x="744" y="221">expose_port(8080) · live.html</text>
-    <rect class="ea-out" x="730" y="270" width="230" height="52" rx="10"/>
-    <text class="ea-t1" x="744" y="292">Report link · 7 days</text>
-    <text class="ea-mono ea-out-ink" x="744" y="311">result/report.html</text>
-
-    <path class="ea-flow" d="M660 140 H726" marker-end="url(#ea-arrow)"/>
-    <path class="ea-flow" d="M660 196 H692 V206 H726" marker-end="url(#ea-arrow)"/>
-    <path class="ea-flow" d="M845 392 V326" marker-end="url(#ea-arrow)"/>
-    <text class="ea-mono" x="853" y="364">disk.share()</text>
-
-    <!-- laptop <-> Archil -->
-    <path class="ea-flow" d="M282 141 H396" marker-end="url(#ea-arrow)"/>
-    <text class="ea-t2" x="340" y="118" text-anchor="middle">create · run</text>
-    <text class="ea-t2" x="340" y="133" text-anchor="middle">expose</text>
-    <path class="ea-flow" d="M282 386 C330 386 344 299 396 299" marker-end="url(#ea-arrow)"/>
-    <text class="ea-t2" x="341" y="408" text-anchor="middle">exec · upload</text>
-    <path class="ea-flow" d="M400 476 H286" marker-end="url(#ea-arrow)"/>
-    <text class="ea-t2" x="341" y="468" text-anchor="middle">read-only</text>
-
-    <!-- legend -->
-    <path class="ea-flow" d="M20 580 H48" marker-end="url(#ea-arrow)"/>
-    <text class="ea-t2" x="56" y="584">Archil SDK call</text>
-    <path class="ea-mount" d="M160 580 H188"/>
-    <text class="ea-t2" x="196" y="584">per-job disk mount</text>
-    <rect class="ea-iso" x="330" y="573" width="16" height="14" rx="7" style="stroke: var(--ea-iso-ink)"/>
-    <text class="ea-t2" x="352" y="584">isolated: built-in local tools are absent</text>
-    <rect class="ea-con" x="620" y="573" width="16" height="14" rx="7" style="stroke: var(--ea-con-ink)"/>
-    <text class="ea-t2" x="642" y="584">contained: blocked by a read-only sandbox, opt-in</text>
-  </g>
-</svg>
-      </div>
-      <figcaption>Standalone copy: <a href="img/architecture.svg">img/architecture.svg</a>. <span class="scroll-hint">Scroll sideways to see the whole diagram.</span></figcaption>
+    <figure class="arch-frame">
+      <img src="img/architecture.svg" alt="Elves architecture diagram showing local Claude and Codex brains with 0 local tools talking via MCP stdio to elves bridge, which drives Santa and elf Archil sandboxes sharing a per-job /workshop mount on one Archil disk." width="1000" height="600">
+      <figcaption class="arch-caption">
+        <span>Standalone SVG (adapts to light and dark mode): <a href="img/architecture.svg">img/architecture.svg</a></span>
+        <span>Full threat model: <a href="SECURITY.md" data-gh>SECURITY.md</a></span>
+      </figcaption>
     </figure>
 
-    <div class="grid-3">
-      <article class="card">
-        <h3><span class="icon" aria-hidden="true">🧠</span>Brains on your laptop</h3>
-        <p>Santa and every elf are local agent CLIs (Claude Code by default). They plan and decide, but the only tools they hold are the nine <code>elves bridge</code> MCP tools: <strong>no local shell, no local file access</strong>.</p>
-      </article>
-      <article class="card">
-        <h3><span class="icon" aria-hidden="true">🛠️</span>Hands in Archil sandboxes</h3>
-        <p>Every <code>bash</code> call, file write, <code>npm install</code>, test run, git commit and the finished app execute in an ephemeral <code>node:24-bookworm</code> sandbox, one per agent, labelled, TTL-limited and deleted on timeout.</p>
-      </article>
-      <article class="card">
-        <h3><span class="icon" aria-hidden="true">🗄️</span>One shared workbench</h3>
-        <p>One Archil disk holds the bare git remote plus <code>task.md</code>, <code>plan.json</code>, <code>chat/</code>, <code>board/</code>, <code>logs/</code> and <code>result/</code>. Each sandbox mounts only <code>jobs/&lt;id&gt;</code> at <code>/workshop</code>; the watcher and reports read the same objects.</p>
-      </article>
-    </div>
-
-    <div class="calls" aria-label="Archil features Elves relies on">
-      <div class="call"><code>sandbox.fork()</code><span>Santa clones itself into every elf with a pre-warmed <code>/work</code> checkout, with a clean fallback to fresh sandboxes.</span></div>
-      <div class="call"><code>SandboxMountSpec</code><span><code>subdirectory="jobs/&lt;id&gt;"</code> gives each job its own <code>/workshop</code> on one disk.</span></div>
-      <div class="call"><code>expose_port()</code><span>Public HTTPS URLs for the finished app (:3000) and the live dashboard (:8080).</span></div>
-      <div class="call"><code>disk.share()</code><span>A seven-day link to the self-contained HTML report.</span></div>
-      <div class="call"><code>Sandbox.exec / run</code><span>Every agent command, plus the app and dashboard servers as background processes.</span></div>
-      <div class="call"><code>put / append / list_objects</code><span>Chat, board, audit logs and results as plain objects that <code>elves watch</code> reads live.</span></div>
-    </div>
-  </div>
-</section>
-
-<section class="band" id="how-it-runs" aria-labelledby="how-title">
-  <div class="wrap">
-    <p class="kicker">How a job runs</p>
-    <h2 id="how-title">One command, six phases</h2>
-    <p class="intro">A deterministic orchestrator, not the model, decides when sandboxes start, branches merge, tests run, ports open and everything is cleaned up. The models plan, write code and repair.</p>
-    <ol class="steps">
-      <li>
-        <span class="phase">INIT</span>
-        <h3>The workshop opens</h3>
-        <p>Santa's sandbox starts and immediately serves a live dashboard; its URL is printed before planning begins. The task, metadata and a bare git repo land on the shared disk.</p>
-        <div class="chips"><span class="chip">sandboxes.create</span><span class="chip">Sandbox.run</span><span class="chip">expose_port(8080)</span></div>
-      </li>
-      <li>
-        <span class="phase">PLAN</span>
-        <h3>Santa writes the contract</h3>
-        <p>Santa (Claude, every tool disabled) returns validated JSON: a short <code>CONTRACT.md</code>, dependency-aware tasks, disjoint file ownership, and install, test and start commands. With <code>--elves auto</code> Santa sizes the team, 1 to 19 elves.</p>
-        <div class="chips"><span class="chip">claude -p --json-schema</span><span class="chip">plan.json</span></div>
-      </li>
-      <li>
-        <span class="phase">SPAWN</span>
-        <h3>Santa forks into elves</h3>
-        <p>After committing the contract, Santa's sandbox is forked into <code>elf-1</code> … <code>elf-N</code> in parallel, each with a pre-warmed checkout. If forking fails, Elves falls back to fresh sandboxes.</p>
-        <div class="chips"><span class="chip">sandbox.fork()</span><span class="chip">labels + TTL</span></div>
-      </li>
-      <li>
-        <span class="phase">WORK</span>
-        <h3>Elves build in parallel and talk</h3>
-        <p>A DAG scheduler runs dependency waves. Each elf works on its own branch through nine MCP tools, hands off finished layers in chat with <code>@mentions</code> and verified commit ids, and stalled brains fail over.</p>
-        <div class="chips"><span class="chip">Sandbox.exec</span><span class="chip">files.upload_file</span><span class="chip">chat_say</span></div>
-      </li>
-      <li>
-        <span class="phase">INTEGRATE</span>
-        <h3>Santa merges and tests</h3>
-        <p>Santa's sandbox merges every branch with plain git, checks each diff against the planned file ownership, installs and runs the tests. Conflicts or failures get at most two Claude repair rounds.</p>
-        <div class="chips"><span class="chip">git merge</span><span class="chip">npm test</span><span class="chip">≤ 2 repairs</span></div>
-      </li>
-      <li>
-        <span class="phase">SHOWTIME &amp; QA</span>
-        <h3>The app goes live</h3>
-        <p>The app starts and gets a verified HTTPS URL; a QA elf probes it and files findings against the owning elf. Elf sandboxes are deleted, reports and a seven-day link are published, and a summary box prints.</p>
-        <div class="chips"><span class="chip">expose_port(3000)</span><span class="chip">disk.share()</span><span class="chip">set_timeout</span></div>
-      </li>
-    </ol>
-  </div>
-</section>
-
-<section id="teams" aria-labelledby="teams-title">
-  <div class="wrap">
-    <p class="kicker">Mixed teams</p>
-    <h2 id="teams-title">Claude and Codex on one team, labelled honestly</h2>
-    <p class="intro">Elves can staff one job with different agent CLIs. Each brain gets the label that <code>elves doctor</code> can actually prove on the machine, and that label is carried into every report. We would rather print <em>contained</em> than overclaim <em>isolated</em>.</p>
-
-    <div class="grid-2" style="margin-top:24px">
-      <article class="card team-card">
-        <h3>Claude Code <span class="badge iso">isolated</span></h3>
-        <p class="sub">The default for Santa and every elf.</p>
-        <ul>
-          <li><code>claude -p --tools ""</code>: built-in local tools are <strong>absent</strong>, not just denied.</li>
-          <li><code>--strict-mcp-config</code> and <code>--allowedTools "mcp__elves__*"</code>: the nine Elves MCP tools are the only tools.</li>
-          <li>Live <code>elves doctor</code>: <strong>0</strong> local tool calls, <strong>1</strong> MCP tool call, laptop untouched.</li>
-          <li>Runs on your <code>claude.ai</code> subscription login; <code>ANTHROPIC_*</code> keys are stripped from its environment.</li>
-        </ul>
-      </article>
-      <article class="card team-card iso">
-        <h3>Codex CLI <span class="badge iso">isolated</span></h3>
-        <p class="sub">Ready via <code>--team</code> with no <code>--allow-contained</code> needed.</p>
-        <ul>
-          <li>Stripped ephemeral <code>-c model_catalog_json=...</code> removes built-in <code>apply_patch</code>, shell, web search, and experimental tools (fail-closed in <code>check_auth</code>).</li>
-          <li>10 <code>--disable</code> flags, <code>--ignore-user-config</code>, <code>--ignore-rules</code>, <code>-s read-only</code>, and an empty <code>-C</code> directory.</li>
-          <li>Live <code>elves doctor --brains codex</code>: <strong>0</strong> local tool calls, <strong>2</strong> MCP calls, laptop untouched.</li>
-          <li>Historical Runs #2–#10 ran earlier under <code>contained</code> mode with <code>contained_dir_clean=true</code> before catalog stripping was added.</li>
-        </ul>
-      </article>
-    </div>
-
-    <div class="code">
-<pre data-copy>uv run elves run "Build a multi-service workshop dashboard" \
-  --team claude:3,codex:3</pre>
-    </div>
-
-    <p class="off-row"><span class="badge off">not enabled</span> <code>devin</code> <code>pi</code> <code>agy</code> <code>opencode</code> <code>hermes</code>: contained-only or billed by API key or credits, so <code>--team</code> refuses them. Details in <a href="BRAINS.md" data-gh>BRAINS.md</a>.</p>
-  </div>
-</section>
-
-<section class="band" id="security" aria-labelledby="sec-title">
-  <div class="wrap">
-    <p class="kicker">Security model</p>
-    <h2 id="sec-title">Protect the laptop, and say what is not covered</h2>
-    <p class="intro">The goal: a task, repository, dependency or model-written line of code must never execute on your laptop, and Elves must never turn your Claude login or Archil key into credentials agent code can use.</p>
-    <div class="grid-3" style="margin-top:24px">
-      <article class="card">
-        <h3><span class="icon" aria-hidden="true">💻</span>Agent code never runs locally</h3>
-        <p>Bridge tools map to <code>Sandbox.exec</code> and <code>files.upload_file</code>. Reads go through a helper inside the sandbox, capped at 5 MB with <code>O_NONBLOCK</code> and <code>fstat</code>, so <code>/dev/zero</code> cannot flood the laptop.</p>
-      </article>
-      <article class="card">
-        <h3><span class="icon" aria-hidden="true">📝</span>Planning sees no tools</h3>
-        <p>Santa's planning call reads untrusted text, so it runs with <code>--tools ""</code> and an empty, strict MCP config in a fresh temp directory. Your own MCP servers and connectors never see the task or repo tree.</p>
-      </article>
-      <article class="card">
-        <h3><span class="icon" aria-hidden="true">🔑</span>Credentials stay home</h3>
-        <p>Brains get an allowlisted environment where secret names (<code>ANTHROPIC_*</code>, <code>OPENAI_*</code>, <code>ARCHIL_*</code>, <code>*_API_KEY</code>, …) always lose. The Archil key reaches the bridge only through a <code>0600</code> temp file and is never passed to a sandbox.</p>
-      </article>
-      <article class="card">
-        <h3><span class="icon" aria-hidden="true">📁</span>One job, one folder</h3>
-        <p>Each sandbox mounts only its job's folder, <code>jobs/&lt;id&gt;</code>, as <code>/workshop</code> through a <code>SandboxMountSpec</code>, so one job cannot see other jobs on the shared disk.</p>
-      </article>
-      <article class="card">
-        <h3><span class="icon" aria-hidden="true">⏱️</span>Bounded lifecycle</h3>
-        <p>Sandboxes carry <code>app</code>, <code>job</code>, <code>agent</code> and <code>run</code> labels, finite TTLs and <code>on_timeout="delete"</code>. Cleanup runs in <code>finally</code>, then a label reconcile; Ctrl+C enters the same guarded path, and <code>elves cleanup</code> is the manual backstop.</p>
-      </article>
-      <article class="card">
-        <h3><span class="icon" aria-hidden="true">🕶️</span>Redaction at the boundaries</h3>
-        <p>Logs, brain streams, tool audits, CLI errors, repair prompts and reports are redacted for bearer tokens, <code>sk-ant-…</code>, <code>key-…</code>, <code>gh*_…</code> tokens and URL userinfo.</p>
-      </article>
-    </div>
-    <div class="not-list">
-      <h3>What Elves does not claim</h3>
-      <ul>
-        <li>It protects the laptop from agent execution; it is <strong>not a multi-user authorization system</strong>.</li>
-        <li>Redaction is best-effort regex, not a complete secret scanner. Do not put personal secrets in tasks.</li>
-        <li>Report share links are bearer URLs for seven days. The app and live dashboard are public while Santa's sandbox lives.</li>
-        <li>File ownership is checked at merge time, not enforced per file inside a checkout.</li>
-      </ul>
-      <p style="margin:12px 0 0">Full threat model: <a href="SECURITY.md" data-gh>SECURITY.md</a> · fixes and their status: <a href="HARDENING_LOG.md" data-gh>HARDENING_LOG.md</a></p>
-    </div>
-  </div>
-</section>
-
-<section id="results" aria-labelledby="results-title">
-  <div class="wrap">
-    <p class="kicker">Results</p>
-    <h2 id="results-title">Measured runs</h2>
-    <p class="intro">Only measured numbers go here. Runs #8–#10 were recorded via <a href="RESULTS.md" data-gh><code>elves bench</code></a> with 109/109 tests and 51/51 live HTTP acceptance checks passing and zero conflicts; rows marked <span class="tag wait">pending</span> remain placeholders until run.</p>
-    <!-- RESULTS TABLE: replace each pending row with measured numbers from a real run (summary.json or the report). Keep the verified row. -->
-    <div class="table-wrap" role="region" aria-label="Results table, scrolls sideways on small screens" tabindex="0">
-      <table class="results">
-        <thead>
-          <tr>
-            <th scope="col">Task</th>
-            <th scope="col">Team</th>
-            <th scope="col" class="num">Sandboxes</th>
-            <th scope="col" class="num">Wall time</th>
-            <th scope="col" class="num">Parallel work</th>
-            <th scope="col">Tests &amp; HTTP checks</th>
-            <th scope="col" class="num">Conflicts / repairs</th>
-            <th scope="col">Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>Secret Santa wish-list app (baseline)</td>
-            <td>Santa + 3 Claude elves (<code>create</code>)</td>
-            <td class="num">4</td>
-            <td class="num">380 s</td>
-            <td class="num">63 s</td>
-            <td><code>npm test</code> passed</td>
-            <td class="num">0 / 0</td>
-            <td><span class="tag ok">verified</span><br><small>2026-12-10</small></td>
-          </tr>
-          <tr>
-            <td><a href="../examples/secret-santa.md" data-gh>examples/secret-santa.md</a></td>
-            <td>Claude ×2 + Codex ×1 (<code>fork</code> 8.8 s, <code>--allow&#8209;contained</code>)</td>
-            <td class="num">4</td>
-            <td class="num">301 s</td>
-            <td class="num">188 s (1 wave)</td>
-            <td>30 passed · 11/11 HTTP · 65/65 QA</td>
-            <td class="num">0 / 0</td>
-            <td><span class="tag ok">verified</span><br><small>2026-12-10 (~$0.054)</small></td>
-          </tr>
-          <tr>
-            <td><a href="../examples/todo-api.md" data-gh>examples/todo-api.md</a></td>
-            <td>Santa + 3 Claude elves (<code>fork</code> 8.8 s)</td>
-            <td class="num">4</td>
-            <td class="num">238 s</td>
-            <td class="num">133 s (1 wave)</td>
-            <td>28 passed · 16/16 HTTP · 92/92 QA</td>
-            <td class="num">0 / 0</td>
-            <td><span class="tag ok">verified</span><br><small>2026-12-10 (~$0.041)</small></td>
-          </tr>
-          <tr>
-            <td><a href="../examples/north-pole.md" data-gh>examples/north-pole.md</a> (8 packages)</td>
-            <td>Claude ×3 + Codex ×3 (<code>fork</code> 8.8 s, <code>--allow&#8209;contained</code>)</td>
-            <td class="num">7</td>
-            <td class="num">922 s</td>
-            <td class="num">701 s (3 waves)</td>
-            <td>51 passed · 24/24 HTTP · 138/138 QA</td>
-            <td class="num">0 / 0</td>
-            <td><span class="tag ok">verified</span><br><small>2026-12-10 (~$0.312)</small></td>
-          </tr>
-          <tr class="pending">
-            <td><a href="../examples/url-shortener.md" data-gh>examples/url-shortener.md</a></td>
-            <td>TBD</td>
-            <td class="num">—</td>
-            <td class="num">—</td>
-            <td class="num">—</td>
-            <td>—</td>
-            <td class="num">—</td>
-            <td><span class="tag wait">pending</span></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <p class="table-note"><span class="scroll-hint">Scroll the table sideways for every column. </span>Wall time is the whole <code>elves run</code> command, including report publishing and cleanup. Archil compute is estimated at about $0.19 per default sandbox-hour (2 vCPU, 4 GiB); Claude usage is not included.</p>
-
-    <figure class="chart" aria-labelledby="chart-title">
-      <h3 id="chart-title">Baseline single-wave breakdown (380 s)</h3>
-      <p class="sub">Three elves built the app in 63 s of parallel work; Santa's planning took most of the run. Planning was measured before the current <code>medium</code> effort default.</p>
-      <div class="bars" role="list">
-        <div class="bar-row" role="listitem" tabindex="0" data-tip="Planning: 287 s, 75.5% of 380 s" aria-label="Planning by Santa: 287 seconds, 75.5 percent">
-          <span class="bar-label">Planning (Santa)</span>
-          <span class="bar-track"><span class="bar" style="--v:287"></span><span class="bar-val">287 s</span></span>
-        </div>
-        <div class="bar-row em" role="listitem" tabindex="0" data-tip="Parallel elf work: 63 s, 16.6% of 380 s" aria-label="Parallel elf work: 63 seconds, 16.6 percent">
-          <span class="bar-label">Parallel elf work</span>
-          <span class="bar-track"><span class="bar" style="--v:63"></span><span class="bar-val">63 s</span></span>
-        </div>
-        <div class="bar-row" role="listitem" tabindex="0" data-tip="Integrate: 5.5 s, 1.4% of 380 s" aria-label="Integrate: 5.5 seconds, 1.4 percent">
-          <span class="bar-label">Integrate (merge + test)</span>
-          <span class="bar-track"><span class="bar" style="--v:5.5"></span><span class="bar-val">5.5 s</span></span>
-        </div>
-        <div class="bar-row" role="listitem" tabindex="0" data-tip="Showtime: 3 s, 0.8% of 380 s" aria-label="Showtime: 3 seconds, 0.8 percent">
-          <span class="bar-label">Showtime (app live)</span>
-          <span class="bar-track"><span class="bar" style="--v:3"></span><span class="bar-val">3 s</span></span>
-        </div>
-        <div class="bar-row" role="listitem" tabindex="0" data-tip="Report: 7.3 s, 1.9% of 380 s" aria-label="Report: 7.3 seconds, 1.9 percent">
-          <span class="bar-label">Report</span>
-          <span class="bar-track"><span class="bar" style="--v:7.3"></span><span class="bar-val">7.3 s</span></span>
-        </div>
-        <div class="bar-row" role="listitem" tabindex="0" data-tip="Not broken out: about 14 s, 3.7% of 380 s" aria-label="Init, spawn, publish and cleanup, not broken out: about 14 seconds, 3.7 percent">
-          <span class="bar-label">Init, spawn, cleanup (not broken out)</span>
-          <span class="bar-track"><span class="bar" style="--v:14.2"></span><span class="bar-val">≈14 s</span></span>
-        </div>
+    <div class="sdk-grid" aria-label="Archil SDK primitives used by Elves">
+      <div class="sdk-item">
+        <code>sandbox.fork()</code>
+        <span>Clones Santa's warm <code>/work</code> checkout into parallel elf sandboxes in 8.8 s, with fresh-sandbox fallback.</span>
       </div>
-      <details>
-        <summary>Show as a table</summary>
-        <table>
-          <thead><tr><th scope="col">Phase</th><th scope="col" class="num">Seconds</th><th scope="col" class="num">Share</th></tr></thead>
-          <tbody>
-            <tr><td>Planning (Santa)</td><td class="num">287</td><td class="num">75.5%</td></tr>
-            <tr><td>Parallel elf work</td><td class="num">63</td><td class="num">16.6%</td></tr>
-            <tr><td>Integrate</td><td class="num">5.5</td><td class="num">1.4%</td></tr>
-            <tr><td>Showtime</td><td class="num">3</td><td class="num">0.8%</td></tr>
-            <tr><td>Report</td><td class="num">7.3</td><td class="num">1.9%</td></tr>
-            <tr><td>Init, spawn, cleanup (380 s minus the phases above)</td><td class="num">14.2</td><td class="num">3.7%</td></tr>
-          </tbody>
-        </table>
-      </details>
-    </figure>
+      <div class="sdk-item">
+        <code>SandboxMountSpec</code>
+        <span>Mounts <code>subdirectory="jobs/&lt;id&gt;"</code> at <code>/workshop</code> for strict per-job workbench isolation.</span>
+      </div>
+      <div class="sdk-item">
+        <code>expose_port(3000) / (8080)</code>
+        <span>Publishes HTTPS URLs for the built app on <code>:3000</code> and the live dashboard on <code>:8080</code>.</span>
+      </div>
+      <div class="sdk-item">
+        <code>disk.share()</code>
+        <span>Mints a 7-day share link to the self-contained <code>result/report.html</code> receipt.</span>
+      </div>
+      <div class="sdk-item">
+        <code>Sandbox.exec / run</code>
+        <span>Runs all git, npm, test, and server processes inside ephemeral <code>node:24-bookworm</code> sandboxes.</span>
+      </div>
+      <div class="sdk-item">
+        <code>put / append / list_objects</code>
+        <span>Stores <code>task.md</code>, <code>plan.json</code>, <code>chat/</code>, <code>board/</code>, and redacted logs for live <code>elves watch</code>.</span>
+      </div>
+    </div>
+
+    <div class="report-cta">
+      <div>
+        <h3>Inspect a complete self-contained HTML report</h3>
+        <p>Every job writes an offline-readable receipt with per-agent timeline swimlanes, <code>git log --graph</code>, parsed <code>node:test</code> counts, QR code, and Archil cost estimate.</p>
+      </div>
+      <a class="btn primary" href="sample-report.html">Open sample-report.html</a>
+    </div>
   </div>
 </section>
 
-<section class="band" id="quickstart" aria-labelledby="qs-title">
+<section class="alt" id="quickstart" aria-labelledby="qs-title">
   <div class="wrap">
     <p class="kicker">Quickstart</p>
-    <h2 id="qs-title">From clone to a live app</h2>
-    <div class="prereq" aria-label="Prerequisites">
-      <span>macOS or Linux</span><span>Python 3.12 or 3.13</span><span><code>uv</code></span><span>Archil account + <code>ARCHIL_API_KEY</code></span><span>Claude Code, logged in with <code>claude.ai</code></span>
-    </div>
-    <ol class="qs">
-      <li>
-        <div>
-          <h3>Install and create the workshop disk</h3>
-          <p><code>elves init</code> creates or reuses the shared disk and only rewrites the <code>ELVES_DISK_ID=</code> line of <code>.env</code>.</p>
-          <div class="code"><pre data-copy>uv sync
-cp .env.example .env      <span class="c"># set ARCHIL_API_KEY=key-...</span>
-uv run elves init</pre></div>
-        </div>
-      </li>
-      <li>
-        <div>
-          <h3>Check brain isolation</h3>
-          <p>Offline checks of the CLIs, environment filtering and auth. Drop <code>--offline</code> for the live Archil probe.</p>
-          <div class="code"><pre data-copy>uv run elves doctor --offline</pre></div>
-        </div>
-      </li>
-      <li>
-        <div>
-          <h3>Rehearse with scripted elves</h3>
-          <p><code>--mock</code> runs real Archil sandboxes and the real disk with scripted elves instead of Claude, so it uses no Claude quota.</p>
-          <div class="code"><pre data-copy>uv run elves run "Build a tiny Secret Santa wish-list web app where users can add and list wishes" --mock --elves 2</pre></div>
-        </div>
-      </li>
-      <li>
-        <div>
-          <h3>Run a real Claude team and watch it</h3>
-          <p>The live dashboard URL prints right away. A second terminal can follow the shared disk.</p>
-          <div class="code"><pre data-copy>uv run elves run --task-file examples/secret-santa.md --elves 3
-uv run elves watch &lt;job-id&gt; --until-done</pre></div>
-        </div>
-      </li>
-      <li>
-        <div>
-          <h3>Pull the code, clean up</h3>
-          <p><code>elves pull</code> clones the job's git bundle without running any agent code.</p>
-          <div class="code"><pre data-copy>uv run elves pull &lt;job-id&gt; ./wishlist
-uv run elves cleanup --job &lt;job-id&gt;</pre></div>
-        </div>
-      </li>
-    </ol>
-    <p class="table-note" style="margin-top:22px">Developing Elves itself? <code>uv run pytest -q</code> runs the offline suite with in-memory fakes: no Archil or Claude calls. Every command and option: <a href="CLI.md" data-gh>CLI.md</a> · stuck: <a href="TROUBLESHOOTING.md" data-gh>TROUBLESHOOTING.md</a></p>
-  </div>
-</section>
+    <h2 id="qs-title">Clone to live app in four commands</h2>
+    <p class="intro">Requires Python 3.12 or 3.13, <code>uv</code>, an Archil account (<code>ARCHIL_API_KEY</code> in <code>.env</code>), and Claude Code (<code>claude.ai</code> login) or Codex CLI (ChatGPT login) for real LLM runs.</p>
 
-<section id="report" aria-labelledby="report-title">
-  <div class="wrap feature">
-    <div>
-      <p class="kicker">The report</p>
-      <h2 id="report-title">Every run leaves a receipt</h2>
-      <p class="intro">Each job publishes one self-contained HTML report to the shared disk and a seven-day share link. While the job runs, the same page is the live dashboard.</p>
-      <ul class="ticks">
-        <li>Timeline swimlane per agent</li>
-        <li><code>git log --graph</code> merge graph</li>
-        <li>Parsed test pass / fail / skip counts</li>
-        <li>QR code for the live app</li>
-        <li>Brain badges and Contained Mode banner</li>
-        <li>Archil cost estimate</li>
-      </ul>
-      <a class="btn" href="sample-report.html">Open the sample report →</a>
-    </div>
-    <figure class="report-mock" aria-hidden="true">
-      <div class="head"><b>Timeline</b><span class="badge iso">tests passed</span></div>
-      <div class="lane">santa<span class="seg" style="width:96%"></span></div>
-      <div class="lane">elf-1<span class="seg a" style="width:22%;margin-left:74%"></span></div>
-      <div class="lane">elf-2<span class="seg a" style="width:19%;margin-left:74%"></span></div>
-      <div class="lane">elf-3<span class="seg a" style="width:21%;margin-left:74%"></span></div>
-      <div class="lane">qa<span class="seg" style="width:4%;margin-left:93%"></span></div>
-      <figcaption>Illustration of the report's per-agent timeline.</figcaption>
-    </figure>
-  </div>
-  <div class="wrap video-wrap">
-    <div class="video-card" id="video">
-      <a class="play" href="VIDEO_URL_HERE" data-video aria-label="Watch the demo video"><span class="tri" aria-hidden="true"></span></a>
-      <div>
-        <h3>Watch it build</h3>
-        <p>One command, three Claude elves, four Archil sandboxes, one live Secret Santa app on a phone. <a href="VIDEO_URL_HERE" data-video><span data-video-label>Watch the demo video</span></a></p>
-        <p style="margin-top:6px">Video: <code>VIDEO_URL_HERE</code></p>
-      </div>
+    <div class="qs-grid">
+      <article class="qs-card">
+        <h3><span class="step-idx">01</span> Install &amp; create workshop disk</h3>
+        <p>Add your <code>ARCHIL_API_KEY</code> inside <code>.env</code>; <code>elves init</code> updates only <code>ELVES_DISK_ID=</code> safely.</p>
+        <div class="code-block">
+          <pre data-copy>uv sync &amp;&amp; cp .env.example .env &amp;&amp; uv run elves init</pre>
+        </div>
+      </article>
+
+      <article class="qs-card">
+        <h3><span class="step-idx">02</span> Verify brain isolation</h3>
+        <p>Check CLI auth, stripped environments, and isolation offline (drop <code>--offline</code> for live Archil probe).</p>
+        <div class="code-block">
+          <pre data-copy>uv run elves doctor --offline</pre>
+        </div>
+      </article>
+
+      <article class="qs-card">
+        <h3><span class="step-idx">03</span> Rehearse with mock elves</h3>
+        <p>Uses real Archil sandboxes, <code>sandbox.fork()</code>, and shared disk with deterministic scripted elves and zero LLM quota.</p>
+        <div class="code-block">
+          <pre data-copy>./demo.sh --mock</pre>
+        </div>
+      </article>
+
+      <article class="qs-card">
+        <h3><span class="step-idx">04</span> Launch a real AI team</h3>
+        <p>Runs the real pipeline and opens a live dashboard on port 8080 and live app on port 3000.</p>
+        <div class="code-block">
+          <pre data-copy>./demo.sh</pre>
+        </div>
+      </article>
     </div>
   </div>
 </section>
 </main>
 
 <footer>
-  <div class="wrap cols">
-    <div>
-      <b>🧝 Elves</b> · Santa's workshop for coding agents<br>
-      Built for the Archil Holiday Hackathon, December 2026 · MIT license
+  <div class="wrap">
+    <div class="foot-cols">
+      <div>
+        <strong>Elves</strong> · Brains on your laptop. Hands in Archil sandboxes.<br>
+        Built for the Archil Holiday Hackathon · December 2026
+      </div>
+      <nav aria-label="Documentation">
+        <strong>Documentation</strong>
+        <ul class="foot-links">
+          <li><a href="../README.md" data-gh>README</a></li>
+          <li><a href="ARCHITECTURE.md" data-gh>ARCHITECTURE.md</a></li>
+          <li><a href="CLI.md" data-gh>CLI.md</a></li>
+          <li><a href="SECURITY.md" data-gh>SECURITY.md</a></li>
+          <li><a href="RESULTS.md" data-gh>RESULTS.md</a></li>
+          <li><a href="brand.md" data-gh>brand.md</a></li>
+          <li><a href="sample-report.html">sample-report.html</a></li>
+          <li><a href="../LICENSE" data-gh>MIT License</a></li>
+        </ul>
+      </nav>
     </div>
-    <nav aria-label="Documentation">
-      <b>Docs</b>
-      <ul>
-        <li><a href="../README.md" data-gh>README</a></li>
-        <li><a href="ARCHITECTURE.md" data-gh>Architecture</a></li>
-        <li><a href="CLI.md" data-gh>CLI reference</a></li>
-        <li><a href="BRAINS.md" data-gh>Brains</a></li>
-        <li><a href="SECURITY.md" data-gh>Security</a></li>
-        <li><a href="ARCHIL_NOTES.md" data-gh>Archil notes</a></li>
-        <li><a href="DEMO.md" data-gh>Demo guide</a></li>
-        <li><a href="sample-report.html">Sample report</a></li>
-      </ul>
-    </nav>
   </div>
 </footer>
 
 <script>
 (function () {
   "use strict";
-  // On GitHub Pages (<owner>.github.io/<repo>/), point repository links at the rendered files on github.com.
-  // Elsewhere (a local checkout, file://) the relative links already work.
+
+  // Rewrite repository Markdown/root links when hosted on *.github.io/<repo>/.
   var host = location.hostname;
   if (/\.github\.io$/i.test(host)) {
     var owner = host.split(".")[0];
@@ -1033,7 +1268,7 @@ uv run elves cleanup --job &lt;job-id&gt;</pre></div>
     });
   }
 
-  // Until the video link is filled in, show it as "coming soon" instead of a broken link.
+  // Pending state for demo video link until VIDEO_URL_HERE is replaced.
   var placeholder = "VIDEO_" + "URL_HERE";
   document.querySelectorAll("a[data-video]").forEach(function (a) {
     if (a.getAttribute("href") !== placeholder) return;
@@ -1041,26 +1276,54 @@ uv run elves cleanup --job &lt;job-id&gt;</pre></div>
     a.setAttribute("aria-disabled", "true");
     a.classList.add("is-pending");
     a.title = "Demo video coming soon";
-    a.querySelectorAll("[data-video-label]").forEach(function (s) { s.textContent = "Demo video coming soon"; });
+    a.querySelectorAll("[data-video-label]").forEach(function (s) {
+      s.textContent = "Demo video coming soon";
+    });
   });
 
-  // Copy buttons on command blocks.
-  if (navigator.clipboard) {
-    document.querySelectorAll("pre[data-copy]").forEach(function (pre) {
-      var b = document.createElement("button");
-      b.type = "button";
-      b.className = "copy";
-      b.textContent = "Copy";
-      b.setAttribute("aria-label", "Copy command");
-      b.addEventListener("click", function () {
-        navigator.clipboard.writeText(pre.innerText.trim()).then(function () {
-          b.textContent = "Copied";
-          setTimeout(function () { b.textContent = "Copy"; }, 1600);
-        }, function () { b.textContent = "Select + copy"; });
+  // Copy buttons for quickstart code blocks.
+  function copyText(text, btn) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        btn.textContent = "Copied";
+        setTimeout(function () { btn.textContent = "Copy"; }, 1600);
+      }, function () {
+        fallbackCopy(text, btn);
       });
-      pre.parentNode.appendChild(b);
-    });
+    } else {
+      fallbackCopy(text, btn);
+    }
   }
+
+  function fallbackCopy(text, btn) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      btn.textContent = ok ? "Copied" : "Copy";
+      if (ok) setTimeout(function () { btn.textContent = "Copy"; }, 1600);
+    } catch (_e) {
+      btn.textContent = "Copy";
+    }
+  }
+
+  document.querySelectorAll("pre[data-copy]").forEach(function (pre) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "copy-btn";
+    btn.textContent = "Copy";
+    btn.setAttribute("aria-label", "Copy command");
+    btn.addEventListener("click", function () {
+      copyText((pre.innerText || pre.textContent || "").trim(), btn);
+    });
+    pre.parentNode.appendChild(btn);
+  });
 })();
 </script>
 </body>

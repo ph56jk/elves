@@ -1,167 +1,243 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" role="img" aria-labelledby="ea-title ea-desc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
-  <title id="ea-title">Elves architecture: brains on your laptop, hands in Archil sandboxes, one shared disk</title>
-  <desc id="ea-desc">On the laptop, the elves CLI and deterministic orchestrator start a Santa brain and one brain per elf. Both Claude and Codex brains are verified isolated (zero local shell or file tools). Brains reach the world only through the elves bridge, an MCP server with nine tools. Through the Archil SDK the bridge runs commands and uploads files in Archil sandboxes. Santa's sandbox forks itself into elf sandboxes with sandbox.fork. Every sandbox mounts only its own job folder of one shared Archil disk at /workshop, which holds the bare git repository, task, plan, chat, board, logs and results. Santa's sandbox exposes the finished app on port 3000 and a live dashboard on port 8080 with expose_port, and disk.share mints a seven-day link to the HTML report. The watcher on the laptop only reads the shared disk.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" role="img" aria-labelledby="ea-title ea-desc">
+  <title id="ea-title">Elves architecture: brains on your laptop, hands in Archil sandboxes, one shared workbench</title>
+  <desc id="ea-desc">On the laptop, the elves CLI and deterministic orchestrator start a Santa brain and one brain per elf. Both Claude and Codex brains are verified isolated with 0 local tools. Brains connect only through the elves bridge MCP server with nine tools. Through the Archil SDK the bridge runs commands and uploads files in Archil sandboxes. Santa's sandbox forks into elf sandboxes with sandbox.fork() in 8.8 seconds. Every sandbox mounts only its own job folder at /workshop on one shared Archil disk. Santa exposes the finished app with expose_port(3000) and live dashboard with expose_port(8080), and disk.share() mints a seven-day link to the HTML report.</desc>
   <style>
-    .ea-root { --ea-bg: #fbfaf6; --ea-text: #1b2420; --ea-muted: #56625c; --ea-box: #ffffff; --ea-box-line: #c8d0cb;
-      --ea-lap: #fff8ea; --ea-lap-line: #dcc189; --ea-lap-ink: #7a5a12;
-      --ea-arc: #edf5f8; --ea-arc-line: #9fc4d3; --ea-arc-ink: #1d5a73;
-      --ea-flow: #45534c; --ea-mount: #2f7d55;
-      --ea-disk: #e2f1e8; --ea-disk-line: #2f7d55;
-      --ea-out: #fdeeec; --ea-out-line: #c4473b; --ea-out-ink: #a12a1f;
-      --ea-iso-bg: #dff2e6; --ea-iso-ink: #14532d; --ea-con-bg: #ffefcc; --ea-con-ink: #714400; }
-    @media (prefers-color-scheme: dark) {
-      .ea-root { --ea-bg: #0c1310; --ea-text: #e6eee9; --ea-muted: #a2b2aa; --ea-box: #16201b; --ea-box-line: #3a4842;
-        --ea-lap: #221d12; --ea-lap-line: #6e5b2c; --ea-lap-ink: #e9c46a;
-        --ea-arc: #10202a; --ea-arc-line: #2e5668; --ea-arc-ink: #8fd0ea;
-        --ea-flow: #a9b8b0; --ea-mount: #62c994;
-        --ea-disk: #13281d; --ea-disk-line: #4fb47f;
-        --ea-out: #2a1513; --ea-out-line: #df6a5e; --ea-out-ink: #ff9d92;
-        --ea-iso-bg: #143323; --ea-iso-ink: #93e6b6; --ea-con-bg: #3a2a0b; --ea-con-ink: #f6c766; }
+    .ea-root {
+      --ea-bg: #fafafa;
+      --ea-elevated: #f3f5f7;
+      --ea-card: #ffffff;
+      --ea-surface-2: #f1f4f7;
+      --ea-border: #dfe5ec;
+      --ea-border-strong: #c5cfd9;
+      --ea-text: #11161c;
+      --ea-muted: #4b5766;
+      --ea-dim: #667384;
+      --ea-accent: #047857;
+      --ea-accent-soft: #e6f7f0;
+      --ea-claude-ink: #047857;
+      --ea-claude-bg: #e6f7f0;
+      --ea-claude-border: #a7f3d0;
+      --ea-codex-ink: #0369a1;
+      --ea-codex-bg: #e0f2fe;
+      --ea-codex-border: #bae6fd;
+      --ea-warn-ink: #92400e;
+      --ea-warn-bg: #fef3c7;
+      --ea-warn-border: #fcd34d;
+      --ea-flow: #4b5766;
+      --ea-grid: #e8edf2;
+      font-family: "Inter", "Adwaita Sans", "Noto Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
-    .ea-root text { fill: var(--ea-text); }
+    @media (prefers-color-scheme: dark) {
+      .ea-root {
+        --ea-bg: #090b0d;
+        --ea-elevated: #0f1317;
+        --ea-card: #13181e;
+        --ea-surface-2: #192028;
+        --ea-border: #232c35;
+        --ea-border-strong: #323f4d;
+        --ea-text: #f0f4f8;
+        --ea-muted: #94a3b2;
+        --ea-dim: #687786;
+        --ea-accent: #34d399;
+        --ea-accent-soft: #0c261d;
+        --ea-claude-ink: #34d399;
+        --ea-claude-bg: #0c261d;
+        --ea-claude-border: #1f4f3c;
+        --ea-codex-ink: #7dd3fc;
+        --ea-codex-bg: #0f2433;
+        --ea-codex-border: #234761;
+        --ea-warn-ink: #fbbf24;
+        --ea-warn-bg: #2a200c;
+        --ea-warn-border: #5c4312;
+        --ea-flow: #94a3b2;
+        --ea-grid: #11161c;
+      }
+    }
     .ea-bg { fill: var(--ea-bg); }
-    .ea-h { font-size: 17px; font-weight: 700; }
-    .ea-cap { font-size: 12.5px; font-weight: 800; letter-spacing: 0.12em; }
-    .ea-sub { font-size: 12px; fill: var(--ea-muted) !important; }
-    .ea-t1 { font-size: 14px; font-weight: 650; }
-    .ea-t2 { font-size: 11.5px; fill: var(--ea-muted) !important; }
-    .ea-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; font-size: 11px; }
-    .ea-lap-panel { fill: var(--ea-lap); stroke: var(--ea-lap-line); stroke-width: 1.5; }
-    .ea-arc-panel { fill: var(--ea-arc); stroke: var(--ea-arc-line); stroke-width: 1.5; }
-    .ea-lap-ink { fill: var(--ea-lap-ink) !important; }
-    .ea-arc-ink { fill: var(--ea-arc-ink) !important; }
-    .ea-out-ink { fill: var(--ea-out-ink) !important; }
-    .ea-box { fill: var(--ea-box); stroke: var(--ea-box-line); stroke-width: 1.2; }
-    .ea-out { fill: var(--ea-out); stroke: var(--ea-out-line); stroke-width: 1.2; }
-    .ea-disk { fill: var(--ea-disk); stroke: var(--ea-disk-line); stroke-width: 1.5; }
-    .ea-disk-lid { fill: none; stroke: var(--ea-disk-line); stroke-width: 1.5; }
-    .ea-flow { fill: none; stroke: var(--ea-flow); stroke-width: 1.6; }
-    .ea-mount { fill: none; stroke: var(--ea-mount); stroke-width: 1.6; stroke-dasharray: 5 4; }
+    .ea-frame { fill: none; stroke: var(--ea-border); stroke-width: 1; }
+    .ea-grid-line { stroke: var(--ea-grid); stroke-width: 1; }
+    .ea-root text { fill: var(--ea-text); }
+    .ea-h { font-size: 16.5px; font-weight: 700; letter-spacing: -0.015em; }
+    .ea-cap { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; }
+    .ea-sub { font-size: 11.5px; fill: var(--ea-muted); }
+    .ea-t1 { font-size: 13.5px; font-weight: 650; letter-spacing: -0.01em; }
+    .ea-t2 { font-size: 11.2px; fill: var(--ea-muted); }
+    .ea-mono { font-family: "JetBrains Mono", "JetBrainsMono Nerd Font", "Adwaita Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.8px; }
+    .ea-panel { fill: var(--ea-elevated); stroke: var(--ea-border-strong); stroke-width: 1; }
+    .ea-box { fill: var(--ea-card); stroke: var(--ea-border); stroke-width: 1; }
+    .ea-box-accent { fill: var(--ea-card); stroke: var(--ea-accent); stroke-width: 1.25; }
+    .ea-out { fill: var(--ea-card); stroke: var(--ea-border-strong); stroke-width: 1; }
+    .ea-disk { fill: var(--ea-accent-soft); stroke: var(--ea-accent); stroke-width: 1.25; }
+    .ea-disk-lid { fill: none; stroke: var(--ea-accent); stroke-width: 1.25; }
+    .ea-flow { fill: none; stroke: var(--ea-flow); stroke-width: 1.4; }
+    .ea-fork-line { fill: none; stroke: var(--ea-accent); stroke-width: 1.75; }
+    .ea-mount { fill: none; stroke: var(--ea-accent); stroke-width: 1.4; stroke-dasharray: 4 3; }
     .ea-tip { fill: var(--ea-flow); }
-    .ea-iso { fill: var(--ea-iso-bg); }
-    .ea-con { fill: var(--ea-con-bg); }
-    .ea-iso-ink { fill: var(--ea-iso-ink) !important; font-weight: 700; }
-    .ea-con-ink { fill: var(--ea-con-ink) !important; font-weight: 700; }
-    .ea-badge { font-size: 10.5px; }
+    .ea-tip-mint { fill: var(--ea-accent); }
+    .ea-accent-ink { fill: var(--ea-accent); }
+    .ea-codex-ink { fill: var(--ea-codex-ink); }
+    .ea-muted-ink { fill: var(--ea-muted); }
+    .ea-claude-pill { fill: var(--ea-claude-bg); stroke: var(--ea-claude-border); stroke-width: 1; }
+    .ea-claude-text { fill: var(--ea-claude-ink); font-weight: 700; font-size: 10px; }
+    .ea-codex-pill { fill: var(--ea-codex-bg); stroke: var(--ea-codex-border); stroke-width: 1; }
+    .ea-codex-text { fill: var(--ea-codex-ink); font-weight: 700; font-size: 10px; }
+    .ea-warn-pill { fill: var(--ea-warn-bg); stroke: var(--ea-warn-border); stroke-width: 1; }
+    .ea-warn-text { fill: var(--ea-warn-ink); font-weight: 700; font-size: 10px; }
+    .ea-surf-pill { fill: var(--ea-surface-2); stroke: var(--ea-border); stroke-width: 1; }
   </style>
   <defs>
-    <marker id="ea-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path class="ea-tip" d="M0 0 L10 5 L0 10 z"/>
+    <pattern id="ea-grid-pat" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path class="ea-grid-line" d="M 24 0 L 0 0 0 24" fill="none"/>
+    </pattern>
+    <marker id="ea-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path class="ea-tip" d="M0 1 L10 5 L0 9 z"/>
+    </marker>
+    <marker id="ea-arrow-mint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path class="ea-tip-mint" d="M0 1 L10 5 L0 9 z"/>
     </marker>
   </defs>
+
   <g class="ea-root">
-    <rect class="ea-bg" width="1000" height="600" rx="16"/>
-    <text class="ea-h" x="20" y="32">Brains on your laptop, hands in Archil sandboxes, one shared workbench</text>
+    <rect class="ea-bg" width="1000" height="600" rx="12"/>
+    <rect width="1000" height="600" rx="12" fill="url(#ea-grid-pat)" opacity="0.65"/>
+    <rect class="ea-frame" x="0.5" y="0.5" width="999" height="599" rx="12"/>
 
-    <!-- Laptop panel -->
-    <rect class="ea-lap-panel" x="20" y="52" width="280" height="500" rx="18"/>
-    <text class="ea-cap ea-lap-ink" x="38" y="80">YOUR LAPTOP</text>
-    <text class="ea-sub" x="38" y="98">brains: think, never execute</text>
+    <!-- Header bar -->
+    <rect x="24" y="20" width="4" height="20" rx="2" class="ea-tip-mint"/>
+    <text class="ea-h" x="38" y="36">Brains on your laptop. Hands in Archil sandboxes.</text>
+    <rect class="ea-claude-pill" x="794" y="18" width="182" height="24" rx="6"/>
+    <text class="ea-mono ea-claude-text" x="885" y="34" text-anchor="middle">9 MCP tools · 0 local tools</text>
 
-    <rect class="ea-box" x="38" y="114" width="244" height="54" rx="10"/>
-    <text class="ea-t1" x="52" y="137">elves CLI · orchestrator</text>
-    <text class="ea-t2" x="52" y="156">deterministic: plan → merge → ship</text>
+    <!-- Laptop Panel -->
+    <rect class="ea-panel" x="24" y="54" width="286" height="496" rx="12"/>
+    <text class="ea-cap ea-accent-ink" x="42" y="78">YOUR LAPTOP</text>
+    <text class="ea-sub" x="42" y="96">brains think, never execute</text>
 
-    <rect class="ea-box" x="38" y="186" width="244" height="54" rx="10"/>
-    <text class="ea-t1" x="52" y="209">Santa brain · Claude</text>
-    <text class="ea-t2" x="52" y="228">writes CONTRACT.md · repairs</text>
+    <rect class="ea-box" x="42" y="112" width="250" height="54" rx="8"/>
+    <text class="ea-t1" x="56" y="135">elves CLI · orchestrator</text>
+    <text class="ea-t2" x="56" y="154">deterministic: plan → merge → ship</text>
 
-    <rect class="ea-box" x="38" y="258" width="244" height="80" rx="10"/>
-    <text class="ea-t1" x="52" y="281">Elf brains · one per elf</text>
-    <rect class="ea-iso" x="52" y="292" width="108" height="20" rx="10"/>
-    <text class="ea-badge ea-iso-ink" x="106" y="306" text-anchor="middle">Claude · isolated</text>
-    <rect class="ea-iso" x="166" y="292" width="108" height="20" rx="10"/>
-    <text class="ea-badge ea-iso-ink" x="220" y="306" text-anchor="middle">Codex · isolated</text>
-    <text class="ea-mono ea-t2" x="52" y="329">0 local tools (verified by doctor)</text>
+    <rect class="ea-box" x="42" y="180" width="250" height="54" rx="8"/>
+    <text class="ea-t1" x="56" y="203">Santa brain · Claude</text>
+    <text class="ea-t2" x="56" y="222">writes CONTRACT.md · repairs</text>
 
-    <path class="ea-flow" d="M160 338 V362"/>
-    <text class="ea-t2" x="170" y="354">MCP stdio</text>
+    <rect class="ea-box" x="42" y="248" width="250" height="84" rx="8"/>
+    <text class="ea-t1" x="56" y="271">Elf brains · one per elf</text>
+    <rect class="ea-claude-pill" x="56" y="282" width="108" height="22" rx="6"/>
+    <text class="ea-mono ea-claude-text" x="110" y="297" text-anchor="middle">Claude · isolated</text>
+    <rect class="ea-codex-pill" x="170" y="282" width="108" height="22" rx="6"/>
+    <text class="ea-mono ea-codex-text" x="224" y="297" text-anchor="middle">Codex · isolated</text>
+    <text class="ea-mono ea-t2" x="56" y="321">0 local tools (verified by doctor)</text>
 
-    <rect class="ea-box" x="38" y="362" width="244" height="70" rx="10"/>
-    <text class="ea-t1" x="52" y="385">elves bridge · MCP server</text>
-    <text class="ea-t2" x="52" y="404">9 tools: bash, files, grep, chat</text>
-    <text class="ea-t2" x="52" y="421">zero local shell or file tools</text>
+    <path class="ea-flow" d="M167 332 V360" marker-end="url(#ea-arrow)"/>
+    <text class="ea-mono ea-t2" x="177" y="350">MCP stdio</text>
 
-    <rect class="ea-box" x="38" y="452" width="244" height="48" rx="10"/>
-    <text class="ea-t1" x="52" y="473">watch · jobs · report · pull</text>
-    <text class="ea-t2" x="52" y="490">reads the shared disk only</text>
+    <rect class="ea-box-accent" x="42" y="362" width="250" height="70" rx="8"/>
+    <text class="ea-t1" x="56" y="385">elves bridge · MCP server</text>
+    <text class="ea-t2" x="56" y="404">9 tools: bash, files, grep, chat</text>
+    <text class="ea-t2" x="56" y="421">zero local shell or file tools</text>
 
-    <text class="ea-t2" x="38" y="532">Claude login and Archil key stay here</text>
+    <rect class="ea-box" x="42" y="448" width="250" height="50" rx="8"/>
+    <text class="ea-t1" x="56" y="470">watch · jobs · report · pull</text>
+    <text class="ea-t2" x="56" y="487">reads the shared disk only</text>
 
-    <!-- Archil panel -->
-    <rect class="ea-arc-panel" x="380" y="52" width="600" height="500" rx="18"/>
-    <text class="ea-cap ea-arc-ink" x="400" y="80">ARCHIL</text>
-    <text class="ea-sub" x="400" y="98">hands: every command, test and app runs here</text>
-    <text class="ea-cap ea-out-ink" x="730" y="80">PUBLIC LINKS</text>
+    <text class="ea-t2" x="42" y="530">Claude login and Archil key stay home</text>
 
-    <rect class="ea-box" x="400" y="114" width="260" height="96" rx="10"/>
-    <text class="ea-t1" x="414" y="137">Santa sandbox</text>
-    <text class="ea-t2" x="414" y="157">merge · npm install · npm test · repair</text>
-    <text class="ea-t2" x="414" y="175">serves app :3000 and dashboard :8080</text>
-    <text class="ea-mono ea-t2" x="414" y="196">node:24 · 2 vCPU · 4 GiB · TTL</text>
+    <!-- Archil Panel -->
+    <rect class="ea-panel" x="378" y="54" width="598" height="496" rx="12"/>
+    <text class="ea-cap ea-codex-ink" x="398" y="78">ARCHIL SANDBOXES</text>
+    <text class="ea-sub" x="398" y="96">every command, test, and app executes here</text>
+    <text class="ea-cap ea-accent-ink" x="728" y="78">PUBLIC ENDPOINTS</text>
 
-    <!-- fork -->
-    <path class="ea-flow" d="M520 210 V240 M520 240 H437 V258 M520 240 V258 M520 240 H603 V258"/>
-    <path class="ea-tip" d="M433 252 L437 260 L441 252 z M516 252 L520 260 L524 252 z M599 252 L603 260 L607 252 z"/>
-    <text class="ea-mono" x="512" y="232" text-anchor="end">sandbox.fork()</text>
-    <text class="ea-t2" x="528" y="232">pre-warmed /work</text>
+    <rect class="ea-box" x="398" y="112" width="280" height="96" rx="8"/>
+    <text class="ea-t1" x="412" y="135">Santa sandbox</text>
+    <text class="ea-t2" x="412" y="155">merge · npm install · npm test · repair</text>
+    <text class="ea-t2" x="412" y="173">serves app :3000 &amp; dashboard :8080</text>
+    <rect class="ea-surf-pill" x="412" y="182" width="194" height="18" rx="4"/>
+    <text class="ea-mono ea-t2" x="420" y="195">node:24 · 2 vCPU · 4 GiB · TTL</text>
 
-    <rect class="ea-box" x="572" y="268" width="74" height="74" rx="10" opacity="0.55"/>
-    <rect class="ea-box" x="569" y="265" width="74" height="74" rx="10" opacity="0.8"/>
-    <rect class="ea-box" x="400" y="262" width="74" height="74" rx="10"/>
-    <text class="ea-t1" x="437" y="294" text-anchor="middle">elf-1</text>
-    <text class="ea-t2" x="437" y="313" text-anchor="middle">own branch</text>
-    <rect class="ea-box" x="483" y="262" width="74" height="74" rx="10"/>
-    <text class="ea-t1" x="520" y="294" text-anchor="middle">elf-2</text>
-    <text class="ea-t2" x="520" y="313" text-anchor="middle">own branch</text>
-    <rect class="ea-box" x="566" y="262" width="74" height="74" rx="10"/>
-    <text class="ea-t1" x="603" y="294" text-anchor="middle">elf-N</text>
-    <text class="ea-t2" x="603" y="313" text-anchor="middle">up to 19</text>
+    <!-- Fork fan-out -->
+    <path class="ea-fork-line" d="M520 208 V238 M520 238 H436 V260 M520 238 V260 M520 238 H604 V260"/>
+    <path class="ea-tip-mint" d="M432 254 L436 262 L440 254 z M516 254 L520 262 L524 254 z M600 254 L604 262 L608 254 z"/>
+    <text class="ea-mono ea-accent-ink" x="510" y="230" text-anchor="end" font-weight="700">sandbox.fork()</text>
+    <text class="ea-mono ea-t2" x="530" y="230">8.8 s · warm /work</text>
 
-    <!-- mounts -->
-    <path class="ea-mount" d="M437 336 V392 M520 336 V392 M603 336 V392 M652 210 V392"/>
-    <text class="ea-mono" x="662" y="372" style="fill: var(--ea-mount)">mount /workshop</text>
+    <!-- Elf sandboxes -->
+    <rect class="ea-box" x="572" y="270" width="76" height="72" rx="8" opacity="0.45"/>
+    <rect class="ea-box" x="569" y="267" width="76" height="72" rx="8" opacity="0.72"/>
 
-    <!-- shared disk -->
-    <path class="ea-disk" d="M400 404 A280 12 0 0 1 960 404 V508 A280 12 0 0 1 400 508 Z"/>
-    <path class="ea-disk-lid" d="M400 404 A280 12 0 0 0 960 404"/>
-    <text class="ea-t1" x="680" y="442" text-anchor="middle">Shared Archil disk · the workbench</text>
-    <text class="ea-t2" x="680" y="463" text-anchor="middle">jobs/&lt;id&gt;/ is mounted at /workshop, so each job sees only its own folder</text>
-    <text class="ea-mono" x="680" y="487" text-anchor="middle">repo.git · task.md · plan.json · chat/ · board/ · logs/ · result/</text>
+    <rect class="ea-box" x="398" y="264" width="76" height="72" rx="8"/>
+    <circle cx="412" cy="280" r="3.5" class="ea-tip-mint"/>
+    <text class="ea-t1" x="441" y="285" text-anchor="middle">elf-1</text>
+    <text class="ea-mono ea-claude-text" x="436" y="304" text-anchor="middle">claude</text>
+    <text class="ea-t2" x="436" y="322" text-anchor="middle">own branch</text>
 
-    <!-- public links -->
-    <rect class="ea-out" x="730" y="114" width="230" height="52" rx="10"/>
-    <text class="ea-t1" x="744" y="136">Live app (HTTPS)</text>
-    <text class="ea-mono ea-out-ink" x="744" y="155">expose_port(3000)</text>
-    <rect class="ea-out" x="730" y="180" width="230" height="52" rx="10"/>
-    <text class="ea-t1" x="744" y="202">Live dashboard</text>
-    <text class="ea-mono ea-out-ink" x="744" y="221">expose_port(8080) · live.html</text>
-    <rect class="ea-out" x="730" y="270" width="230" height="52" rx="10"/>
-    <text class="ea-t1" x="744" y="292">Report link · 7 days</text>
-    <text class="ea-mono ea-out-ink" x="744" y="311">result/report.html</text>
+    <rect class="ea-box" x="482" y="264" width="76" height="72" rx="8"/>
+    <circle cx="496" cy="280" r="3.5" class="ea-tip-mint"/>
+    <text class="ea-t1" x="525" y="285" text-anchor="middle">elf-2</text>
+    <text class="ea-mono ea-claude-text" x="520" y="304" text-anchor="middle">claude</text>
+    <text class="ea-t2" x="520" y="322" text-anchor="middle">own branch</text>
 
-    <path class="ea-flow" d="M660 140 H726" marker-end="url(#ea-arrow)"/>
-    <path class="ea-flow" d="M660 196 H692 V206 H726" marker-end="url(#ea-arrow)"/>
-    <path class="ea-flow" d="M845 392 V326" marker-end="url(#ea-arrow)"/>
-    <text class="ea-mono" x="853" y="364">disk.share()</text>
+    <rect class="ea-box" x="566" y="264" width="76" height="72" rx="8"/>
+    <circle cx="580" cy="280" r="3.5" style="fill: var(--ea-codex-ink)"/>
+    <text class="ea-t1" x="609" y="285" text-anchor="middle">elf-N</text>
+    <text class="ea-mono ea-codex-text" x="604" y="304" text-anchor="middle">codex</text>
+    <text class="ea-t2" x="604" y="322" text-anchor="middle">up to 19</text>
 
-    <!-- laptop <-> Archil -->
-    <path class="ea-flow" d="M282 141 H396" marker-end="url(#ea-arrow)"/>
-    <text class="ea-t2" x="340" y="118" text-anchor="middle">create · run</text>
-    <text class="ea-t2" x="340" y="133" text-anchor="middle">expose</text>
-    <path class="ea-flow" d="M282 386 C330 386 344 299 396 299" marker-end="url(#ea-arrow)"/>
-    <text class="ea-t2" x="341" y="408" text-anchor="middle">exec · upload</text>
-    <path class="ea-flow" d="M400 476 H286" marker-end="url(#ea-arrow)"/>
-    <text class="ea-t2" x="341" y="468" text-anchor="middle">read-only</text>
+    <!-- Mounts -->
+    <path class="ea-mount" d="M436 336 V402 M520 336 V398 M604 336 V396 M668 208 V396"/>
+    <text class="ea-mono ea-accent-ink" x="678" y="374" font-weight="700">mount /workshop</text>
 
-    <!-- legend -->
-    <path class="ea-flow" d="M20 580 H48" marker-end="url(#ea-arrow)"/>
-    <text class="ea-t2" x="56" y="584">Archil SDK call</text>
-    <path class="ea-mount" d="M160 580 H188"/>
-    <text class="ea-t2" x="196" y="584">per-job disk mount</text>
-    <rect class="ea-iso" x="330" y="573" width="16" height="14" rx="7" style="stroke: var(--ea-iso-ink)"/>
-    <text class="ea-t2" x="352" y="584">isolated: built-in local tools are absent</text>
-    <rect class="ea-con" x="620" y="573" width="16" height="14" rx="7" style="stroke: var(--ea-con-ink)"/>
-    <text class="ea-t2" x="642" y="584">contained: blocked by a read-only sandbox, opt-in</text>
+    <!-- Shared disk -->
+    <path class="ea-disk" d="M398 408 A280 12 0 0 1 958 408 V514 A280 12 0 0 1 398 514 Z"/>
+    <path class="ea-disk-lid" d="M398 408 A280 12 0 0 0 958 408"/>
+    <text class="ea-t1" x="678" y="446" text-anchor="middle">Shared Archil disk · the workbench</text>
+    <text class="ea-t2" x="678" y="468" text-anchor="middle">jobs/&lt;id&gt;/ is mounted at /workshop so each job sees only its own folder</text>
+    <text class="ea-mono" x="678" y="493" text-anchor="middle">repo.git · task.md · plan.json · chat/ · board/ · logs/ · result/</text>
+
+    <!-- Public links -->
+    <rect class="ea-out" x="734" y="112" width="224" height="52" rx="8"/>
+    <text class="ea-t1" x="748" y="134">Live app (HTTPS)</text>
+    <text class="ea-mono ea-accent-ink" x="748" y="153" font-weight="700">expose_port(3000)</text>
+
+    <rect class="ea-out" x="734" y="178" width="224" height="52" rx="8"/>
+    <text class="ea-t1" x="748" y="200">Live dashboard</text>
+    <text class="ea-mono ea-codex-ink" x="748" y="219" font-weight="700">expose_port(8080) · live.html</text>
+
+    <rect class="ea-out" x="734" y="268" width="224" height="52" rx="8"/>
+    <text class="ea-t1" x="748" y="290">Report link · 7 days</text>
+    <text class="ea-mono ea-accent-ink" x="748" y="309" font-weight="700">result/report.html</text>
+
+    <path class="ea-flow" d="M678 138 H730" marker-end="url(#ea-arrow)"/>
+    <path class="ea-flow" d="M678 194 H706 V204 H730" marker-end="url(#ea-arrow)"/>
+    <path class="ea-flow" d="M846 396 V324" marker-end="url(#ea-arrow)"/>
+    <text class="ea-mono ea-accent-ink" x="855" y="364" font-weight="700">disk.share()</text>
+
+    <!-- Laptop <-> Archil arrows -->
+    <path class="ea-flow" d="M292 139 H394" marker-end="url(#ea-arrow)"/>
+    <text class="ea-mono ea-t2" x="344" y="118" text-anchor="middle">create · run</text>
+    <text class="ea-mono ea-t2" x="344" y="132" text-anchor="middle">expose</text>
+
+    <path class="ea-fork-line" d="M292 395 C336 395 344 300 394 300" marker-end="url(#ea-arrow-mint)"/>
+    <text class="ea-mono ea-accent-ink" x="344" y="414" text-anchor="middle" font-weight="700">exec · upload</text>
+
+    <path class="ea-flow" d="M398 473 H296" marker-end="url(#ea-arrow)"/>
+    <text class="ea-mono ea-t2" x="346" y="465" text-anchor="middle">read-only</text>
+
+    <!-- Legend -->
+    <path class="ea-flow" d="M24 576 H52" marker-end="url(#ea-arrow)"/>
+    <text class="ea-t2" x="60" y="580">Archil SDK call</text>
+
+    <path class="ea-mount" d="M164 576 H192"/>
+    <text class="ea-t2" x="200" y="580">per-job /workshop mount</text>
+
+    <rect class="ea-claude-pill" x="348" y="568" width="16" height="14" rx="4"/>
+    <text class="ea-t2" x="370" y="580">isolated: 0 local tools</text>
+
+    <rect class="ea-codex-pill" x="518" y="568" width="16" height="14" rx="4"/>
+    <text class="ea-t2" x="540" y="580">codex: isolated via catalog</text>
+
+    <rect class="ea-warn-pill" x="714" y="568" width="16" height="14" rx="4"/>
+    <text class="ea-t2" x="736" y="580">contained: read-only opt-in</text>
   </g>
 </svg>
