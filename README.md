@@ -26,6 +26,16 @@ uv run elves init
 ./demo.sh                         # live Claude Code run
 ```
 
+**Run without cloning (`uvx` / `uv tool install`):**
+
+```bash
+uvx --from git+https://github.com/ph56jk/elves elves --help
+uv tool install git+https://github.com/ph56jk/elves
+uvx --from . elves --help
+```
+
+Pass `--env-file /path/to/.env` when invoking `elves` outside a directory with `.env`.
+
 ![Elves demo preview](docs/img/demo.gif)
 
 ---

@@ -26,6 +26,18 @@ Creates the shared `elves-workshop` disk and writes its id to the `ELVES_DISK_ID
 |---|---|---|
 | `--env-file PATH` | `.env` | The `.env` file to read and update. |
 
+## Installing & running with `uvx`
+
+Run Elves without a manual editable install, either from GitHub or a local checkout:
+
+```bash
+uvx --from git+https://github.com/ph56jk/elves elves --help
+uv tool install git+https://github.com/ph56jk/elves
+uvx --from . elves --help
+```
+
+When running outside a directory containing `.env`, pass `--env-file /path/to/.env`.
+
 ## `elves run [TASK]`
 
 Hands a task to Santa and a team of elves. Pass exactly one task source: inline `TASK`, `--task-file`, or `--issue`. The command exits with status 1 unless the job ends with status `done`.

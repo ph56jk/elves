@@ -16,6 +16,11 @@ dependencies = [
     "segno>=1.6.6",
 ]
 
+[project.urls]
+Homepage = "https://github.com/ph56jk/elves"
+Repository = "https://github.com/ph56jk/elves"
+Issues = "https://github.com/ph56jk/elves/issues"
+
 [project.scripts]
 elves = "elves.cli:app"
 
@@ -31,6 +36,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["elves"]
+artifacts = ["elves/prompts/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
