@@ -258,3 +258,51 @@ def test_fork_cost_note_is_short_and_human():
     assert fork_cost_note(1) == "best-of 1 uses no extra forks."
     assert fork_cost_note(2) == "best-of 2 uses 1 extra fork, about 2x sandbox cost while they run."
     assert fork_cost_note(4) == "best-of 4 uses 3 extra forks, about 4x sandbox cost while they run."
+
+
+def test_record_error_redacts_secrets_from_exceptions():
+    ant_secret = "sk-ant-api03-secret-token-value"
+    archil_secret = "key-archil-secret-token-value"
+    root = ForkingSandbox(task_error=RuntimeError(f"failed with {ant_secret} and {archil_secret}"))
+    winner = run_best_of(root, "implement", "test", count=1)
+    assert winner.error is not None
+    assert ant_secret not in winner.error
+    assert archil_secret not in winner.error
+    assert winner.error.count("[REDACTED]") == 2
+
+
+def test_run_best_of_ctrl_c_drains_all_candidates_before_deleting_forks():
+    import _thread
+    import threading
+    import time
+
+    child_entered = threading.Event()
+    exec_after_delete: list[str] = []
+
+    class SlowChild(FakeSandbox):
+        def exec(self, command, **kwargs):
+            if not child_entered.is_set():
+                child_entered.set()
+                _thread.interrupt_main()
+                time.sleep(0.15)
+            if self.deleted:
+                exec_after_delete.append(command)
+            return FakeResult(stdout="ok\n")
+
+    class WaitRoot(ForkingSandbox):
+        def exec(self, command, **kwargs):
+            if not self.commands:
+                self.commands.append(command)
+                child_entered.wait(timeout=2.0)
+                time.sleep(0.15)
+            return FakeResult(stdout="root ok\n")
+
+    child = SlowChild()
+    root = WaitRoot(fork_children=[child])
+    with pytest.raises(KeyboardInterrupt):
+        run_best_of(root, "implement", "test", count=2)
+
+    assert child_entered.is_set()
+    assert exec_after_delete == []
+    assert child.deleted and not root.deleted
+    assert not any(t.name.startswith("elves-bestof-") and t.is_alive() for t in threading.enumerate())

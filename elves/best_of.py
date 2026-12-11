@@ -9,13 +9,14 @@ from __future__ import annotations
 import math
 import re
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
 from .archil_client import redact_secrets, safe_delete_sandbox
+from .brain_runner import run_cancel_safe
 
 OUTPUT_TAIL_CHARS = 4000
 
@@ -135,7 +136,7 @@ def pick_best(candidates: Iterable[Candidate]) -> Candidate:
 
 
 def _record_error(candidate: Candidate, phase: str, exc: BaseException) -> None:
-    message = f"{phase} crashed: {type(exc).__name__}: {exc}"
+    message = redact_secrets(f"{phase} crashed: {type(exc).__name__}: {exc}")
     candidate.error = message if candidate.error is None else f"{candidate.error}; {message}"
 
 
@@ -163,9 +164,18 @@ def _resolve_task_commands(
     return commands
 
 
-def _run_candidate(candidate: Candidate, task_command: str | None, test_command: str, cwd: str | None) -> None:
+def _run_candidate(
+    candidate: Candidate,
+    task_command: str | None,
+    test_command: str,
+    cwd: str | None,
+    *,
+    cancel_event: threading.Event | None = None,
+) -> None:
     """Run one candidate, recording failures on the candidate instead of raising them."""
     try:
+        if cancel_event is not None and cancel_event.is_set():
+            return
         if task_command is not None:
             started = time.monotonic()
             try:
@@ -177,6 +187,8 @@ def _run_candidate(candidate: Candidate, task_command: str | None, test_command:
             finally:
                 candidate.duration_seconds = time.monotonic() - started
 
+        if cancel_event is not None and cancel_event.is_set():
+            return
         try:
             result = _exec(candidate.sandbox, test_command, cwd)
             candidate.test_exit_code = getattr(result, "exit_code", None)
@@ -203,13 +215,14 @@ def _run_candidates(
     if len(candidates) == 1:
         _run_candidate(candidates[0], task_commands[0], test_command, cwd)
         return
-    with ThreadPoolExecutor(max_workers=len(candidates)) as pool:
-        futures = [
-            pool.submit(_run_candidate, candidate, task_command, test_command, cwd)
-            for candidate, task_command in zip(candidates, task_commands)
-        ]
-        for future in futures:
-            future.result()
+    cancel_event = threading.Event()
+    pairs = list(zip(candidates, task_commands, strict=True))
+    run_cancel_safe(
+        pairs,
+        lambda pair: _run_candidate(pair[0], pair[1], test_command, cwd, cancel_event=cancel_event),
+        cancel_event,
+        name_fn=lambda pair: f"elves-bestof-{pair[0].index}",
+    )
 
 
 def run_best_of(

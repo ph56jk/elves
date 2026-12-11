@@ -18,6 +18,7 @@ from elves.acceptance import (
     CheckSyntaxError,
     HttpResponse,
     checks_from_markdown,
+    http_fetch,
     json_equal,
     mock_checks,
     parse_check,
@@ -304,3 +305,34 @@ def test_mock_checks_pass_against_the_real_mock_app_files(tmp_path):
         proc.wait(timeout=10)
     assert all(r.ok for r in results), [(r.check.line, r.detail) for r in results if not r.ok]
     assert sys.executable  # the checks ran from this process: plain HTTP, nothing executed besides the fixed app
+
+
+@pytest.mark.parametrize("bad_url", ["file:///etc/passwd", "ftp://example.invalid/a", "/relative/path"])
+def test_http_fetch_rejects_non_http_schemes_without_local_io(bad_url: str) -> None:
+    with pytest.raises(ValueError, match="refusing non-HTTP"):
+        http_fetch("GET", bad_url, None, {}, 1.0)
+    (res,) = run_checks(bad_url.rsplit("/", 1)[0] or "file://", parse_checks("GET /passwd -> 200"))
+    assert not res.ok and "refusing non-HTTP" in res.detail
+
+
+def test_http_fetch_closes_http_error_response(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import urllib.error
+
+    closed: list[bool] = []
+
+    class _TrackedHTTPError(urllib.error.HTTPError):
+        def close(self) -> None:
+            closed.append(True)
+            super().close()
+
+    class _ErrorOpener:
+        def open(self, request, timeout=None):
+            raise _TrackedHTTPError(request.full_url, 404, "Not Found", {"X-Err": "1"}, io.BytesIO(b"missing"))
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: _ErrorOpener())
+    resp = http_fetch("GET", "https://example.invalid/missing", None, {}, 1.0)
+    assert resp.status == 404
+    assert resp.headers == {"x-err": "1"}
+    assert resp.body == "missing"
+    assert closed == [True]

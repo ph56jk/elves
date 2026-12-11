@@ -217,3 +217,41 @@ def test_watch_shows_the_dashboard_url():
     snapshot = {"job_id": JOB, "task": "t", "meta": meta(dashboard_url="https://8080-x.app/live.html"),
                 "board": [], "chat": [], "logs": {}}
     assert "Live:   https://8080-x.app/live.html" in render_text(snapshot)
+
+
+def test_write_now_refuses_to_write_when_lock_times_out():
+    class _BusyLock:
+        def acquire(self, timeout=None):
+            return False
+
+        def release(self):
+            raise AssertionError("release called when acquire failed")
+
+    disk = seeded_disk()
+    live = LiveDashboard(disk, JOB)
+    live._write_lock = _BusyLock()  # type: ignore[assignment]
+    assert live.write_now() is False
+    assert live.errors == 1
+    assert live.last_error == "TimeoutError: live dashboard write lock timed out"
+    assert live_key(JOB) not in disk.store
+
+
+def test_stop_joins_thread_even_if_ctrl_c_hits_during_join(monkeypatch):
+    import threading
+
+    disk = seeded_disk()
+    live = LiveDashboard(disk, JOB, interval=0.02)
+    live.start()
+    orig_join = threading.Thread.join
+    interrupted = {"done": False}
+
+    def flaky_join(self, timeout=None):
+        if self is live._thread and not interrupted["done"]:
+            interrupted["done"] = True
+            raise KeyboardInterrupt()
+        return orig_join(self, timeout=timeout)
+
+    monkeypatch.setattr(threading.Thread, "join", flaky_join)
+    live.stop()
+    assert interrupted["done"] is True
+    assert live._thread is not None and not live._thread.is_alive()

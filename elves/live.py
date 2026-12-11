@@ -193,6 +193,10 @@ class LiveDashboard:
             page = render_final_html(data) if final else render_live_html(data, refresh_seconds=self.refresh_seconds)
             # A live write must never land after the final page (the writer thread may still be mid-render).
             acquired = self._write_lock.acquire(timeout=30)
+            if not acquired:
+                self.errors += 1
+                self.last_error = "TimeoutError: live dashboard write lock timed out"
+                return False
             try:
                 if self._final_written or (not final and self._stop.is_set()):
                     return False
@@ -200,8 +204,7 @@ class LiveDashboard:
                 if final:
                     self._final_written = True
             finally:
-                if acquired:
-                    self._write_lock.release()
+                self._write_lock.release()
         except Exception as exc:  # the dashboard is a bonus: never break the run
             self.errors += 1
             self.last_error = f"{type(exc).__name__}: {exc}"
@@ -225,7 +228,12 @@ class LiveDashboard:
         """Stop refreshing (the page stays as it was last written)."""
         self._stop.set()
         if self._thread is not None and self._thread is not threading.current_thread():
-            self._thread.join(timeout=30)
+            deadline = time.monotonic() + 30.0
+            while self._thread.is_alive() and time.monotonic() < deadline:
+                try:
+                    self._thread.join(timeout=max(0.01, min(0.1, deadline - time.monotonic())))
+                except KeyboardInterrupt:
+                    pass
 
     def finish(self) -> bool:
         """Stop refreshing and replace the page with the final report."""

@@ -355,7 +355,11 @@ Fetch = Callable[[str, str, Optional[bytes], dict[str, str], float], HttpRespons
 def http_fetch(method: str, url: str, body: bytes | None, headers: dict[str, str], timeout: float) -> HttpResponse:
     """One HTTP request without following redirects; HTTP error statuses are returned, not raised."""
     import urllib.error
+    import urllib.parse
     import urllib.request  # imported here: it is slow to import and most CLI commands never fetch anything
+
+    if urllib.parse.urlsplit(url).scheme.lower() not in {"http", "https"}:
+        raise ValueError(f"refusing non-HTTP(S) URL: {url!r}")
 
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         """Report 3xx responses as they are, so checks can assert a redirect's status and ``Location``."""
@@ -371,9 +375,12 @@ def http_fetch(method: str, url: str, body: bytes | None, headers: dict[str, str
             found = {k.lower(): v for k, v in response.headers.items()}
             return HttpResponse(response.status, found, raw.decode("utf-8", "replace"))
     except urllib.error.HTTPError as exc:
-        raw = exc.read(MAX_RESPONSE_BYTES) if exc.fp is not None else b""
-        found = {k.lower(): v for k, v in exc.headers.items()} if exc.headers is not None else {}
-        return HttpResponse(exc.code, found, (raw or b"").decode("utf-8", "replace"))
+        try:
+            raw = exc.read(MAX_RESPONSE_BYTES) if exc.fp is not None else b""
+            found = {k.lower(): v for k, v in exc.headers.items()} if exc.headers is not None else {}
+            return HttpResponse(exc.code, found, (raw or b"").decode("utf-8", "replace"))
+        finally:
+            exc.close()
 
 
 @dataclass
