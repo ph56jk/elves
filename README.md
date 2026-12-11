@@ -13,6 +13,8 @@ uv run elves init
 ./demo.sh                         # the real thing
 ```
 
+![Elves demo preview](docs/img/demo.gif)
+
 ![Elves Secret Santa HTML report](docs/img/report.png)
 
 ![Elves terminal watch dashboard](docs/img/watch.png)
