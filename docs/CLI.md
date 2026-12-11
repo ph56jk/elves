@@ -93,7 +93,9 @@ Shows a live view of one job, read only from the shared disk: a header (task, st
 |---|---|---|
 | `--once` | off | Print one frame and exit. |
 | `--until-done` | off | Exit when the job status becomes `done`, `failed` or `cancelled`. Without it, press Ctrl+C to exit. |
-| `--interval SECONDS` | `1.5` | Refresh interval. |
+| `--replay` | off | Replay a finished job chronologically from its recorded shared-disk timestamps (`board`, `chat`, `logs`, `meta`). |
+| `--speed MULTIPLIER` | `20.0` | Playback speed multiplier when using `--replay` (for example `20` replays at 20x real time). |
+| `--interval SECONDS` | `1.5` | Refresh interval (`--replay` defaults to a smoother 0.25 s step unless overridden). |
 | `--env-file PATH` | `.env` | The `.env` file. |
 
 ## `elves jobs`

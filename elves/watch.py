@@ -9,9 +9,11 @@ rows of idle agents fold into one summary row and the chat shrinks, so 19 elves 
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
-from datetime import datetime, tzinfo
+from collections.abc import Callable
+from datetime import datetime, timezone, tzinfo
 from typing import Any
 
 from rich import box
@@ -55,7 +57,16 @@ from .watch_format import (
     task_states_from_board,
     tool_call_text,
 )
-from .workshop import job_prefix, read_board, read_job_meta, read_plan, read_result, read_task
+from .workshop import (
+    job_prefix,
+    read_all_tool_logs,
+    read_board,
+    read_chat,
+    read_job_meta,
+    read_plan,
+    read_result,
+    read_task,
+)
 
 TERMINAL_STATUSES = {"done", "failed", "cancelled"}
 WIDE_MIN_WIDTH = 140
@@ -103,10 +114,12 @@ def _clean_model(model: Any) -> Any:
 def terminal_safe_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     """The snapshot with control characters removed from every string: all of it comes from the shared disk, which
     any sandbox of the job can write, and an escape sequence must not reach the user's terminal."""
+    replay_banner = snapshot.get("replay_banner")
     return {
         **snapshot,
         "job_id": terminal_safe(snapshot.get("job_id", "")),
         "task": terminal_safe(snapshot.get("task") or ""),
+        "replay_banner": terminal_safe(replay_banner) if replay_banner else None,
         "meta": _clean_model(snapshot.get("meta")),
         "board": [_clean_model(entry) for entry in snapshot.get("board", [])],
         "chat": [_clean_model(msg) for msg in snapshot.get("chat", [])],
@@ -319,6 +332,10 @@ class WatchView:
 
         task = _task_headline(self.snapshot.get("task") or (meta.task if meta else "")) or "?"
         grid.add_row("Task:   ", Text(task, no_wrap=True, overflow="ellipsis"))
+
+        replay_banner = self.snapshot.get("replay_banner")
+        if replay_banner:
+            grid.add_row("Replay: ", Text(str(replay_banner), style=WARN_STYLE, no_wrap=True, overflow="ellipsis"))
 
         status = meta.status if meta else "unknown"
         line = Text()
@@ -588,9 +605,12 @@ class WatchView:
         glyphs = ASCII_GLYPHS if options.ascii_only else UNICODE_GLYPHS
         wide = options.max_width >= WIDE_MIN_WIDTH
         header = self._header(glyphs, options.max_width)
+        replay_banner = self.snapshot.get("replay_banner")
         footer = (
             Text(
-                "Ctrl+C stops watching; the job keeps running (watch only reads the shared disk)",
+                "Replay mode: reading recorded timestamps from the shared disk (Ctrl+C stops)"
+                if replay_banner
+                else "Ctrl+C stops watching; the job keeps running (watch only reads the shared disk)",
                 style=MUTED_STYLE,
                 no_wrap=True,
                 overflow="ellipsis",
@@ -672,4 +692,360 @@ def watch_job(
             if max_seconds is not None and time.monotonic() - started > max_seconds:
                 break
     return snapshot
+
+
+# ----------------------------------------------------------------------------- chronological disk replay
+
+
+def _parse_created_ms(meta: JobMetadata | None) -> int | None:
+    if meta is None or not meta.created_at:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(meta.created_at).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    try:
+        return int(dt.timestamp() * 1000)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def load_replay_data(disk: Any, job_id: str) -> dict[str, Any]:
+    """Load all persisted job artifacts needed for chronological replay (reads the shared disk only)."""
+    meta = read_job_meta(disk, job_id)
+    task = read_task(disk, job_id).replace("# Task", "").strip()
+    try:
+        plan = read_plan(disk, job_id)
+    except Exception:
+        plan = None
+    board = read_board(disk, job_id)
+    chat = sorted(read_chat(disk, job_id), key=lambda m: (m.ts_ms, m.agent))
+    raw_logs = read_all_tool_logs(disk, job_id)
+    logs = {
+        agent: sorted(events, key=lambda ev: ev.ts_ms)
+        for agent, events in raw_logs.items()
+    }
+    try:
+        result = read_result(disk, job_id)
+    except Exception:
+        result = None
+
+    if meta is None and plan is None and not board and not chat and not logs and not task:
+        raise FileNotFoundError(f"Job {job_id!r} not found on the workshop disk.")
+
+    return {
+        "job_id": job_id,
+        "meta": meta,
+        "task": task,
+        "plan": plan,
+        "board": board,
+        "chat": chat,
+        "logs": logs,
+        "result": result,
+    }
+
+
+def replay_time_bounds(data: dict[str, Any]) -> tuple[int, int]:
+    """Return ``(start_ms, end_ms)`` spanning recorded metadata, sandboxes, chat, board, and logs."""
+    meta: JobMetadata | None = data.get("meta")
+    points: list[int] = []
+    created_ms = _parse_created_ms(meta)
+    if created_ms is not None:
+        points.append(created_ms)
+    if meta is not None:
+        for usage in meta.sandboxes:
+            if usage.started_ms > 0:
+                points.append(usage.started_ms)
+            if usage.ended_ms is not None and usage.ended_ms > 0:
+                points.append(usage.ended_ms)
+    for msg in data.get("chat") or []:
+        if msg.ts_ms > 0:
+            points.append(msg.ts_ms)
+    for entry in data.get("board") or []:
+        if entry.updated_ms > 0:
+            points.append(entry.updated_ms)
+    for events in (data.get("logs") or {}).values():
+        for ev in events:
+            if ev.ts_ms > 0:
+                points.append(ev.ts_ms)
+                started = ev.ts_ms - max(0, ev.duration_ms)
+                if started > 0:
+                    points.append(started)
+    if not points:
+        return 0, 0
+    start_ms = created_ms if (created_ms is not None and created_ms <= min(points) + 5_000) else min(points)
+    end_ms = max(points)
+    if end_ms <= start_ms and meta and meta.duration_seconds:
+        end_ms = start_ms + max(1000, int(meta.duration_seconds * 1000))
+    return start_ms, max(start_ms, end_ms)
+
+
+def _milestone_ms(data: dict[str, Any], start_ms: int, end_ms: int) -> dict[str, int | None]:
+    meta: JobMetadata | None = data.get("meta")
+    chat: list[ChatMessage] = data.get("chat") or []
+    logs: dict[str, list[LogEvent]] = data.get("logs") or {}
+    result = data.get("result") if isinstance(data.get("result"), dict) else {}
+    timings = result.get("step_timings") if isinstance(result.get("step_timings"), dict) else {}
+
+    def _chat_at(prefix: str) -> int | None:
+        return next((m.ts_ms for m in chat if m.agent == "santa" and m.message.startswith(prefix)), None)
+
+    elf_sandboxes = [u.started_ms for u in (meta.sandboxes if meta else []) if u.agent != "santa" and u.started_ms > 0]
+    elf_events = [ev.ts_ms - max(0, ev.duration_ms) for a, evs in logs.items() if a not in {"santa", "qa-elf"} for ev in evs]
+    elf_ends = [ev.ts_ms for a, evs in logs.items() if a not in {"santa", "qa-elf"} for ev in evs]
+
+    plan_ready = _chat_at("Plan ready:")
+    if plan_ready is None and isinstance(timings.get("init_s"), (int, float)) and isinstance(timings.get("plan_s"), (int, float)):
+        plan_ready = start_ms + int((timings["init_s"] + timings["plan_s"]) * 1000)
+    spawn_start = min(elf_sandboxes) if elf_sandboxes else plan_ready
+    first_work = min(elf_events) if elf_events else _chat_at("Forked myself")
+    merge_at = _chat_at("Merged ")
+    if merge_at is None and elf_ends:
+        merge_at = max(elf_ends) + 1000
+    app_live = _chat_at("The app is live")
+    qa_events = [ev.ts_ms for ev in logs.get("qa-elf", [])]
+    if app_live is None and qa_events:
+        app_live = min(qa_events)
+    if app_live is None and merge_at is not None and meta and meta.app_url:
+        app_live = min(end_ms, merge_at + 2000)
+    return {
+        "plan_ready": plan_ready,
+        "spawn_start": spawn_start,
+        "first_work": first_work,
+        "merge": merge_at,
+        "app_live": app_live,
+    }
+
+
+def snapshot_at(
+    data: dict[str, Any],
+    at_ms: int,
+    *,
+    speed: float | None = None,
+    banner: str | None = None,
+) -> dict[str, Any]:
+    """Reconstruct the watch snapshot as of epoch millisecond ``at_ms``."""
+    start_ms, end_ms = replay_time_bounds(data)
+    clamped = max(start_ms, min(at_ms, end_ms)) if end_ms >= start_ms else at_ms
+    at_end = clamped >= end_ms
+    ms_info = _milestone_ms(data, start_ms, end_ms)
+    orig_meta: JobMetadata | None = data.get("meta")
+    orig_plan: WorkshopPlan | None = data.get("plan")
+    orig_board: dict[str, BoardEntry] = {entry.agent: entry for entry in (data.get("board") or [])}
+    orig_chat: list[ChatMessage] = data.get("chat") or []
+    orig_logs: dict[str, list[LogEvent]] = data.get("logs") or {}
+
+    plan_ready_ms = ms_info["plan_ready"]
+    plan_visible = orig_plan is not None and (plan_ready_ms is None or clamped >= plan_ready_ms or at_end)
+    visible_plan = orig_plan if plan_visible else None
+
+    visible_chat = [msg for msg in orig_chat if msg.ts_ms <= clamped]
+
+    visible_logs: dict[str, list[LogEvent]] = {}
+    in_flight: dict[str, LogEvent] = {}
+    tool_counts: dict[str, int] = {}
+    board_events: dict[str, list[LogEvent]] = {}
+    for agent, events in orig_logs.items():
+        finished = [ev for ev in events if ev.ts_ms <= clamped]
+        if finished:
+            visible_logs[agent] = [finished[-1]]
+            tool_counts[agent] = len(finished)
+        elif events:
+            tool_counts[agent] = 0
+        active = next(
+            (ev for ev in reversed(events) if (ev.ts_ms - max(0, ev.duration_ms)) <= clamped < ev.ts_ms),
+            None,
+        )
+        if active is not None:
+            in_flight[agent] = active
+        board_events[agent] = [ev for ev in finished if ev.tool == "board_update"]
+
+    # Reconstruct board chronologically
+    board_map: dict[str, BoardEntry] = {}
+    if orig_meta is not None:
+        santa_elapsed = max(0, int((clamped - start_ms) / 1000))
+        if visible_plan is None:
+            board_map["santa"] = BoardEntry(
+                agent="santa",
+                status="planning",
+                summary=f"planning... {santa_elapsed}s elapsed",
+                updated_ms=clamped,
+                brain="claude",
+            )
+        else:
+            board_map["santa"] = BoardEntry(
+                agent="santa",
+                status="working" if not at_end else orig_board.get("santa", BoardEntry(agent="santa", status="done")).status,
+                summary="integrating" if (ms_info["merge"] and clamped >= ms_info["merge"] and not at_end) else "waiting for elves",
+                updated_ms=clamped,
+                brain="claude",
+            )
+            for task in visible_plan.tasks:
+                if task.agent not in board_map:
+                    brain = orig_meta.team.get(task.agent) if orig_meta else None
+                    board_map[task.agent] = BoardEntry(
+                        agent=task.agent,
+                        status="queued",
+                        summary=task.title,
+                        updated_ms=plan_ready_ms or clamped,
+                        task_id=task.id,
+                        title=task.title,
+                        brain=brain,
+                    )
+
+    for agent, evs in board_events.items():
+        for ev in evs:
+            args = ev.args if isinstance(ev.args, dict) else {}
+            prev = board_map.get(agent)
+            board_map[agent] = BoardEntry(
+                agent=agent,
+                status=str(args.get("status") or (prev.status if prev else "working")),
+                summary=str(args.get("summary") or (prev.summary if prev else "")),
+                updated_ms=ev.ts_ms,
+                task_id=prev.task_id if prev else None,
+                title=prev.title if prev else None,
+                brain=orig_meta.team.get(agent) if orig_meta else (prev.brain if prev else None),
+            )
+
+    for agent in set(visible_logs) | set(in_flight):
+        if agent not in board_map:
+            board_map[agent] = BoardEntry(
+                agent=agent,
+                status="working",
+                summary="",
+                updated_ms=clamped,
+                brain=orig_meta.team.get(agent) if orig_meta else None,
+            )
+        elif agent not in {"santa"} and board_map[agent].status in {"queued", "pending"}:
+            board_map[agent] = board_map[agent].model_copy(update={"status": "working", "updated_ms": clamped})
+
+    if at_end:
+        for agent, entry in orig_board.items():
+            board_map[agent] = entry
+    else:
+        for agent, entry in orig_board.items():
+            if entry.updated_ms > 0 and clamped >= entry.updated_ms:
+                board_map[agent] = entry
+
+    reconstructed_board = sorted(board_map.values(), key=lambda entry: entry.agent)
+
+    # Reconstruct meta state at `clamped`
+    visible_meta: JobMetadata | None = None
+    if orig_meta is not None:
+        if at_end:
+            status = orig_meta.status
+        elif ms_info["app_live"] is not None and clamped >= ms_info["app_live"]:
+            status = "showtime"
+        elif ms_info["merge"] is not None and clamped >= ms_info["merge"]:
+            status = "integrating"
+        elif ms_info["first_work"] is not None and clamped >= ms_info["first_work"]:
+            status = "working"
+        elif ms_info["spawn_start"] is not None and clamped >= ms_info["spawn_start"]:
+            status = "spawning"
+        elif plan_visible:
+            status = "spawning"
+        else:
+            status = "planning" if any(u.agent == "santa" and u.started_ms <= clamped for u in orig_meta.sandboxes) else "starting"
+
+        sandboxes = [
+            usage.model_copy(
+                update={
+                    "ended_ms": usage.ended_ms if (usage.ended_ms is not None and usage.ended_ms <= clamped and at_end) else None,
+                    "keep_alive_seconds": usage.keep_alive_seconds if at_end else 0,
+                }
+            )
+            for usage in orig_meta.sandboxes
+            if usage.started_ms <= clamped
+        ]
+        merge_passed = ms_info["merge"] is not None and clamped >= ms_info["merge"]
+        app_visible = at_end or (ms_info["app_live"] is not None and clamped >= ms_info["app_live"])
+        task_states = (
+            dict(orig_meta.task_states)
+            if at_end and orig_meta.task_states
+            else task_states_from_board(reconstructed_board)
+        )
+        visible_meta = orig_meta.model_copy(
+            update={
+                "status": status,
+                "duration_seconds": round(max(0.0, (clamped - start_ms) / 1000.0), 1),
+                "sandboxes": sandboxes,
+                "tests_passed": orig_meta.tests_passed if (at_end or merge_passed) else None,
+                "app_url": orig_meta.app_url if app_visible else None,
+                "report_url": orig_meta.report_url if at_end else None,
+                "task_states": task_states,
+            }
+        )
+
+    if banner is None:
+        speed_label = f"{speed:g}x speed · " if speed is not None else ""
+        elapsed_txt = format_elapsed(max(0.0, (clamped - start_ms) / 1000.0))
+        total_txt = format_elapsed(max(0.0, (end_ms - start_ms) / 1000.0))
+        banner_text = f"Replay ({speed_label}+{elapsed_txt} / {total_txt})"
+    else:
+        banner_text = banner
+
+    return {
+        "job_id": data["job_id"],
+        "meta": visible_meta,
+        "task": data.get("task") or "",
+        "plan": visible_plan,
+        "board": reconstructed_board,
+        "chat": visible_chat,
+        "logs": visible_logs,
+        "in_flight": in_flight,
+        "tool_counts": tool_counts,
+        "result": data.get("result") if at_end else None,
+        "now_ms": clamped,
+        "replay_banner": banner_text,
+    }
+
+
+def replay_job(
+    disk: Any,
+    job_id: str,
+    *,
+    speed: float = 20.0,
+    interval: float = 0.1,
+    console: Console | None = None,
+    tz: tzinfo | None = None,
+    max_frames: int | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Play back a finished job chronologically from recorded shared-disk timestamps."""
+    if not math.isfinite(speed) or speed <= 0:
+        raise ValueError("speed must be positive and finite")
+    if not math.isfinite(interval) or interval <= 0:
+        raise ValueError("interval must be positive and finite")
+
+    data = load_replay_data(disk, job_id)
+    start_ms, end_ms = replay_time_bounds(data)
+    console = console or Console()
+    step_ms = max(1, int(interval * 1000 * speed))
+
+    times: list[int] = list(range(start_ms, end_ms, step_ms))
+    if not times or times[-1] != end_ms:
+        times.append(end_ms)
+    if max_frames is not None and max_frames > 0 and len(times) > max_frames:
+        if max_frames == 1:
+            times = [end_ms]
+        else:
+            stride = (end_ms - start_ms) / (max_frames - 1)
+            times = [min(end_ms, int(round(start_ms + i * stride))) for i in range(max_frames - 1)] + [end_ms]
+
+    first = snapshot_at(data, times[0], speed=speed)
+    last_snapshot = first
+    height = console.size.height or None
+    with Live(
+        render_watch_view(first, height=height, live=True, tz=tz),
+        console=console,
+        refresh_per_second=10,
+        transient=False,
+    ) as live:
+        for cursor in times[1:]:
+            sleep_fn(interval)
+            last_snapshot = snapshot_at(data, cursor, speed=speed)
+            live.update(render_watch_view(last_snapshot, height=height, live=True, tz=tz))
+    return last_snapshot
 

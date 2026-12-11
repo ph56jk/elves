@@ -272,6 +272,7 @@ uv run elves disk <job-id>                # inspect the job's object layout on t
 uv run elves pull <job-id> [dir]          # clone the job's git bundle without executing agent code
 uv run elves watch <job-id> --once        # print one dashboard frame (includes sandbox IDs)
 uv run elves watch <job-id> --until-done  # refresh until the job reaches a terminal state
+uv run elves watch <job-id> --replay --speed 20  # replay a finished job from disk timestamps
 uv run elves report <job-id>              # publish HTML and print a fresh seven-day link
 uv run elves report <job-id> --markdown   # print the Markdown report instead
 uv run elves bench [examples...]          # run example tasks with live HTTP acceptance checks -> docs/RESULTS.md
@@ -293,7 +294,7 @@ All `elves run` options (`--elves`, `--team`, `--santa`, `--allow-contained`, `-
 | `Claude Code is not logged in with a claude.ai account` | Run `claude`, type `/login` with your `claude.ai` subscription (`ANTHROPIC_*` env keys are ignored) |
 | `Could not reach Archil` / `Timed out talking to Archil` | Check network/proxy settings and run `uv run elves cleanup --job <job-id>` |
 
-`elves bridge` is normally started by Claude Code through the generated MCP configuration, not by hand. Its required options are `--job`, `--agent`, and `--sandbox`; optional flags are `--cwd` (default `/work`) and `--env-file`. Every user-facing subcommand accepts `--env-file` when the configuration file is not `./.env`; `watch` additionally has `--interval` (default `1.5`), `--once`, and `--until-done`. `elves --version` prints the package version.
+`elves bridge` is normally started by Claude Code through the generated MCP configuration, not by hand. Its required options are `--job`, `--agent`, and `--sandbox`; optional flags are `--cwd` (default `/work`) and `--env-file`. Every user-facing subcommand accepts `--env-file` when the configuration file is not `./.env`; `watch` additionally has `--interval` (default `1.5`), `--once`, `--until-done`, `--replay`, and `--speed` (default `20.0`). `elves --version` prints the package version.
 
 ## Cost and timing notes
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Optional
@@ -289,15 +290,31 @@ def watch(
     interval: float = typer.Option(1.5, "--interval", help="Refresh interval in seconds."),
     once: bool = typer.Option(False, "--once", help="Print one frame and exit."),
     until_done: bool = typer.Option(False, "--until-done", help="Exit when the job finishes."),
+    replay: bool = typer.Option(False, "--replay", help="Replay a finished job chronologically from recorded disk timestamps."),
+    speed: float = typer.Option(20.0, "--speed", help="Playback speed multiplier when using --replay."),
     env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
 ) -> None:
-    """Live view of a job (reads the shared disk only)."""
+    """Live view (or timestamped `--replay`) of a job, reading the shared disk only."""
     from .archil_client import open_workshop_disk
-    from .watch import watch_job
+    from .watch import replay_job, watch_job
+
+    if not math.isfinite(interval) or interval <= 0:
+        _fail("--interval must be a positive number.", soft_wrap=True)
+        return
+    if not math.isfinite(speed) or speed <= 0:
+        _fail("--speed must be a positive number.", soft_wrap=True)
+        return
+    if replay and once:
+        _fail("--replay cannot be combined with --once.", soft_wrap=True)
+        return
 
     try:
         disk = open_workshop_disk(_checked_settings(env_file))
-        watch_job(disk, job, interval=interval, once=once, until_done=until_done, console=console)
+        if replay:
+            replay_interval = 0.25 if interval == 1.5 else interval
+            replay_job(disk, job, speed=speed, interval=replay_interval, console=console)
+        else:
+            watch_job(disk, job, interval=interval, once=once, until_done=until_done, console=console)
     except ConfigError as exc:
         _fail_friendly(exc)
     except KeyboardInterrupt:
