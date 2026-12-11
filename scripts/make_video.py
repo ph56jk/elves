@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from html import escape
 import io
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -57,6 +58,30 @@ def _run(cmd: list[str], *, cwd: Path | None = None) -> None:
 
 def _b64_png(path: Path) -> str:
     return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+
+
+def _app_uri_for_slot(src_png: Path, slot_w: int, slot_h: int, scale: int, work_dir: Path, tag: str) -> str:
+    """Return base64 PNG URI, pre-upscaling raster captures with Lanczos when scale > 1."""
+    if scale <= 1:
+        return _b64_png(src_png)
+    target_w, target_h = slot_w * scale, slot_h * scale
+    dst = work_dir / f"{tag}_{target_w}x{target_h}.png"
+    _run(
+        [
+            "magick",
+            str(src_png),
+            "-filter",
+            "Lanczos",
+            "-resize",
+            f"{target_w}x{target_h}^",
+            "-gravity",
+            "center",
+            "-extent",
+            f"{target_w}x{target_h}",
+            str(dst),
+        ]
+    )
+    return _b64_png(dst)
 
 
 def _rsvg(svg_path: Path, png_path: Path, width: int = WIDTH, height: int = HEIGHT) -> Path:
@@ -152,6 +177,7 @@ def _render_terminal_frame(
     rows: int = 33,
     right_panel_svg: str = "",
     right_panel_width: int = 0,
+    scale: int = 1,
 ) -> Path:
     console = Console(
         record=True,
@@ -170,9 +196,9 @@ def _render_terminal_frame(
     stage_y = TOP_BAR_H + 18
     avail_w = WIDTH - 96 - (right_panel_width + 28 if right_panel_svg else 0)
     avail_h = HEIGHT - TOP_BAR_H - SUB_BAR_H - 36
-    scale = min(avail_w / max(vw, 1.0), avail_h / max(vh, 1.0))
-    scaled_w = vw * scale
-    scaled_h = vh * scale
+    fit_scale = min(avail_w / max(vw, 1.0), avail_h / max(vh, 1.0))
+    scaled_w = vw * fit_scale
+    scaled_h = vh * fit_scale
     offset_x = stage_x + max(0.0, (avail_w - scaled_w) / 2.0) if not right_panel_svg else stage_x
     offset_y = stage_y + max(0.0, (avail_h - scaled_h) / 2.0)
 
@@ -180,17 +206,25 @@ def _render_terminal_frame(
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}">'
         f'<rect width="{WIDTH}" height="{HEIGHT}" fill="#0f172a"/>'
         f"{_studio_chrome_header(header_title, badge, badge_bg, badge_fg)}"
-        f'<g transform="translate({offset_x:.2f},{offset_y:.2f}) scale({scale:.5f})">{inner}</g>'
+        f'<g transform="translate({offset_x:.2f},{offset_y:.2f}) scale({fit_scale:.5f})">{inner}</g>'
         f"{right_panel_svg}"
         f"{_studio_footer_bar()}"
         f"</svg>"
     )
     svg_path = work_dir / f"{out_png.stem}.svg"
     svg_path.write_text(svg_doc, encoding="utf-8")
-    return _rsvg(svg_path, out_png)
+    return _rsvg(svg_path, out_png, width=WIDTH * scale, height=HEIGHT * scale)
 
 
-def _still_clip(png_path: Path, duration: float, out_mp4: Path) -> Path:
+def _still_clip(
+    png_path: Path,
+    duration: float,
+    out_mp4: Path,
+    *,
+    out_w: int = WIDTH,
+    out_h: int = HEIGHT,
+    crf: int = 19,
+) -> Path:
     _run(
         [
             "ffmpeg",
@@ -204,13 +238,13 @@ def _still_clip(png_path: Path, duration: float, out_mp4: Path) -> Path:
             "-r",
             str(FPS),
             "-vf",
-            f"scale={WIDTH}:{HEIGHT},format=yuv420p",
+            f"scale={out_w}:{out_h}:flags=lanczos,format=yuv420p",
             "-c:v",
             "libx264",
             "-preset",
             "fast",
             "-crf",
-            "19",
+            str(crf),
             "-an",
             str(out_mp4),
         ]
@@ -218,11 +252,19 @@ def _still_clip(png_path: Path, duration: float, out_mp4: Path) -> Path:
     return out_mp4
 
 
-def _slideshow_clip(frames_and_durations: list[tuple[Path, float]], out_mp4: Path, work_dir: Path) -> Path:
+def _slideshow_clip(
+    frames_and_durations: list[tuple[Path, float]],
+    out_mp4: Path,
+    work_dir: Path,
+    *,
+    out_w: int = WIDTH,
+    out_h: int = HEIGHT,
+    crf: int = 19,
+) -> Path:
     parts: list[Path] = []
     for idx, (png, dur) in enumerate(frames_and_durations):
         part = work_dir / f"{out_mp4.stem}_part{idx:02d}.mp4"
-        _still_clip(png, dur, part)
+        _still_clip(png, dur, part, out_w=out_w, out_h=out_h, crf=crf)
         parts.append(part)
     list_file = work_dir / f"{out_mp4.stem}_concat.txt"
     list_file.write_text("".join(f"file '{p.resolve()}'\n" for p in parts), encoding="utf-8")
@@ -233,8 +275,10 @@ def _slideshow_clip(frames_and_durations: list[tuple[Path, float]], out_mp4: Pat
 # ----------------------------------------------------------------------------- individual scenes
 
 
-def _build_scene_1_hook(raw_dir: Path, work_dir: Path) -> Path:
-    app_uri = _b64_png(raw_dir / "mock-app-desktop.png")
+def _build_scene_1_hook(raw_dir: Path, work_dir: Path, *, scale: int = 1) -> Path:
+    out_w, out_h = WIDTH * scale, HEIGHT * scale
+    inter_crf = 12 if scale > 1 else 19
+    app_uri = _app_uri_for_slot(raw_dir / "mock-app-desktop.png", 820, 525, scale, work_dir, "scene1_app")
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}">
   <defs>
     <linearGradient id="hbg" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -274,17 +318,17 @@ def _build_scene_1_hook(raw_dir: Path, work_dir: Path) -> Path:
 
   <rect x="1024" y="152" width="832" height="585" rx="18" fill="#0b1322" stroke="#4ecdc4" stroke-width="2"/>
   <image x="1030" y="160" width="820" height="525" clip-path="url(#appClip)" preserveAspectRatio="xMidYMid slice" xlink:href="{app_uri}"/>
-  <text x="1440" y="716" text-anchor="middle" font-family="JetBrainsMono Nerd Font, monospace" font-size="19" fill="#94a3b8">Live preview card: Santa&apos;s Wish List served from Archil sandbox</text>
+  <text x="1440" y="716" text-anchor="middle" font-family="JetBrainsMono Nerd Font, monospace" font-size="18" fill="#94a3b8">Live preview card: Santa&apos;s Wish List served from Archil (mock run)</text>
   {_studio_footer_bar()}
 </svg>"""
     svg_path = work_dir / "scene1.svg"
     png_path = work_dir / "scene1.png"
     svg_path.write_text(svg, encoding="utf-8")
-    _rsvg(svg_path, png_path)
-    return _still_clip(png_path, 6.0, work_dir / "scene1.mp4")
+    _rsvg(svg_path, png_path, width=out_w, height=out_h)
+    return _still_clip(png_path, 6.0, work_dir / "scene1.mp4", out_w=out_w, out_h=out_h, crf=inter_crf)
 
 
-def _build_scene_2_doctor_and_run(raw_dir: Path, work_dir: Path) -> Path:
+def _build_scene_2_doctor_and_run(raw_dir: Path, work_dir: Path, *, scale: int = 1) -> Path:
     doc = json.loads((raw_dir / "doctor-offline.json").read_text(encoding="utf-8"))
     rows_by_brain = {item["brain"]: item for item in doc.get("results", [])}
 
@@ -309,7 +353,7 @@ def _build_scene_2_doctor_and_run(raw_dir: Path, work_dir: Path) -> Path:
         c.print()
         c.print(
             Text(
-                "$ uv run elves run --task-file examples/secret-santa.md --team claude:2,codex:1 --keep-alive 10",
+                "$ uv run elves run --task-file examples/secret-santa.md --team claude:2,codex:1 --allow-contained --keep-alive 10",
                 style="bold cyan",
             )
         )
@@ -328,8 +372,9 @@ def _build_scene_2_doctor_and_run(raw_dir: Path, work_dir: Path) -> Path:
         work_dir,
         header_title="elves doctor · Brain Isolation Verification",
         badge="Offline auth + live doctor verified",
-        cols=110,
+        cols=116,
         rows=24,
+        scale=scale,
     )
     p2 = _render_terminal_frame(
         draw_launch,
@@ -337,13 +382,21 @@ def _build_scene_2_doctor_and_run(raw_dir: Path, work_dir: Path) -> Path:
         work_dir,
         header_title="elves run · Real Run #8 (claude:2, codex:1)",
         badge="Mixed Claude + Codex team launch",
-        cols=110,
+        cols=116,
         rows=24,
+        scale=scale,
     )
-    return _slideshow_clip([(p1, 5.5), (p2, 6.5)], work_dir / "scene2.mp4", work_dir)
+    return _slideshow_clip(
+        [(p1, 5.5), (p2, 6.5)],
+        work_dir / "scene2.mp4",
+        work_dir,
+        out_w=WIDTH * scale,
+        out_h=HEIGHT * scale,
+        crf=12 if scale > 1 else 19,
+    )
 
 
-def _build_scene_3_replay_run8(raw_dir: Path, work_dir: Path) -> Path:
+def _build_scene_3_replay_run8(raw_dir: Path, work_dir: Path, *, scale: int = 1) -> Path:
     data = _load_replay_dict(raw_dir / "run8" / "replay.json")
     start_ms, end_ms = replay_time_bounds(data)
 
@@ -370,21 +423,38 @@ def _build_scene_3_replay_run8(raw_dir: Path, work_dir: Path) -> Path:
             badge_fg="#fb923c",
             cols=128,
             rows=35,
+            scale=scale,
         )
         return png, 2.5
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         frames = list(pool.map(render_one, enumerate(offsets_s)))
-    return _slideshow_clip(frames, work_dir / "scene3.mp4", work_dir)
+    return _slideshow_clip(
+        frames,
+        work_dir / "scene3.mp4",
+        work_dir,
+        out_w=WIDTH * scale,
+        out_h=HEIGHT * scale,
+        crf=12 if scale > 1 else 19,
+    )
 
 
-def _overlay_bars(title: str, badge: str, badge_bg: str, badge_fg: str, work_dir: Path, tag: str) -> tuple[Path, Path]:
+def _overlay_bars(
+    title: str,
+    badge: str,
+    badge_bg: str,
+    badge_fg: str,
+    work_dir: Path,
+    tag: str,
+    *,
+    scale: int = 1,
+) -> tuple[Path, Path]:
     top_svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{TOP_BAR_H}">'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{TOP_BAR_H}" viewBox="0 0 {WIDTH} {TOP_BAR_H}">'
         f"{_studio_chrome_header(title, badge, badge_bg, badge_fg)}</svg>"
     )
     bot_svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{SUB_BAR_H}">'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{SUB_BAR_H}" viewBox="0 0 {WIDTH} {SUB_BAR_H}">'
         f'<rect width="{WIDTH}" height="{SUB_BAR_H}" fill="#070b14"/>'
         f'<line x1="0" y1="0" x2="{WIDTH}" y2="0" stroke="#1e293b" stroke-width="2"/></svg>'
     )
@@ -394,8 +464,8 @@ def _overlay_bars(title: str, badge: str, badge_bg: str, badge_fg: str, work_dir
     bot_p = work_dir / f"bar_bot_{tag}.png"
     top_s.write_text(top_svg, encoding="utf-8")
     bot_s.write_text(bot_svg, encoding="utf-8")
-    _rsvg(top_s, top_p, WIDTH, TOP_BAR_H)
-    _rsvg(bot_s, bot_p, WIDTH, SUB_BAR_H)
+    _rsvg(top_s, top_p, WIDTH * scale, TOP_BAR_H * scale)
+    _rsvg(bot_s, bot_p, WIDTH * scale, SUB_BAR_H * scale)
     return top_p, bot_p
 
 
@@ -404,15 +474,21 @@ def _build_report_scene(
     work_dir: Path,
     *,
     tag: str,
-    window_h: int,
     pan_start_y: int,
     pan_end_y: int,
     hold_top_s: float,
     pan_s: float,
     title: str,
     badge: str,
+    scale: int = 1,
 ) -> Path:
-    tall_png = work_dir / f"{tag}_tall.png"
+    out_w, out_h = WIDTH * scale, HEIGHT * scale
+    top_bar_h, bot_bar_h = TOP_BAR_H * scale, SUB_BAR_H * scale
+    view_h = (HEIGHT - TOP_BAR_H - SUB_BAR_H) * scale
+    dpr = 1.35 * scale
+    inter_crf = 12 if scale > 1 else 19
+
+    top_png = work_dir / f"{tag}_top.png"
     _run(
         [
             "google-chrome-stable",
@@ -420,17 +496,41 @@ def _build_report_scene(
             "--disable-gpu",
             "--no-sandbox",
             "--hide-scrollbars",
-            "--force-device-scale-factor=1.35",
-            f"--window-size=1422,{window_h}",
+            f"--force-device-scale-factor={dpr:.2f}",
+            "--window-size=1423,900",
             "--virtual-time-budget=2500",
-            f"--screenshot={tall_png}",
+            f"--screenshot={top_png}",
             f"file://{report_html.resolve()}",
         ]
     )
-    top_bar, bot_bar = _overlay_bars(title, badge, "#102838", "#7dd3fc", work_dir, tag)
-    view_h = HEIGHT - TOP_BAR_H - SUB_BAR_H  # 896 px viewport window
 
-    def render_window(crop_expr_y: str, dur: float, out_mp4: Path) -> Path:
+    shift_css = round(pan_start_y / 1.35)
+    pan_travel = (pan_end_y - pan_start_y) * scale
+    pan_win_css = math.ceil((pan_travel + view_h + 120) / dpr)
+    shifted_html = work_dir / f"{tag}_shifted.html"
+    src_html = report_html.read_text(encoding="utf-8")
+    inject_css = f"<style>html{{background:var(--bg,#f7f3ea);}}body{{position:relative;top:-{shift_css}px!important;}}</style></head>"
+    shifted_html.write_text(src_html.replace("</head>", inject_css, 1), encoding="utf-8")
+
+    pan_png = work_dir / f"{tag}_pan.png"
+    _run(
+        [
+            "google-chrome-stable",
+            "--headless=new",
+            "--disable-gpu",
+            "--no-sandbox",
+            "--hide-scrollbars",
+            f"--force-device-scale-factor={dpr:.2f}",
+            f"--window-size=1423,{pan_win_css}",
+            "--virtual-time-budget=2500",
+            f"--screenshot={pan_png}",
+            f"file://{shifted_html.resolve()}",
+        ]
+    )
+
+    top_bar, bot_bar = _overlay_bars(title, badge, "#102838", "#7dd3fc", work_dir, tag, scale=scale)
+
+    def render_window(src_png: Path, crop_expr_y: str, dur: float, out_mp4: Path) -> Path:
         _run(
             [
                 "ffmpeg",
@@ -438,7 +538,7 @@ def _build_report_scene(
                 "-loop",
                 "1",
                 "-i",
-                str(tall_png),
+                str(src_png),
                 "-i",
                 str(top_bar),
                 "-i",
@@ -448,11 +548,11 @@ def _build_report_scene(
                 "-r",
                 str(FPS),
                 "-filter_complex",
-                f"[0:v]crop={WIDTH}:{view_h}:0:'{crop_expr_y}'[view];"
-                f"color=c=#0b1220:s={WIDTH}x{HEIGHT}:r={FPS}[base];"
-                f"[base][view]overlay=0:{TOP_BAR_H}[v1];"
+                f"[0:v]crop={out_w}:{view_h}:0:'{crop_expr_y}'[view];"
+                f"color=c=#0b1220:s={out_w}x{out_h}:r={FPS}[base];"
+                f"[base][view]overlay=0:{top_bar_h}[v1];"
                 f"[v1][1:v]overlay=0:0[v2];"
-                f"[v2][2:v]overlay=0:{HEIGHT - SUB_BAR_H},format=yuv420p[out]",
+                f"[v2][2:v]overlay=0:{out_h - bot_bar_h},format=yuv420p[out]",
                 "-map",
                 "[out]",
                 "-c:v",
@@ -460,17 +560,17 @@ def _build_report_scene(
                 "-preset",
                 "fast",
                 "-crf",
-                "19",
+                str(inter_crf),
                 "-an",
                 str(out_mp4),
             ]
         )
         return out_mp4
 
-    part_top = render_window("0", hold_top_s, work_dir / f"{tag}_top.mp4")
+    part_top = render_window(top_png, "0", hold_top_s, work_dir / f"{tag}_top.mp4")
     # Smooth cosine-eased pan over the lower visual sections (Multi-model, Timeline, Board, Ownership, Merge Graph, QA)
-    ease = f"{pan_start_y}+({pan_end_y - pan_start_y})*(0.5-0.5*cos(PI*min(1,t/{pan_s:.3f})))"
-    part_pan = render_window(ease, pan_s, work_dir / f"{tag}_pan.mp4")
+    ease = f"0+({pan_travel})*(0.5-0.5*cos(PI*min(1,t/{pan_s:.3f})))"
+    part_pan = render_window(pan_png, ease, pan_s, work_dir / f"{tag}_pan.mp4")
 
     concat_txt = work_dir / f"{tag}_concat.txt"
     concat_txt.write_text(f"file '{part_top.resolve()}'\nfile '{part_pan.resolve()}'\n", encoding="utf-8")
@@ -479,7 +579,9 @@ def _build_report_scene(
     return out_mp4
 
 
-def _build_scene_6_live_mock(raw_dir: Path, work_dir: Path) -> Path:
+def _build_scene_6_live_mock(raw_dir: Path, work_dir: Path, *, scale: int = 1) -> Path:
+    out_w, out_h = WIDTH * scale, HEIGHT * scale
+    inter_crf = 12 if scale > 1 else 19
     mock_summary = json.loads((raw_dir / "mock-summary.json").read_text(encoding="utf-8"))
     mock_run_lines = (raw_dir / "mock-run.txt").read_text(encoding="utf-8").splitlines()
     mock_ps_elves = (raw_dir / "mock-ps-elves.txt").read_text(encoding="utf-8").splitlines()
@@ -524,6 +626,7 @@ def _build_scene_6_live_mock(raw_dir: Path, work_dir: Path) -> Path:
         badge_fg=b_fg,
         cols=116,
         rows=34,
+        scale=scale,
     )
 
     # 6b: Summary box + crisp vector segno QR for the real Archil HTTPS URL
@@ -564,10 +667,11 @@ def _build_scene_6_live_mock(raw_dir: Path, work_dir: Path) -> Path:
         rows=24,
         right_panel_svg=qr_panel,
         right_panel_width=495,
+        scale=scale,
     )
 
     # 6c: Live Chrome screenshot of mock-app-desktop.png + real curl JSON telemetry
-    app_uri = _b64_png(raw_dir / "mock-app-desktop.png")
+    app_uri = _app_uri_for_slot(raw_dir / "mock-app-desktop.png", 1140, 726, scale, work_dir, "scene6c_app")
     items_json = (raw_dir / "mock-items.json").read_text(encoding="utf-8").strip()
     health_json = (raw_dir / "mock-health.json").read_text(encoding="utf-8").strip()
     svg_6c = f"""<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}">
@@ -603,7 +707,7 @@ def _build_scene_6_live_mock(raw_dir: Path, work_dir: Path) -> Path:
     svg_6c_path = work_dir / "scene6_c.svg"
     png_6c = work_dir / "scene6_c.png"
     svg_6c_path.write_text(svg_6c, encoding="utf-8")
-    _rsvg(svg_6c_path, png_6c)
+    _rsvg(svg_6c_path, png_6c, width=out_w, height=out_h)
 
     # 6d: Safe `elves pull` (zero local code execution) + cleanup to 0 running sandboxes
     def draw_6d(c: Console) -> None:
@@ -627,16 +731,22 @@ def _build_scene_6_live_mock(raw_dir: Path, work_dir: Path) -> Path:
         badge_fg=b_fg,
         cols=108,
         rows=26,
+        scale=scale,
     )
 
     return _slideshow_clip(
         [(png_6a, 7.0), (png_6b, 7.0), (png_6c, 8.0), (png_6d, 6.0)],
         work_dir / "scene6.mp4",
         work_dir,
+        out_w=out_w,
+        out_h=out_h,
+        crf=inter_crf,
     )
 
 
-def _build_scene_7_security_and_results(work_dir: Path) -> Path:
+def _build_scene_7_security_and_results(work_dir: Path, *, scale: int = 1) -> Path:
+    out_w, out_h = WIDTH * scale, HEIGHT * scale
+    inter_crf = 12 if scale > 1 else 19
     # 7a: Updated docs/img/architecture.svg (rendered with Chrome so CSS custom properties resolve accurately)
     arch_svg = REPO_ROOT / "docs" / "img" / "architecture.svg"
     arch_png = work_dir / "arch_diagram.png"
@@ -647,7 +757,7 @@ def _build_scene_7_security_and_results(work_dir: Path) -> Path:
             "--disable-gpu",
             "--no-sandbox",
             "--hide-scrollbars",
-            "--force-device-scale-factor=1.24",
+            f"--force-device-scale-factor={1.24 * scale:.2f}",
             "--window-size=1000,600",
             "--default-background-color=0f172a",
             f"--screenshot={arch_png}",
@@ -688,7 +798,7 @@ def _build_scene_7_security_and_results(work_dir: Path) -> Path:
     svg_7a_path = work_dir / "scene7_a.svg"
     png_7a = work_dir / "scene7_a.png"
     svg_7a_path.write_text(svg_7a, encoding="utf-8")
-    _rsvg(svg_7a_path, png_7a)
+    _rsvg(svg_7a_path, png_7a, width=out_w, height=out_h)
 
     # 7b: 10/10 verified live runs summary table matching README.md / docs/RESULTS.md
     rows = [
@@ -742,12 +852,19 @@ def _build_scene_7_security_and_results(work_dir: Path) -> Path:
     svg_7b_path = work_dir / "scene7_b.svg"
     png_7b = work_dir / "scene7_b.png"
     svg_7b_path.write_text(svg_7b, encoding="utf-8")
-    _rsvg(svg_7b_path, png_7b)
+    _rsvg(svg_7b_path, png_7b, width=out_w, height=out_h)
 
-    return _slideshow_clip([(png_7a, 13.0), (png_7b, 13.0)], work_dir / "scene7.mp4", work_dir)
+    return _slideshow_clip(
+        [(png_7a, 13.0), (png_7b, 13.0)],
+        work_dir / "scene7.mp4",
+        work_dir,
+        out_w=out_w,
+        out_h=out_h,
+        crf=inter_crf,
+    )
 
 
-def _build_scene_8_end(work_dir: Path) -> Path:
+def _build_scene_8_end(work_dir: Path, *, scale: int = 1) -> Path:
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}">
   <defs>
     <linearGradient id="ebg" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -773,14 +890,31 @@ def _build_scene_8_end(work_dir: Path) -> Path:
     svg_path = work_dir / "scene8.svg"
     png_path = work_dir / "scene8.png"
     svg_path.write_text(svg, encoding="utf-8")
-    _rsvg(svg_path, png_path)
-    return _still_clip(png_path, 12.0, work_dir / "scene8.mp4")
+    _rsvg(svg_path, png_path, width=WIDTH * scale, height=HEIGHT * scale)
+    return _still_clip(
+        png_path,
+        12.0,
+        work_dir / "scene8.mp4",
+        out_w=WIDTH * scale,
+        out_h=HEIGHT * scale,
+        crf=12 if scale > 1 else 19,
+    )
 
 
 # ----------------------------------------------------------------------------- packaging outputs
 
 
-def _burn_subtitles_and_encode(clips: list[Path], srt_path: Path, out_mp4: Path, work_dir: Path) -> Path:
+def _burn_subtitles_and_encode(
+    clips: list[Path],
+    srt_path: Path,
+    out_mp4: Path,
+    work_dir: Path,
+    *,
+    crf: int = 20,
+    preset: str = "medium",
+    profile: str | None = None,
+    audio_bitrate: str = "128k",
+) -> Path:
     concat_file = work_dir / f"{out_mp4.stem}_concat.txt"
     concat_file.write_text("".join(f"file '{p.resolve()}'\n" for p in clips), encoding="utf-8")
     raw_mp4 = work_dir / f"{out_mp4.stem}_raw.mp4"
@@ -793,41 +927,54 @@ def _burn_subtitles_and_encode(clips: list[Path], srt_path: Path, out_mp4: Path,
         "BackColour=&H90070B14,BorderStyle=4,Outline=1,Shadow=0,MarginV=6,Alignment=2"
     )
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    _run(
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(raw_mp4),
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=channel_layout=stereo:sample_rate=44100",
+        "-vf",
+        f"subtitles='{escaped_srt}':force_style='{style}'",
+        "-c:v",
+        "libx264",
+    ]
+    if profile:
+        cmd.extend(["-profile:v", profile])
+    cmd.extend(
         [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(raw_mp4),
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=channel_layout=stereo:sample_rate=44100",
-            "-vf",
-            f"subtitles='{escaped_srt}':force_style='{style}'",
-            "-c:v",
-            "libx264",
             "-preset",
-            "medium",
+            preset,
             "-crf",
-            "20",
+            str(crf),
             "-pix_fmt",
             "yuv420p",
             "-c:a",
             "aac",
             "-b:a",
-            "128k",
+            audio_bitrate,
             "-shortest",
             "-movflags",
             "+faststart",
             str(out_mp4),
         ]
     )
+    _run(cmd)
     return out_mp4
 
 
-def _build_teaser_mp4(work_dir: Path, out_mp4: Path) -> Path:
-    # 24 s punchy highlight reel from already rendered PNGs
+def _build_teaser_mp4(
+    work_dir: Path,
+    out_mp4: Path,
+    *,
+    crf: int = 20,
+    preset: str = "medium",
+    profile: str | None = None,
+    audio_bitrate: str = "128k",
+) -> Path:
+    # 24 s punchy highlight reel from already rendered PNGs (downscales 4K PNGs cleanly with Lanczos)
     teaser_frames = [
         (work_dir / "scene1.png", 4.0),
         (work_dir / "scene3_06.png", 4.0),
@@ -849,8 +996,24 @@ def _build_teaser_mp4(work_dir: Path, out_mp4: Path) -> Path:
         ),
         encoding="utf-8",
     )
-    raw_clip = _slideshow_clip(teaser_frames, work_dir / "teaser_base.mp4", work_dir)
-    return _burn_subtitles_and_encode([raw_clip], teaser_srt, out_mp4, work_dir)
+    raw_clip = _slideshow_clip(
+        teaser_frames,
+        work_dir / "teaser_base.mp4",
+        work_dir,
+        out_w=WIDTH,
+        out_h=HEIGHT,
+        crf=12 if crf <= 16 else 19,
+    )
+    return _burn_subtitles_and_encode(
+        [raw_clip],
+        teaser_srt,
+        out_mp4,
+        work_dir,
+        crf=crf,
+        preset=preset,
+        profile=profile,
+        audio_bitrate=audio_bitrate,
+    )
 
 
 def _build_demo_gif(work_dir: Path, gif_out: Path) -> Path:
@@ -911,26 +1074,30 @@ def _extract_review_frames(demo_mp4: Path, frames_dir: Path) -> list[Path]:
     return extracted
 
 
-def build_all(raw_dir: Path, out_dir: Path, gif_out: Path) -> None:
+def build_profile(raw_dir: Path, out_dir: Path, gif_out: Path, *, mode: str = "standard") -> None:
+    is_master = mode == "master"
+    scale = 2 if is_master else 1
     out_dir.mkdir(parents=True, exist_ok=True)
-    thumb_png = _rsvg(REPO_ROOT / "docs" / "video" / "thumbnail.svg", out_dir / "thumbnail.png", width=1280, height=720)
+    thumb_name = "thumbnail-2560.png" if is_master else "thumbnail.png"
+    thumb_w, thumb_h = (2560, 1440) if is_master else (1280, 720)
+    thumb_png = _rsvg(REPO_ROOT / "docs" / "video" / "thumbnail.svg", out_dir / thumb_name, width=thumb_w, height=thumb_h)
 
-    with tempfile.TemporaryDirectory(prefix="elves-video-build-") as tmp:
+    with tempfile.TemporaryDirectory(prefix=f"elves-video-{mode}-") as tmp:
         work = Path(tmp)
-        s1 = _build_scene_1_hook(raw_dir, work)
-        s2 = _build_scene_2_doctor_and_run(raw_dir, work)
-        s3 = _build_scene_3_replay_run8(raw_dir, work)
+        s1 = _build_scene_1_hook(raw_dir, work, scale=scale)
+        s2 = _build_scene_2_doctor_and_run(raw_dir, work, scale=scale)
+        s3 = _build_scene_3_replay_run8(raw_dir, work, scale=scale)
         s4 = _build_report_scene(
             raw_dir / "run8" / "report.html",
             work,
             tag="scene4",
-            window_h=6200,
             pan_start_y=2920,
             pan_end_y=5450,
             hold_top_s=4.5,
             pan_s=21.5,
             title="Real Run #8 HTML Report · Secret Santa (claude:2, codex:1)",
             badge="Real run #8 HTML report (7-day Archil share)",
+            scale=scale,
         )
         # Capture one static still from mid-Timeline of Run #8 report for the X teaser reel
         _run(["ffmpeg", "-y", "-ss", "8.0", "-i", str(s4), "-frames:v", "1", str(work / "scene4_pan_thumb.png")])
@@ -939,33 +1106,51 @@ def build_all(raw_dir: Path, out_dir: Path, gif_out: Path) -> None:
             raw_dir / "run10" / "report.html",
             work,
             tag="scene5",
-            window_h=10600,
             pan_start_y=7030,
             pan_end_y=9900,
             hold_top_s=4.0,
             pan_s=14.0,
             title="Real Run #10 Report · 8-Package North Pole (claude:3, codex:3)",
             badge="Real run #10 report · 6 elves (claude:3, codex:3)",
+            scale=scale,
         )
-        s6 = _build_scene_6_live_mock(raw_dir, work)
-        s7 = _build_scene_7_security_and_results(work)
-        s8 = _build_scene_8_end(work)
+        s6 = _build_scene_6_live_mock(raw_dir, work, scale=scale)
+        s7 = _build_scene_7_security_and_results(work, scale=scale)
+        s8 = _build_scene_8_end(work, scale=scale)
 
+        demo_name = "elves-demo-4k.mp4" if is_master else "elves-demo.mp4"
+        teaser_name = "teaser-hq.mp4" if is_master else "teaser.mp4"
         demo_mp4 = _burn_subtitles_and_encode(
             [s1, s2, s3, s4, s5, s6, s7, s8],
             REPO_ROOT / "docs" / "video" / "subtitles.srt",
-            out_dir / "elves-demo.mp4",
+            out_dir / demo_name,
             work,
+            crf=14 if is_master else 20,
+            preset="slow" if is_master else "medium",
+            profile="high" if is_master else None,
+            audio_bitrate="192k" if is_master else "128k",
         )
-        teaser_mp4 = _build_teaser_mp4(work, out_dir / "teaser.mp4")
-        demo_gif = _build_demo_gif(work, gif_out)
+        teaser_mp4 = _build_teaser_mp4(
+            work,
+            out_dir / teaser_name,
+            crf=16 if is_master else 20,
+            preset="slow" if is_master else "medium",
+            profile="high" if is_master else None,
+            audio_bitrate="192k" if is_master else "128k",
+        )
+        demo_gif = _build_demo_gif(work, gif_out) if not is_master else None
         frames = _extract_review_frames(demo_mp4, out_dir / "frames")
 
     print(f"Built {thumb_png} ({thumb_png.stat().st_size // 1024} KB)")
     print(f"Built {demo_mp4} ({demo_mp4.stat().st_size // 1024} KB)")
     print(f"Built {teaser_mp4} ({teaser_mp4.stat().st_size // 1024} KB)")
-    print(f"Built {demo_gif} ({demo_gif.stat().st_size // 1024} KB)")
+    if demo_gif is not None:
+        print(f"Built {demo_gif} ({demo_gif.stat().st_size // 1024} KB)")
     print(f"Extracted {len(frames)} review frames into {out_dir / 'frames'}")
+
+
+def build_all(raw_dir: Path, out_dir: Path, gif_out: Path) -> None:
+    build_profile(raw_dir, out_dir, gif_out, mode="standard")
 
 
 def main() -> None:
@@ -973,9 +1158,13 @@ def main() -> None:
     parser.add_argument("--raw-dir", type=Path, default=REPO_ROOT / "out" / "video" / "raw")
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "out" / "video")
     parser.add_argument("--gif-out", type=Path, default=REPO_ROOT / "docs" / "img" / "demo.gif")
+    parser.add_argument("--profile", choices=["standard", "master", "all"], default="standard")
     args = parser.parse_args()
 
-    for tool in ("ffmpeg", "ffprobe", "rsvg-convert", "google-chrome-stable"):
+    required_tools = ["ffmpeg", "ffprobe", "rsvg-convert", "google-chrome-stable"]
+    if args.profile in ("master", "all"):
+        required_tools.append("magick")
+    for tool in required_tools:
         if shutil.which(tool) is None:
             raise SystemExit(f"Required tool not found on PATH: {tool}")
     if not (args.raw_dir / "run8" / "replay.json").is_file():
@@ -983,7 +1172,9 @@ def main() -> None:
 
     # Touch unused import cleanly if needed: print_run_summary can also be used by custom terminal helpers
     _ = print_run_summary
-    build_all(args.raw_dir, args.out_dir, args.gif_out)
+    profiles = ["standard", "master"] if args.profile == "all" else [args.profile]
+    for mode in profiles:
+        build_profile(args.raw_dir, args.out_dir, args.gif_out, mode=mode)
 
 
 if __name__ == "__main__":

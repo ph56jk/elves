@@ -4,7 +4,7 @@ One command. A team of Claude and Codex elves. Every line of their code runs in 
 
 2
 00:00:06,000 --> 00:00:18,000
-First, elves doctor verifies zero local tools for both Claude and Codex. Then one command starts Santa's sandbox.
+Run #8 ran before Codex was upgraded to isolated; today elves doctor verifies zero local tools for both.
 
 3
 00:00:18,000 --> 00:00:31,000
@@ -40,7 +40,7 @@ Security model: Claude and Codex are both isolated, acting only through nine MCP
 
 11
 00:02:23,000 --> 00:02:36,000
-Across 10 real Archil runs: 10 of 10 done, 51 of 51 HTTP acceptance checks green, zero conflicts, and roughly five cents per demo.
+10 of 10 real runs done with zero conflicts; the latest three passed 51 of 51 HTTP acceptance checks, at about five cents per 3-elf demo.
 
 12
 00:02:36,000 --> 00:02:48,000

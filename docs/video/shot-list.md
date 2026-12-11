@@ -12,8 +12,8 @@ Companions: [subtitles.srt](subtitles.srt) · [thumbnail.svg](thumbnail.svg) · 
 
 | # | Time | Duration | Source Type | Visual Composition |
 |---|---|---|---|---|
-| 1 | `0:00-0:06` | 6 s | Studio card + live Archil preview | Title hook: *"One command. A team of Claude + Codex elves. Every line runs in Archil sandboxes."* + verified metrics strip + live Secret Santa app card (`mock-app-desktop.png`). |
-| 2 | `0:06-0:18` | 12 s | Rendered Rich terminal | `uv run elves doctor --offline` (`claude`: isolated, `codex`: isolated) -> launching `uv run elves run --task-file examples/secret-santa.md --team claude:2,codex:1 --keep-alive 10`. |
+| 1 | `0:00-0:06` | 6 s | Studio card + mock preview | Title hook: *"One command. A team of Claude + Codex elves. Every line runs in Archil sandboxes."* + verified metrics strip + live Secret Santa app card (`mock-app-desktop.png`, labelled mock run). |
+| 2 | `0:06-0:18` | 12 s | Rendered Rich terminal | `uv run elves doctor --offline` (`claude`: isolated, `codex`: isolated) -> historical Run `#8` launch (`uv run elves run --task-file examples/secret-santa.md --team claude:2,codex:1 --allow-contained --keep-alive 10`, captured before Codex moved from contained to isolated). |
 | 3 | `0:18-0:58` | 40 s | **Replay of real Run `#8` (`20x`)** | `elves watch <job-id> --replay --speed 20` sampled from recorded Archil disk timestamps: plan -> `fork 8.8s` -> parallel tool calls across `elf-1 [claude]`, `elf-2 [claude]`, `elf-3 [codex]` -> `@mention` handoff commits -> `tests=pass` (`30/0/0`) & `QA 65/65`. |
 | 4 | `0:58-1:24` | 26 s | **Real Run `#8` HTML report** | Chrome headless capture of `report.html`: 4.5s summary cards (`done`, `~$0.054`, QR) + 21.5s smooth 30fps vertical pan across `Multi-model team`, `Timeline` swimlane, `Board`, `Archil sandboxes`, `Ownership guard` (`3/3`), `Git merge graph`, and `QA`. |
 | 5 | `1:24-1:42` | 18 s | **Real Run `#10` HTML report** | Chrome headless capture of 6-elf North Pole `report.html`: summary cards (`51/0/0`, `24/24` HTTP, `~$0.312`) + smooth pan through 8-lane `Timeline`, `8/8` Ownership guard, and 22-commit `Git merge graph`. |
