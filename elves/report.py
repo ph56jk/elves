@@ -558,7 +558,7 @@ def render_report_html(
     )
     if counts_text:
         tests_html += f'<div class="sub">{_esc(counts_text)}</div>' + count_bar_html(test_counts)
-    elves = len([a for a in agents if a not in {"santa", "qa-elf"}])
+    elves = len([a for a in agents if a not in {"santa", "qa-elf", "you"}])
     duration = safe_float(summary.get("duration_seconds"))
     if duration is None and meta:
         duration = safe_float(meta.duration_seconds)
@@ -810,9 +810,15 @@ def render_report_html(
                 label = f"{n_unk} unverifiable"
             tip = "; ".join(f"{item.claim}: {item.verdict}" for item in chat_claims)
             badge_html = f'<span class="pill {pill_cls} receipt-badge" title="{_esc(tip)}">{_esc(label)}</span>'
+        who_html = (
+            '<span class="pill planning human-badge">you &middot; operator</span>'
+            if m.agent == "you"
+            else badge(m.agent)
+        )
+        human_attr = ' data-human="1"' if m.agent == "you" else ""
         out.append(
-            f'<div class="msg"><time class="t" datetime="{iso}" title="{iso} (UTC)">{stamp}</time>'
-            f'<span class="who">{badge(m.agent)}</span>'
+            f'<div class="msg"{human_attr}><time class="t" datetime="{iso}" title="{iso} (UTC)">{stamp}</time>'
+            f'<span class="who">{who_html}</span>'
             f'<div class="body">{_chat_body(m.message, agents)}{badge_html}</div></div>'
         )
     if not data.chat:

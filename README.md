@@ -65,6 +65,7 @@ Every sandbox mounts only `jobs/<job_id>` at `/workshop` (`SandboxMountSpec`), i
 | `elves pull JOB [DEST]` | Clone the job's git bundle locally without executing any agent code |
 | `elves report JOB` | Rebuild `report.html` / `PATCH_NOTES.md` and mint a fresh 7-day share URL (`--markdown` prints Markdown) |
 | `elves receipts JOB` | Verify agent chat and board claims against stored disk and git bundle truth (`--json` prints JSON) |
+| `elves say JOB MESSAGE` | Send a high-priority human operator message (`@elf-N`, `@santa`, `@all`) to a running job |
 | `elves bench [EXAMPLES...]` | Run example tasks with live HTTP acceptance checks and update `docs/RESULTS.md` |
 | `elves hands [PROMPT]` | Start an interactive Claude Code session whose only tools run in one Archil sandbox |
 | `elves doctor` | Verify brain isolation (`claude`, `codex`), env filtering, and sandbox bridge readiness |
@@ -121,7 +122,7 @@ In the initial baseline run (`20261210-0844Z-build-a-tiny-secret-santa-web`, San
 | **Phase 5 #10** | `20261210-1622Z-north-pole-workshop-dashboard` | [examples/north-pole.md](examples/north-pole.md) | `claude:3,codex:3` (`fork` 8.8s) | done | `921.7s / 57.7s / 700.5s` | `0 / 0` | `51/0/0` · **`24/24` HTTP** | `138/138` | `8/8` clean; `contained_dir_clean=true` | **`~$0.312`** (`98.5` min) | 2.07× faster & 2.2× cheaper than #5 (3 waves, 22 commits); [Markdown report](docs/demo-run/north-pole-report.md) · [Patch notes](docs/demo-run/north-pole-PATCH_NOTES.md) |
 
 - Full machine-generated bench telemetry lives in [docs/RESULTS.md](docs/RESULTS.md) and [docs/RESULTS.json](docs/RESULTS.json); permanent offline-readable report and deterministic patch-note copies are in [docs/demo-run/report.md](docs/demo-run/report.md), [docs/demo-run/north-pole-report.md](docs/demo-run/north-pole-report.md), [docs/demo-run/PATCH_NOTES.md](docs/demo-run/PATCH_NOTES.md), and [docs/demo-run/north-pole-PATCH_NOTES.md](docs/demo-run/north-pole-PATCH_NOTES.md); fork/MCP latency measurements are in [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md).
-- Post-Run-#10 additions (`--repo` hardening, `--issue`, Windows/macOS portability, and Hypothesis fuzz fixes) are **verified offline** with fakes. `PATCH_NOTES.md` and `Receipts` (`elves/receipts.py`) were verified offline and run read-only against the stored real Run `#8` (`38` claims: `38` verified, `0` contradicted, `0` unverifiable) and Run `#10` (`93` claims: `93` verified, `0` contradicted, `0` unverifiable) disk and git bundle artifacts; new Phase 8 features have not yet been run live with Claude.
+- Post-Run-#10 additions (`--repo` hardening, `--issue`, Windows/macOS portability, and Hypothesis fuzz fixes) are **verified offline** with fakes. `PATCH_NOTES.md` and `Receipts` (`elves/receipts.py`) were verified offline and run read-only against the stored real Run `#8` (`38` claims: `38` verified, `0` contradicted, `0` unverifiable) and Run `#10` (`93` claims: `93` verified, `0` contradicted, `0` unverifiable) disk and git bundle artifacts. `elves say` was verified offline and in one live Archil run with **mock elves** (`20261211-1037Z-live-elves-say-mock-demo`, [watch capture](docs/demo-run/say-watch-mock.txt)); new Phase 8 features have not yet been run live with Claude.
 - The opt-in live Archil check `tests/test_live_mock.py` exercises the same end-to-end pipeline with mock elves, real sandboxes, the real disk, HTTP verification, and cleanup against `SandboxMountSpec(disk=..., path="/workshop", subdirectory=f"jobs/{job_id}")`.
 
 </details>
@@ -200,6 +201,7 @@ Elves protects the laptop from agent execution; it is not a multi-user authoriza
 - **`elves watch JOB`:** `--interval SECONDS` (default `1.5`), `--once`, `--until-done`, `--replay`, `--speed MULTIPLIER` (default `20.0`), `--env-file PATH`.
 - **`elves report JOB`:** `--markdown`, `--env-file PATH`.
 - **`elves receipts JOB`:** `--json`, `--env-file PATH`.
+- **`elves say JOB MESSAGE`:** `--env-file PATH`.
 - **`elves cleanup`:** `--job JOB`, `--yes` (`-y`), `--env-file PATH`.
 - **`elves doctor`:** `--brains LIST`, `--offline`, `--json`, `--env-file PATH`.
 - **`elves ps`:** `--job JOB`, `--env-file PATH`.

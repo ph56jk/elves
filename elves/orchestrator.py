@@ -118,11 +118,13 @@ from .santa import (  # noqa: F401
     render_prompt,
     run_claude_json,
 )
+from .say import format_operator_notes_for_santa
 from .scheduler import TaskQueue, WaveItem, brain_batches, sort_topologically
 from .term import safe_text
 from .watch_format import BAD_STYLE, MUTED_STYLE, OK_STYLE, WARN_STYLE, dag_levels
 from .workshop import (
     post_chat,
+    read_chat,
     read_result,
     repo_path_in_sandbox,
     unique_job_id,
@@ -1127,6 +1129,13 @@ def _clone_and_inspect_repo(
     return main_branch, repo_tree, profile.to_dict()
 
 
+def _safe_operator_notes(disk: Any, job_id: str) -> str:
+    try:
+        return format_operator_notes_for_santa(read_chat(disk, job_id))
+    except Exception:
+        return ""
+
+
 def _call_plan_with_santa(
     task: str,
     repo_tree: str,
@@ -1137,6 +1146,7 @@ def _call_plan_with_santa(
     on_attempt: Callable[[dict[str, Any]], None] | None = None,
     require_handoff: bool = False,
     require_package_json: bool | None = True,
+    operator_notes: str = "",
 ) -> WorkshopPlan:
     """Call the current or a monkeypatched ``plan_with_santa`` safely."""
     kwargs: dict[str, Any] = {}
@@ -1154,7 +1164,21 @@ def _call_plan_with_santa(
         kwargs["require_handoff"] = require_handoff
     if has_var_kw or "require_package_json" in names:
         kwargs["require_package_json"] = require_package_json
+    if operator_notes and (has_var_kw or "operator_notes" in names):
+        kwargs["operator_notes"] = operator_notes
     return plan_with_santa(task, repo_tree, elves_count, model, **kwargs)
+
+
+def _call_heal_with_santa(*, operator_notes: str = "", **kwargs: Any) -> BrainRunResult:
+    try:
+        parameters = inspect.signature(heal_with_santa).parameters.values()
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters)
+        names = {p.name for p in parameters}
+    except (TypeError, ValueError):
+        has_var_kw, names = False, set()
+    if operator_notes and (has_var_kw or "operator_notes" in names):
+        kwargs["operator_notes"] = operator_notes
+    return heal_with_santa(**kwargs)
 
 
 def _elf_specs(
@@ -1822,7 +1846,7 @@ def _integrate(
             ownership=_ownership_lines(plan),
         )
         post_chat(run.disk, run.job_id, "santa", f"Repair round {result.integration_heal_rounds}: {kind}")
-        brain = heal_with_santa(
+        brain = _call_heal_with_santa(
             prompt=prompt,
             mcp_config=cfg,
             model=run.settings.elves_santa_model,
@@ -1832,6 +1856,7 @@ def _integrate(
             timeout_seconds=600,
             cancel_event=run.cancel,
             effort=getattr(run.settings, "elves_santa_effort", None),
+            operator_notes=_safe_operator_notes(run.disk, run.job_id),
         )
         if not brain.ok:
             raise OrchestratorError(f"Santa's repair round {result.integration_heal_rounds} failed: {brain.error}")
@@ -2148,7 +2173,7 @@ def _run_qa_loop(
                 test_cmd=plan.integration.test,
                 ownership=_ownership_lines(plan),
             )
-            repair = heal_with_santa(
+            repair = _call_heal_with_santa(
                 prompt=prompt,
                 mcp_config=cfg,
                 model=run.settings.elves_santa_model,
@@ -2158,6 +2183,7 @@ def _run_qa_loop(
                 timeout_seconds=600,
                 cancel_event=run.cancel,
                 effort=getattr(run.settings, "elves_santa_effort", None),
+                operator_notes=_safe_operator_notes(run.disk, run.job_id),
             )
             if not repair.ok:
                 print_warning(console, f"QA repair failed: {repair.error}")
@@ -2491,6 +2517,7 @@ def run_job(
                         on_attempt=record_attempt,
                         require_handoff=True,
                         require_package_json=(False if repo_url else True),
+                        operator_notes=_safe_operator_notes(disk, job_id),
                     )
             finally:
                 stop_heartbeat()

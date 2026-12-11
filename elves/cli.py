@@ -499,6 +499,28 @@ def receipts(
 
 
 @app.command()
+def say(
+    job: str = typer.Argument(..., help="Running job id."),
+    message: str = typer.Argument(..., help="Message for the elves (@elf-N, @santa, @all)."),
+    env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
+) -> None:
+    """Send a high-priority operator message into a running job's shared chat."""
+    from .archil_client import open_workshop_disk
+    from .say import post_human_message
+
+    try:
+        disk = open_workshop_disk(_checked_settings(env_file))
+        posted = post_human_message(disk, job, message)
+    except (ConfigError, ValueError) as exc:
+        _fail_friendly(exc)
+        return
+    except Exception as exc:
+        _fail_friendly(exc, "Could not send message")
+        return
+    console.print(safe_text(f"Posted to {job} as {posted.agent} at {posted.ts_ms}."), soft_wrap=True)
+
+
+@app.command()
 def pull(
     job: str = typer.Argument(..., help="Job id."),
     dest: Optional[Path] = typer.Argument(None, help="Destination directory (default: ./<job-id>)."),

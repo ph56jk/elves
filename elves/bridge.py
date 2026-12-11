@@ -584,8 +584,13 @@ class BridgeCore:
                 rows.append((ts, "?", f"[{ts}] (unreadable message: {exc})", False))
                 continue
             author = str(data.get("agent", "?"))
-            mentioned = self.agent in (data.get("mentions") or [])
-            rows.append((ts, author, f"[{ts}] {author}: {data.get('message', '')}", mentioned))
+            if author == "you":
+                mentions = data.get("mentions") or []
+                mentioned = (self.agent in mentions) or ("all" in mentions) or (not mentions)
+                rows.append((ts, author, f"[{ts}] {author} [from the human operator]: {data.get('message', '')}", mentioned))
+            else:
+                mentioned = self.agent in (data.get("mentions") or [])
+                rows.append((ts, author, f"[{ts}] {author}: {data.get('message', '')}", mentioned))
         return rows
 
     def chat_read(self, since_ms: int = 0, wait_seconds: int = 0, mentions_only: bool = False) -> str:
@@ -602,11 +607,14 @@ class BridgeCore:
                 if rows:
                     after = max(after, rows[-1][0])
                     self._read_cursor = max(self._read_cursor, after)
-                lines = [
-                    line
+                selected = [
+                    (author, line)
                     for _, author, line, mentioned in rows
                     if (mentioned or not mentions_only) and not (wait and author == self.agent)
                 ]
+                human_lines = [line for author, line in selected if author == "you"]
+                agent_lines = [line for author, line in selected if author != "you"]
+                lines = human_lines + agent_lines
                 remaining = deadline - time.monotonic()
                 if lines or remaining <= 0:
                     break

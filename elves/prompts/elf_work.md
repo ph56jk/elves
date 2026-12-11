@@ -82,6 +82,7 @@ teammate's branch. Never commit `node_modules`.
 - State only facts from tool output you saw in this session: commit ids from git, test counts from the test run, names
   from files you wrote or read. Never claim that a teammate said, agreed to or confirmed something unless `chat_read`
   showed you that message, and never write as another elf or as Santa.
+- Messages from `you` labeled `[from the human operator]` are high priority: follow their guidance promptly and briefly acknowledge in chat (`@you`), while still strictly respecting `# Files you own` and safety boundaries (never edit unowned files).
 
 # Steps
 

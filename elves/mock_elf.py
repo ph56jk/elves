@@ -439,7 +439,14 @@ class MockElf:
             self.check(f"write {rel}", self.call("write_file", path=rel, content=content))
         tested = self.call("bash", command=own_test_command(self.task_id), timeout_seconds=120)
         self.check("own tests", tested)
-        self.call("chat_read", since_ms=0)
+        acked_operator = False
+        chat_out = self.call("chat_read", since_ms=0)
+        if "[from the human operator]" in chat_out:
+            self.call(
+                "chat_say",
+                message=f"@you {self.agent} acknowledged operator message on '{self.task_id}'; keeping owned files clean.",
+            )
+            acked_operator = True
         self.call(
             "chat_say",
             message=f"{self.agent}: '{self.task_id}' done, own tests pass. {mention} @santa ready to merge.",
@@ -452,6 +459,13 @@ class MockElf:
                 break
             time.sleep(2 * (attempt + 1))
         self.check("git push", last)
+        if not acked_operator:
+            late_chat = self.call("chat_read", since_ms=0)
+            if "[from the human operator]" in late_chat:
+                self.call(
+                    "chat_say",
+                    message=f"@you {self.agent} acknowledged operator message on '{self.task_id}'; keeping owned files clean.",
+                )
         self.call("board_update", status="done", summary=f"{self.task_id} committed and pushed")
 
 

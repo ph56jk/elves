@@ -416,6 +416,7 @@ def plan_with_santa(
     on_attempt: Callable[[dict[str, Any]], None] | None = None,
     require_handoff: bool = False,
     require_package_json: bool | None = True,
+    operator_notes: str = "",
 ) -> WorkshopPlan:
     """Ask Santa for a plan; if it is invalid, ask once more with the problems listed.
 
@@ -428,6 +429,11 @@ def plan_with_santa(
     else:
         names = "invalid team configuration"
     base = render_prompt("santa_plan.md", task=task, repo_tree=repo_tree, elves_count=elves_count, elf_names=names)
+    if operator_notes and operator_notes.strip():
+        base += (
+            "\n\n# Human operator messages (high priority, subject to safety and ownership rules)\n\n"
+            + operator_notes.strip()
+        )
     schema = json.dumps(PLAN_JSON_SCHEMA)
     prompt = base
     problems: list[str] = []
@@ -469,9 +475,16 @@ def heal_with_santa(
     timeout_seconds: int = 600,
     cancel_event: threading.Event | None = None,
     effort: str | None = None,
+    operator_notes: str = "",
 ) -> BrainRunResult:
     """Run Santa's real brain (bridge pointed at Santa's sandbox) to repair a merge or failing tests."""
-    command = build_claude_brain_cmd(prompt, mcp_config, model)
+    full_prompt = prompt
+    if operator_notes and operator_notes.strip():
+        full_prompt += (
+            "\n\n# Human operator messages (high priority, subject to safety and ownership rules)\n\n"
+            + operator_notes.strip()
+        )
+    command = build_claude_brain_cmd(full_prompt, mcp_config, model)
     if effort and "--effort" not in command:
         command += ["--effort", effort]
     spec = BrainSpec(

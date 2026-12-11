@@ -400,6 +400,8 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
     # ------------------------------------------------------------------------- Chat claims
     for idx, msg in enumerate(data.chat):
         agent = msg.agent.strip()
+        if agent == "you":
+            continue
         text = msg.message or ""
         stripped = text.lstrip()
         if agent == "santa" and (stripped.startswith("Plan ready:") or stripped.startswith("Forked myself into")):

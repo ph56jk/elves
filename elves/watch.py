@@ -319,7 +319,7 @@ class WatchView:
 
     def _rows(self) -> list[_Row]:
         by_agent = {entry.agent: entry for entry in self.board}
-        agents = sort_agents(set(by_agent) | {agent for agent in self.logs if agent not in by_agent})
+        agents = sort_agents((set(by_agent) | {agent for agent in self.logs if agent not in by_agent}) - {"you"})
         return [_Row(agent, by_agent.get(agent)) for agent in agents]
 
     # -- header -------------------------------------------------------------------------------------------------
@@ -590,8 +590,15 @@ class WatchView:
             stamp = safe_time_hms(msg.ts_ms, self.tz)
             line = Text(no_wrap=True, overflow="ellipsis")
             line.append(f"{stamp} ", style=MUTED_STYLE)
-            line.append(f"{msg.agent}: ", style=self.color(msg.agent))
-            line.append_text(highlight_mentions(" | ".join(part for part in msg.message.splitlines() if part.strip()), self.color))
+            if msg.agent == "you":
+                line.append("YOU [operator]: ", style="bold cyan")
+                body = " | ".join(part for part in msg.message.splitlines() if part.strip())
+                line.append(body, style="bold")
+            else:
+                line.append(f"{msg.agent}: ", style=self.color(msg.agent))
+                line.append_text(
+                    highlight_mentions(" | ".join(part for part in msg.message.splitlines() if part.strip()), self.color)
+                )
             feed.append(line)
         if not self.chat:
             feed.append(Text("no messages yet", style=MUTED_STYLE))

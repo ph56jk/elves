@@ -71,6 +71,8 @@ def _fenced_block(text: str) -> str:
 
 
 def _agent_label(agent: str, brains: dict[str, str]) -> str:
+    if agent == "you":
+        return "you (human operator)"
     brain = brains.get(agent)
     return f"{agent} [{brain}]" if brain else agent
 
@@ -99,7 +101,7 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
     counts_text = format_test_counts(summary.get("test_counts"))
     if counts_text:
         tests_text = f"{tests_text} ({counts_text})"
-    elves = len([a for a in agents if a not in {"santa", "qa-elf"}])
+    elves = len([a for a in agents if a not in {"santa", "qa-elf", "you"}])
     duration = safe_float(summary.get("duration_seconds"))
     if duration is None and meta:
         duration = safe_float(meta.duration_seconds)

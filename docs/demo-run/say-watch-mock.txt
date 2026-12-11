@@ -1,0 +1,24 @@
+# Mock-elves live Archil run capture (`elves say` + `elves watch --once`; zero Claude calls)
+# Job ID: 20261211-1037Z-live-elves-say-mock-demo
+
+Elves workshop › Job 20261211-1037Z-live-elves-say-mock-demo ───────────────────
+Task:   Live elves say mock demo                                                
+Status: working   mode=mock  elves=2   elapsed=33s                              
+Phase:  ✓ init › ✓ plan › ✓ spawn › ● work › integrate › showtime               
+Tasks:  wave 1 · 0/2 done · 2 running                                           
+DAG:    ●●   1 level                                                            
+Cost:   ~$0.003 estimate · 3 sandboxes · 1.1 sandbox-min (3 still running)      
+Live:   https://8080-agrgjlmffv2tjjn7buhcc3buji.prod-aws-us-east-1-green.archil.
+        app/live.html                                                           
+
+Agent            Sandbox         Status      Now                             Ago
+────────────────────────────────────────────────────────────────────────────────
+santa            01a264ad…344a   ● working   writing CONTRACT.md             19s
+elf-1 [claude]   01a264ad…6fb6   ● working   reading CONTRACT.md              3s
+elf-2 [claude]   01a264ad…78ac   ● working   writing public/index.html (r…    3s
+Chat ───────────────────────────────────────────────────────────────────────────
+17:37:05 YOU [operator]: @all keep greeting festive and confirm
+17:37:17 santa: Plan ready: @elf-1 takes 'HTTP API and server'; @elf-2 takes 'F…
+17:37:25 santa: Forked myself into @elf-1 @elf-2 in 6.9s
+17:37:29 elf-2: elf-2: starting 'ui'. @elf-1 I follow CONTRACT.md.
+17:37:29 elf-1: elf-1: starting 'api'. @elf-2 I follow CONTRACT.md.

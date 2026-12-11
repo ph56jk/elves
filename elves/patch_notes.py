@@ -109,7 +109,7 @@ def render_patch_notes(data: ReportData) -> str:
             | set(commits_by_agent)
             | set(touched_by_agent)
         )
-        - {"santa", "qa-elf"},
+        - {"santa", "qa-elf", "you"},
         key=agent_sort_key,
     )
 

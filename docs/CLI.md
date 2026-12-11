@@ -176,6 +176,14 @@ Extracts testable claims from the job's `chat/` and `board/` records (commit SHA
 | `--json` | off | Print the structured claim-verification report as JSON. |
 | `--env-file PATH` | `.env` | The `.env` file. |
 
+## `elves say JOB MESSAGE`
+
+Posts a high-priority message from the human operator (`you`) into an active job's shared chat on disk. Supports `@elf-N`, `@santa`, and `@all`, caps length at 1,000 characters, strips terminal control sequences, and redacts matched secrets. Refuses non-running jobs (`done`, `failed`, `cancelled`) and missing jobs. Bridge `chat_read` surfaces human messages first with `[from the human operator]`, Santa receives them during planning/repair, and `watch`, `replay`, the live dashboard, and `report` highlight them prominently. Exercised offline and on Archil with mock elves (`20261211-1037Z-live-elves-say-mock-demo`, both mock elves posted `@you ... acknowledged`); not yet verified live with Claude Code.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--env-file PATH` | `.env` | The `.env` file. |
+
 ## `elves cleanup`
 
 Stops and deletes sandboxes labelled `app=elves` in the configured region.
