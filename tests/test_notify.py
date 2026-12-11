@@ -145,6 +145,7 @@ def test_send_notification_ntfy_mock_transport_and_errors():
         duration_seconds=45.0,
         app_url="https://app.example.invalid",
         report_url="https://report.example.invalid",
+        bundle_key="jobs/job-ntfy/export/repo.bundle",
     )
     send_notification(
         parse_notify_target("ntfy:elves-room-1"),
@@ -158,6 +159,8 @@ def test_send_notification_ntfy_mock_transport_and_errors():
     assert req.headers["Priority"] == "default"
     assert req.headers["Tags"] == "white_check_mark"
     assert req.headers["Click"] == "https://report.example.invalid"
+    text = req.content.decode("utf-8")
+    assert "Pull: uv run elves pull job-ntfy" in text
     text = req.content.decode("utf-8")
     assert "App: https://app.example.invalid" in text
     assert "10 passed, 0 failed, 0 skipped" in text

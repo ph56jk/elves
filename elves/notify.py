@@ -164,6 +164,9 @@ def format_notification(result: RunResult) -> tuple[str, str]:
     if report_url:
         lines.append(f"Report: {report_url}")
 
+    if getattr(result, "bundle_key", None) and job_id:
+        lines.append(f"Pull: uv run elves pull {job_id}")
+
     error = getattr(result, "error", None)
     if status != "done" and error:
         err_line = _sanitize_single_line(str(error), _MAX_ERROR_CHARS)
