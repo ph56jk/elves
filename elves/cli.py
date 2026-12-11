@@ -218,6 +218,11 @@ def run(
     no_keep_awake: bool = typer.Option(
         False, "--no-keep-awake", help="Do not inhibit laptop sleep while waiting on the run."
     ),
+    notify: Optional[str] = typer.Option(
+        None,
+        "--notify",
+        help="Send a completion alert to 'ntfy:<topic>' or 'telegram' (off by default).",
+    ),
 ) -> None:
     """Hand a task to Santa and a team of elves."""
     from . import preflight
@@ -252,9 +257,21 @@ def run(
         _fail(str(exc), soft_wrap=True)
         return
 
+    from . import notify as notify_mod
+
+    notify_target = None
+    if notify is not None:
+        try:
+            notify_target = notify_mod.parse_notify_target(notify)
+        except ValueError as exc:
+            _fail(str(exc), soft_wrap=True)
+            return
+
     try:
         from .keep_awake import keep_awake
 
+        if notify_target is not None and notify_target.kind == "telegram":
+            notify_mod.resolve_telegram_credentials(env_file=env_file)
         settings = load_settings(env_file)
         preflight.check_run(settings, env_file, mock=mock)
         with keep_awake(
@@ -287,6 +304,21 @@ def run(
     from .run_summary import print_run_summary
 
     print_run_summary(console, result, show_qr=_interactive())
+    if notify_target is not None:
+        from .archil_client import redact_secrets
+
+        try:
+            notify_mod.send_notification(notify_target, result, env_file=env_file)
+        except Exception as exc:
+            err.print(
+                safe_text(
+                    f"Warning: could not send {notify_target.display} notification ({redact_secrets(str(exc))}).",
+                    style="yellow",
+                ),
+                soft_wrap=True,
+            )
+        else:
+            console.print(safe_text(f"Sent completion alert via {notify_target.display}.", style="dim"))
     if result.status != "done":
         raise typer.Exit(1)
 

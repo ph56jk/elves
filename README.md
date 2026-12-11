@@ -195,7 +195,7 @@ Elves protects the laptop from agent execution; it is not a multi-user authoriza
 
 ### Complete CLI options
 
-- **`elves run [TASK]`:** `--task-file PATH`, `--issue URL`, `--elves <auto|1-19>`, `--team SPEC` (e.g. `claude:3,codex:3`), `--santa BRAIN` (hidden; default `claude`), `--allow-contained`, `--no-qa`, `--repo URL`, `--mock`, `--keep-alive MINUTES` (default `30`), `--timeout SECONDS` (default `1200`), `--no-keep-awake`, `--env-file PATH`.
+- **`elves run [TASK]`:** `--task-file PATH`, `--issue URL`, `--elves <auto|1-19>`, `--team SPEC` (e.g. `claude:3,codex:3`), `--santa BRAIN` (hidden; default `claude`), `--allow-contained`, `--no-qa`, `--repo URL`, `--mock`, `--keep-alive MINUTES` (default `30`), `--timeout SECONDS` (default `1200`), `--no-keep-awake`, `--notify TARGET`, `--env-file PATH`.
 - **`elves watch JOB`:** `--interval SECONDS` (default `1.5`), `--once`, `--until-done`, `--replay`, `--speed MULTIPLIER` (default `20.0`), `--env-file PATH`.
 - **`elves report JOB`:** `--markdown`, `--env-file PATH`.
 - **`elves cleanup`:** `--job JOB`, `--yes` (`-y`), `--env-file PATH`.
@@ -262,6 +262,7 @@ Example `elves run` summary output (from live Run `#8`; interactive terminals al
 - Only `claude` and `codex` are enabled as brains; `devin`, `pi`, `agy`, `opencode`, and `hermes` remain disabled.
 - Santa has at most two integration repair rounds (`MAX_HEAL_ROUNDS = 2`); unresolved conflicts or failing tests fail the job.
 - Secret redaction is regex-based; cleanup is best-effort with Archil TTLs as backstop; exposed app URLs and 7-day report share links are temporary bearer URLs.
+- Opt-in `--notify` alerts (`ntfy:<topic>` or `telegram`) are off by default; `ntfy.sh` topics are public (choose a long random topic name) and alerts include bearer app/report URLs. Keep-awake (`elves/keep_awake.py`) and `--notify` (`elves/notify.py`) are verified offline with fakes/mock transports, not yet run live with Claude.
 
 ### Development
 

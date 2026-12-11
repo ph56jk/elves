@@ -90,8 +90,11 @@ _SECRET_PREFIXES = (
     "QWEN_",
     "XIAOMI_",
     "CLOUDFLARE_",
+    "ELVES_TELEGRAM_",
+    "TELEGRAM_",
+    "ELVES_NTFY_",
 )
-_SECRET_FRAGMENTS = ("API_KEY", "AUTH_TOKEN", "ACCESS_TOKEN", "SECRET", "PASSWORD")
+_SECRET_FRAGMENTS = ("API_KEY", "AUTH_TOKEN", "ACCESS_TOKEN", "BOT_TOKEN", "SECRET", "PASSWORD")
 
 
 def resolve_cli_binary(name: str) -> str:
