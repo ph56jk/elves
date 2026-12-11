@@ -20,7 +20,7 @@ def _to_ms(h: str, m: str, s: str, ms: str) -> int:
     return ((int(h) * 60 + int(m)) * 60 + int(s)) * 1000 + int(ms)
 
 
-def test_subtitles_srt_is_sequential_non_overlapping_and_two_and_a_half_to_three_minutes() -> None:
+def test_subtitles_srt_is_sequential_non_overlapping_and_thirty_second_spot() -> None:
     text = (VIDEO_DIR / "subtitles.srt").read_text(encoding="utf-8").strip()
     blocks = [block.strip() for block in re.split(r"\r?\n\r?\n+", text) if block.strip()]
     assert len(blocks) >= 5
@@ -38,7 +38,7 @@ def test_subtitles_srt_is_sequential_non_overlapping_and_two_and_a_half_to_three
         assert end_ms > start_ms, f"cue {expected_idx} has zero/negative duration"
         prev_end = end_ms
 
-    assert 150_000 <= prev_end <= 180_000
+    assert 25_000 <= prev_end <= 32_000
 
 
 def test_thumbnail_svg_is_valid_1280x720_and_self_contained() -> None:

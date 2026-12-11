@@ -1,47 +1,27 @@
 1
-00:00:00,000 --> 00:00:06,000
-One command. A team of Claude and Codex elves. Every line of their code runs in Archil sandboxes.
+00:00:00,200 --> 00:00:03,800
+One command forks Santa into parallel AI elves in 8.8s.
 
 2
-00:00:06,000 --> 00:00:18,000
-Run #8 ran before Codex was upgraded to isolated; today elves doctor verifies zero local tools for both.
+00:00:04,200 --> 00:00:07,800
+Nine MCP tools. Zero local tools. Your laptop stays untouched.
 
 3
-00:00:18,000 --> 00:00:31,000
-Replay of real run #8 at 20x speed: Santa plans CONTRACT.md in 33 seconds, then forks into three elf boxes in 8.8 seconds.
+00:00:08,200 --> 00:00:13,800
+Replay #8: Claude + Codex code in parallel with live @mentions.
 
 4
-00:00:31,000 --> 00:00:45,000
-Two Claude elves and one Codex elf build in parallel in wave one, sharing git branches and @mention chat on one disk.
+00:00:14,200 --> 00:00:17,800
+Zero merge conflicts. Full swimlane report. Scales to 6 elves.
 
 5
-00:00:45,000 --> 00:00:58,000
-Santa merges with zero conflicts. 30 node:test checks pass, followed by 65 live QA checks on the public app URL.
+00:00:18,200 --> 00:00:21,800
+Live Archil HTTPS app, instant QR preview, 201 OK, safe git pull.
 
 6
-00:00:58,000 --> 00:01:24,000
-Every run publishes a 7-day HTML report on Archil: summary cards, timeline swimlane, ownership guard, git merge graph, and QA.
+00:00:22,200 --> 00:00:25,800
+10/10 runs done. 51/51 HTTP checks. Up to 3.04× faster.
 
 7
-00:01:24,000 --> 00:01:42,000
-Scaled to six mixed elves in real run #10: eight packages, 22 commits, 51 tests, and 24 HTTP checks passed for $0.31.
-
-8
-00:01:42,000 --> 00:01:56,000
-Now watch a live Archil run using mock elves (no LLM): Santa forks three sandboxes in 6.9s and exposes an HTTPS app plus QR.
-
-9
-00:01:56,000 --> 00:02:10,000
-Adding wishes against the live Archil endpoint returns 201 OK. elves pull exports code safely with git hooks off, then cleans up.
-
-10
-00:02:10,000 --> 00:02:23,000
-Security model: Claude and Codex are both isolated, acting only through nine MCP tools on a job-scoped /workshop mount.
-
-11
-00:02:23,000 --> 00:02:36,000
-10 of 10 real runs done with zero conflicts; the latest three passed 51 of 51 HTTP acceptance checks, at about five cents per 3-elf demo.
-
-12
-00:02:36,000 --> 00:02:48,000
-Elves: brains on your laptop, hands in Archil sandboxes. Try github.com/ph56jk/elves · @archildata #ArchilHolidayHack
+00:00:26,200 --> 00:00:29,600
+Elves — brains on your laptop, hands in Archil sandboxes.
