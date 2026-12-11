@@ -82,6 +82,7 @@ class PullResult:
     branches: list[str]
     graph: str
     warnings: list[str] = field(default_factory=list)
+    patch_notes_path: Path | None = None
 
 
 def validate_job_id(job_id: str) -> str:
@@ -313,6 +314,20 @@ def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
         branches_raw = git.output(target, "branch", "-a", "--format=%(refname:short)")
         branches = [line.strip() for line in branches_raw.splitlines() if line.strip()]
         graph = git.output(target, "log", "--graph", "--oneline", "--decorate", "--all", "-n", "25")
+
+    patch_notes_path: Path | None = None
+    try:
+        from .patch_notes import PATCH_NOTES_FILENAME, read_patch_notes
+
+        notes_text = read_patch_notes(disk, job_id)
+    except Exception:
+        notes_text = None
+    if notes_text:
+        candidate = target / PATCH_NOTES_FILENAME
+        if not candidate.exists():
+            candidate.write_text(notes_text, encoding="utf-8")
+            patch_notes_path = candidate
+
     return PullResult(
         job_id=job_id,
         dest=target,
@@ -321,4 +336,5 @@ def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
         branches=branches,
         graph=graph,
         warnings=warnings,
+        patch_notes_path=patch_notes_path,
     )

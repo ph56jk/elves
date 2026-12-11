@@ -144,7 +144,7 @@ Imports the finished repository from the shared disk git bundle (`jobs/<job>/exp
 
 | Option | Default | Meaning |
 |---|---|---|
-| `DEST` | `./<job>` | Local destination directory (must not already contain files). |
+| `DEST` | `./<job>` | Local destination directory (must not already contain files). If `result/PATCH_NOTES.md` exists on the disk and is not already in the repo, `elves pull` writes it to `DEST/PATCH_NOTES.md` and prints its path. |
 | `--env-file PATH` | `.env` | The `.env` file. |
 
 ## `elves doctor`
@@ -160,7 +160,7 @@ Verifies brain isolation, auth safety, and sandbox bridge readiness (`claude`, `
 
 ## `elves report JOB`
 
-Rebuilds `jobs/<job>/result/report.html` from the disk, uploads it and prints a fresh seven-day share link. Older links stay valid until they expire.
+Rebuilds `jobs/<job>/result/report.html` (and `jobs/<job>/result/PATCH_NOTES.md`) from the disk, uploads them and prints a fresh seven-day share link. Older links stay valid until they expire.
 
 | Option | Default | Meaning |
 |---|---|---|

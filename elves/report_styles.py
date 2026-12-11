@@ -534,6 +534,20 @@ pre {
 
 pre code { padding: 0; background: transparent; border: 0; }
 
+.patch-notes-box {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-soft);
+  padding: 0.75rem 0.95rem;
+}
+
+pre.patch-notes {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
 footer {
   margin-top: 3rem;
   padding-top: 1rem;

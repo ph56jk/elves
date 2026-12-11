@@ -845,6 +845,22 @@ def render_report_html(
             )
         out.append("</table></div>")
 
+    raw_commits_section = summary.get("commits_by_agent")
+    has_patch_notes = bool(
+        (isinstance(raw_commits_section, dict) and any(raw_commits_section.values()))
+        or ownership_rows
+        or data.board
+        or qa_rounds
+        or plan
+    )
+    if has_patch_notes:
+        from .patch_notes import render_patch_notes
+
+        out.append(
+            '<h2>Patch notes</h2><div class="patch-notes-box"><pre class="patch-notes">'
+            f"{_esc(render_patch_notes(data))}</pre></div>"
+        )
+
     out.append("<h2>Plan and contract</h2>")
     if plan:
         out.append(f"<p>{_esc(plan.summary)}</p><table><tr><th>Agent</th><th>Task</th><th>Owns</th></tr>")
@@ -878,7 +894,10 @@ def render_report_html(
 
 def publish_report(disk: Any, job_id: str) -> str:
     """Render the report from the disk, upload it, create a 7-day share link and remember it."""
+    from .patch_notes import write_patch_notes
+
     data = collect_report_data(disk, job_id)
+    write_patch_notes(disk, job_id, data)
     key = f"{job_prefix(job_id)}/result/report.html"
     disk.put_object(key, render_report_html(data), "text/html; charset=utf-8")
     url = disk.share(key, expires_in=SHARE_SECONDS).url
