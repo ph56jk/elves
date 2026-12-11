@@ -22,10 +22,10 @@ VIDEO_URL
 #ArchilHolidayHack
 ```
 
-### Post C: the live numbers (raw 203 · on X 232)
+### Post C: the live numbers (raw 211 · on X 240)
 
 ```text
-Live bench on @archildata: 10/10 runs done, 0 conflicts. Secret Santa (claude:2,codex:1) in 301s (~$0.05); 6-elf North Pole in 22 commits, 51/51 HTTP checks passed.
+Live bench on @archildata: 10/10 runs done, 0 conflicts. Secret Santa (claude:2,codex:1) in 301s (~$0.05); 6-elf North Pole: 22 commits, 51 tests, 24/24 HTTP checks passed.
 
 REPO_URL
 VIDEO_URL
