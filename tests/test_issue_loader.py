@@ -20,6 +20,7 @@ from elves.issue_loader import (
     IssueLoadError,
     fetch_github_issue,
     format_issue_as_task,
+    is_canonical_github_issue_url,
     parse_github_issue_url,
     repo_matches_issue,
     sanitize_issue_text,
@@ -239,3 +240,45 @@ def test_reports_render_canonical_issue_link_and_block_non_github_urls() -> None
     evil_html = render_report_html(evil_data)
     assert 'href="javascript:' not in evil_html
     assert "<code>javascript:alert(1)</code>" in evil_html
+
+
+def test_issue_url_validators_reject_unicode_digits_leading_zero_and_bad_names() -> None:
+    assert is_canonical_github_issue_url("https://github.com/archildata/elves/issues/42") is True
+    for bad in (
+        "https://github.com/-bad/repo/issues/1",
+        "https://github.com/org/../issues/1",
+        "https://github.com/org/./issues/1",
+        "https://github.com/org/repo/issues/007",
+        "https://github.com/org/repo/issues/1?x=1",
+        "https://github.com/org/repo/issues/1#frag",
+        "https://github.com/org/repo/issues/1/",
+        "https://github.com/org/repo/issues/\u0661",
+    ):
+        assert is_canonical_github_issue_url(bad) is False
+
+    for bad_parse in (
+        "https://github.com/org/repo/issues/\u00b2",
+        "https://github.com/org/repo/issues/\u0661",
+        "https://github.com/org/repo/issues/007",
+    ):
+        with pytest.raises(IssueLoadError, match="issue number"):
+            parse_github_issue_url(bad_parse)
+
+
+def test_fetch_github_issue_ignores_malformed_comment_json() -> None:
+    calls = 0
+
+    def fake_get(url: str, **kwargs: Any) -> _FakeResponse:
+        nonlocal calls
+        calls += 1
+        if url.endswith("/comments?per_page=" + str(MAX_COMMENTS)):
+            return _FakeResponse(status_code=200, payload=ValueError("invalid json"))
+        return _FakeResponse(
+            status_code=200,
+            payload={"title": "Main issue", "body": "Body text", "labels": [], "comments": 2},
+        )
+
+    loaded = fetch_github_issue("https://github.com/org/srv/issues/9", http_get=fake_get)
+    assert calls == 2
+    assert loaded.title == "Main issue"
+    assert loaded.comments == []

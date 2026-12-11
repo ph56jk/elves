@@ -10,6 +10,7 @@ import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -239,3 +240,32 @@ def test_pull_cleans_up_after_a_corrupt_bundle(tmp_path):
         pull_job(disk, "job-bad", dest=tmp_path / "out")
     assert not (tmp_path / "out").exists()
     assert os.listdir(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        ".\u200cgit/config",
+        "a/.g\u200dit/hooks/x",
+        ".\ufeffgit/config",
+        "a:b",
+        ".git::$INDEX_ALLOCATION/hooks/x",
+        "bad\x01name",
+    ],
+)
+def test_inspect_tree_blocks_zero_width_dotgit_ads_and_control_chars(bad_path: str) -> None:
+    problems, _, _ = inspect_tree([("100644", "0" * 40, bad_path)])
+    assert problems and "unsafe path" in problems[0]
+
+
+def test_pull_timeout_raises_clear_error_and_discards_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    disk = _disk_with("job-timeout", b"bundle-bytes")
+
+    def slow_git(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.TimeoutExpired(cmd=args[0], timeout=kwargs.get("timeout", 120))
+
+    monkeypatch.setattr("elves.pull.subprocess.run", slow_git)
+    dest = tmp_path / "out"
+    with pytest.raises(RuntimeError, match="timed out after"):
+        pull_job(disk, "job-timeout", dest=dest)
+    assert not dest.exists()

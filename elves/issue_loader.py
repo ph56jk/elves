@@ -22,7 +22,9 @@ MAX_LABEL_CHARS = 60
 
 _OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 _REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
-_GITHUB_ISSUE_CANONICAL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/issues/[1-9]\d*$")
+_GITHUB_ISSUE_CANONICAL_RE = re.compile(
+    r"^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9._-]{1,100})/issues/([1-9][0-9]*)$"
+)
 
 
 class IssueLoadError(ValueError):
@@ -61,7 +63,8 @@ class GitHubIssue:
 
 def is_canonical_github_issue_url(url: str) -> bool:
     """True only when ``url`` is an untokenized canonical ``https://github.com/owner/repo/issues/N`` URL."""
-    return bool(_GITHUB_ISSUE_CANONICAL_RE.fullmatch(url.strip()))
+    match = _GITHUB_ISSUE_CANONICAL_RE.fullmatch(url.strip())
+    return bool(match and match.group(2) not in {".", ".."})
 
 
 def parse_github_issue_url(url: str) -> tuple[str, str, int]:
@@ -90,7 +93,7 @@ def parse_github_issue_url(url: str) -> tuple[str, str, int]:
     owner, repo, num_str = parts[0], parts[1], parts[3]
     if not _OWNER_RE.fullmatch(owner) or not _REPO_RE.fullmatch(repo) or repo in {".", ".."}:
         raise IssueLoadError(f"Invalid GitHub repository owner/name in URL: {raw!r}.")
-    if not num_str.isdigit() or int(num_str) <= 0:
+    if not num_str.isascii() or not num_str.isdigit() or num_str.startswith("0"):
         raise IssueLoadError(f"Invalid GitHub issue number in URL: {raw!r}.")
     return owner, repo, int(num_str)
 
@@ -111,8 +114,9 @@ def sanitize_issue_text(text: str, *, max_chars: int) -> tuple[str, bool]:
 
 def _rate_limit_hint(headers: Any) -> str:
     raw_reset = headers.get("X-RateLimit-Reset") or headers.get("x-ratelimit-reset") if headers else None
-    if raw_reset and str(raw_reset).strip().isdigit():
-        ts = int(str(raw_reset).strip())
+    raw_str = str(raw_reset).strip() if raw_reset else ""
+    if raw_str.isascii() and raw_str.isdigit():
+        ts = int(raw_str)
         try:
             reset_utc = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
             return f" (resets around {reset_utc})"
@@ -207,7 +211,7 @@ def fetch_github_issue(
                         if c_body:
                             comments.append((author or "commenter", c_body))
                             truncated = truncated or c_trunc
-        except IssueLoadError:
+        except (IssueLoadError, ValueError):
             pass  # issue itself succeeded; skip comments if comment fetch hits rate limit or network flake
 
     return GitHubIssue(

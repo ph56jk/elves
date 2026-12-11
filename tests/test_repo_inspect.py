@@ -15,7 +15,7 @@ from elves.mock_elf import build_mock_plan
 from elves.models import JobMetadata, RunResult
 from elves.report import ReportData, render_report_html
 from elves.report_md import render_report_markdown
-from elves.repo_inspect import detect_repo_profile, format_repo_context, validate_repo_url
+from elves.repo_inspect import _normalize_repo_path, detect_repo_profile, format_repo_context, validate_repo_url
 from fakes import FakeResult, MemDisk, ScriptedClient, ScriptedSandbox
 
 
@@ -60,7 +60,21 @@ def _client_with_sandbox(sandbox_cls: type[ScriptedSandbox], state: dict[str, An
 # ----------------------------------------------------------------------------- validate_repo_url
 
 
-@pytest.mark.parametrize("bad", ["", "   ", "--upload-pack=evil", "-c foo=bar https://x", "https://a\nb", "https://a\x00b"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        "   ",
+        "--upload-pack=evil",
+        "-c foo=bar https://x",
+        "https://a\nb",
+        "https://a\x00b",
+        "https://github.com/org/repo.git --config",
+        "https://github.com/org/repo\t.git",
+        "ext::sh -c id",
+        "EXT::echo pwned",
+    ],
+)
 def test_validate_repo_url_rejects_empty_options_and_control_chars(bad: str) -> None:
     with pytest.raises(ValueError):
         validate_repo_url(bad)
@@ -273,3 +287,18 @@ def test_reports_render_escaped_repo_metadata_without_links() -> None:
     md_out = render_report_markdown(data)
     assert "## Repository" in md_out
     assert "master (shallow clone, 42 files)" in md_out
+
+
+def test_detect_repo_profile_and_context_preserve_dotfiles() -> None:
+    assert _normalize_repo_path("./.github/workflows/ci.yml") == ".github/workflows/ci.yml"
+    assert _normalize_repo_path(".env.example") == ".env.example"
+    assert _normalize_repo_path("/src/app.py") == "src/app.py"
+    profile = detect_repo_profile(
+        ["./.github/workflows/ci.yml", ".env.example", "./tests/test_app.py", "pyproject.toml"],
+        manifests={"pyproject.toml": "[tool.pytest.ini_options]\n"},
+        url="https://github.com/org/dotfiles-app.git",
+    )
+    assert profile.file_count == 4
+    assert profile.has_tests is True
+    rendered = format_repo_context(profile, "\n".join(["./.github/workflows/ci.yml", ".env.example"]))
+    assert "./.github/workflows/ci.yml" in rendered and ".env.example" in rendered

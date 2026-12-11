@@ -35,7 +35,7 @@ _TEST_FILE_RE = re.compile(
 
 
 def validate_repo_url(url: str) -> str:
-    """Validate and clean a ``--repo`` URL, blocking empty inputs, leading dashes, and control chars."""
+    """Validate and clean a ``--repo`` URL, blocking empty inputs, leading dashes, whitespace, ext::, and control chars."""
     cleaned = str(url).strip()
     if not cleaned:
         raise ValueError("--repo URL must not be empty.")
@@ -43,7 +43,18 @@ def validate_repo_url(url: str) -> str:
         raise ValueError("--repo URL must not start with '-' (refusing git option-like URL).")
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
         raise ValueError("--repo URL contains invalid control characters.")
+    if any(ch.isspace() for ch in cleaned):
+        raise ValueError("--repo URL must not contain whitespace.")
+    if cleaned.lower().startswith("ext::"):
+        raise ValueError("--repo URL must not use git ext:: remote helper transport.")
     return cleaned
+
+
+def _normalize_repo_path(path: str) -> str:
+    cleaned = path.strip()
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return cleaned.lstrip("/")
 
 
 @dataclass
@@ -152,7 +163,7 @@ def detect_repo_profile(
     size_kb: int = 0,
 ) -> RepoProfile:
     """Infer languages, package manager, commands, monorepo layout, and test presence from a checkout."""
-    normalized_files = [f.strip().lstrip("./") for f in files if f and f.strip()]
+    normalized_files = [norm for f in files if (norm := _normalize_repo_path(str(f or "")))]
     file_set = set(normalized_files)
     manifest_map = manifests or {}
     languages = _detect_languages(file_set, normalized_files)

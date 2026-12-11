@@ -39,6 +39,7 @@ EXPORT_DIR = BUNDLE_DIR
 
 _JOB_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 _MAX_SYMLINK_NOTES = 20
+GIT_TIMEOUT_SECONDS = 120.0
 
 # Command-line config wins over everything else git might read; the environment below already drops user and
 # system config, so these also hold on git versions that predate GIT_CONFIG_GLOBAL.
@@ -132,9 +133,10 @@ def _git_env(home: Path) -> dict[str, str]:
 
 
 class _Git:
-    def __init__(self, home: Path) -> None:
+    def __init__(self, home: Path, *, timeout: float = GIT_TIMEOUT_SECONDS) -> None:
         hooks = home / "no-hooks"
         hooks.mkdir()
+        self.timeout = timeout
         self.env = _git_env(home)
         self.config = [arg for item in (*_HARDENING, f"core.hooksPath={hooks}") for arg in ("-c", item)]
 
@@ -148,6 +150,7 @@ class _Git:
             errors="replace",
             env=self.env,
             stdin=subprocess.DEVNULL,
+            timeout=self.timeout,
             check=False,
         )
 
@@ -156,7 +159,10 @@ class _Git:
         return res.stdout.strip() if res.returncode == 0 else ""
 
     def must(self, repo: Path | None, *args: str, what: str) -> str:
-        res = self.run(*args, repo=repo)
+        try:
+            res = self.run(*args, repo=repo)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"{what} timed out after {int(self.timeout)}s") from exc
         if res.returncode != 0:
             detail = (res.stderr or res.stdout or "").strip()[-600:] or f"exit {res.returncode}"
             raise RuntimeError(f"{what} failed: {detail}")
@@ -165,7 +171,8 @@ class _Git:
 
 def _fold(path: str) -> str:
     """How a case-insensitive file system (NTFS, APFS, HFS+) sees ``path``."""
-    return "/".join(unicodedata.normalize("NFC", part).casefold().rstrip(" .") for part in path.split("/"))
+    stripped = "".join(ch for ch in path if unicodedata.category(ch) != "Cf")
+    return "/".join(unicodedata.normalize("NFC", part).casefold().rstrip(" .") for part in stripped.split("/"))
 
 
 def _tree_entries(git: _Git, repo: Path) -> list[tuple[str, str, str]]:
@@ -202,6 +209,8 @@ def inspect_tree(entries: list[tuple[str, str, str]]) -> tuple[list[str], list[s
             not path
             or path.startswith("/")
             or "\\" in path
+            or ":" in path
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in path)
             or any(part in ("", ".", "..") for part in parts)
             or any(part in (".git", "git~1") for part in folded_parts)
         ):
