@@ -123,7 +123,8 @@ def test_dag_tasks_reuse_two_sandboxes_and_run_three_waves(monkeypatch):
     assert result.elf_results["elf-1"]["brain"] == "claude"
     assert result.elf_results["elf-1"]["tool_calls"] == 4
     assert set(result.merged_branches) == {"elf-1/api", "elf-2/ui", "elf-1/docs"}
-    elf_one = client.created[1]
+    # Elf sandboxes are created in parallel, so find elf-1 by label rather than by creation order.
+    elf_one = next(box for box in client.created if box.kwargs.get("labels", {}).get("agent") == "elf-1")
     assert any("git checkout -q -f -B elf-1/api" in command for command in elf_one.commands)
 
 

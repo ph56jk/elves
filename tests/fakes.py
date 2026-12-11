@@ -76,10 +76,12 @@ class FakeSandbox:
     """Records commands; ``fail_on`` makes matching commands exit non-zero."""
 
     _counter = 0
+    _counter_lock = threading.Lock()  # elves create their sandboxes from parallel threads
 
     def __init__(self, fail_on: str | None = None) -> None:
-        FakeSandbox._counter += 1
-        self.id = f"sbx-{FakeSandbox._counter}"
+        with FakeSandbox._counter_lock:
+            FakeSandbox._counter += 1
+            self.id = f"sbx-{FakeSandbox._counter}"
         self.fail_on = fail_on
         self.commands: list[str] = []
         self.stopped = False
