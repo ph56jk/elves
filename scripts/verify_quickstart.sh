@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 failures=0
-subcommands=(init bridge cleanup run watch jobs report)
+subcommands=(init bridge cleanup run watch jobs report doctor ps pull bench disk hands)
 
 pass() {
     printf 'PASS: %s\n' "$1"

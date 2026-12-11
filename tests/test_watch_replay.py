@@ -25,7 +25,7 @@ from elves.models import (
     WorkshopPlan,
 )
 from elves.watch import load_replay_data, render_watch_view, replay_job, replay_time_bounds, snapshot_at
-from elves.workshop import append_log_event, job_prefix, post_chat, write_job_meta, write_plan, write_result, write_task
+from elves.workshop import append_log_event, job_prefix, write_job_meta, write_plan, write_result, write_task
 from fakes import MemDisk
 
 runner = CliRunner()
@@ -120,8 +120,6 @@ def _seed_finished_job(disk: MemDisk, job_id: str = "20261210-1611Z-demo") -> in
         json.dumps(BoardEntry(agent="elf-2", status="done", summary="pushed ui", updated_ms=t0 + 45_000).model_dump()),
         "application/json",
     )
-    # Keep unused post_chat import verified cleanly via separate usage or omit if unused:
-    assert post_chat is not None
     return t0
 
 
@@ -156,6 +154,13 @@ def test_snapshot_at_reconstructs_phases_in_flight_calls_and_replay_banner() -> 
     assert board_by_agent["elf-1"].summary == "writing server.js"
     assert board_by_agent["elf-2"].status == "queued"
 
+    # At +56s (before job end at +60s): finished elf sandboxes report ended_ms accurately while santa is still active
+    s_late = snapshot_at(data, t0 + 56_000, speed=20.0)
+    ended_by_agent = {u.agent: u.ended_ms for u in s_late["meta"].sandboxes}
+    assert ended_by_agent["elf-1"] == t0 + 55_000
+    assert ended_by_agent["elf-2"] == t0 + 55_000
+    assert ended_by_agent["santa"] is None
+
     # At end: done, app/report/result visible, 3 tool calls total
     s_end = snapshot_at(data, end_ms, speed=20.0)
     assert s_end["meta"].status == "done"
@@ -189,6 +194,14 @@ def test_replay_job_steps_to_end_without_real_sleep() -> None:
     assert len(sleeps) == 4
     assert final["meta"].status == "done"
     assert final["replay_banner"].startswith("Replay (100x speed")
+
+    single = replay_job(disk, "20261210-1611Z-demo", speed=20.0, interval=0.05, console=console, max_frames=1, sleep_fn=sleeps.append)
+    assert single["meta"].status == "done"
+
+    with pytest.raises(ValueError, match="speed"):
+        replay_job(disk, "20261210-1611Z-demo", speed=0, interval=0.1, sleep_fn=sleeps.append)
+    with pytest.raises(ValueError, match="interval"):
+        replay_job(disk, "20261210-1611Z-demo", speed=20.0, interval=-1, sleep_fn=sleeps.append)
 
 
 def test_cli_watch_replay_and_validation_errors(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

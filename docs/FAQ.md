@@ -50,12 +50,12 @@ Measured Archil compute estimates (`sandbox minutes * (vCPUs * $0.055/vCPU-h + G
 ## What was verified live vs offline?
 
 - **Verified live on Archil (`Dec 10, 2026`):** All **10/10** full runs (`Baseline` + `Phase 5 #1–#10`, including parallel cross-elf soft handoffs in `#8–#10`), live `sandbox.fork()` spike (`docs/ARCHIL_NOTES.md`), and live `elves doctor --brains codex --json` (`isolated`, `0` local tool calls, ChatGPT auth without calling Claude).
-- **Verified offline (in-memory & sandbox fakes, no live Claude calls after `#10`):** Hypothesis property/fuzz tests (`tests/test_fuzz_*.py`) and fixes for malformed summary/timestamps, `--repo` validation/shallow-clone/size-cap/stack inspection ([docs/EXISTING_REPOS.md](EXISTING_REPOS.md)), `elves run --issue` ([elves/issue_loader.py](../elves/issue_loader.py)), and Windows/macOS portability hardening ([docs/PLATFORMS.md](PLATFORMS.md)).
+- **Verified offline (in-memory & sandbox fakes, no live Claude calls after `#10`):** Hypothesis property/fuzz tests (`tests/test_fuzz_*.py`) and fixes for malformed summary/timestamps, `--repo` validation/shallow-clone/size-cap/stack inspection ([docs/EXISTING_REPOS.md](EXISTING_REPOS.md)), `elves run --issue` ([elves/issue_loader.py](../elves/issue_loader.py)), `elves watch --replay` ([elves/watch.py](../elves/watch.py)), `scripts/make_video.py`, and Windows/macOS portability hardening ([docs/PLATFORMS.md](PLATFORMS.md)).
 
 ## How can a judge reproduce Elves quickly?
 
 ```bash
-git clone REPO_URL_HERE elves && cd elves
+git clone https://github.com/ph56jk/elves && cd elves
 uv sync
 uv run pytest -q                                       # 100% offline suite + fuzz tests (no keys needed)
 uv run elves doctor --offline --json                   # offline CLI + env filtering check

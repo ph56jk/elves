@@ -947,7 +947,7 @@ def hands_command(
         settings = load_settings(env_file)
         result = run_hands(settings, options, env_file=env_file, interactive=_has_terminal(), out=out, err=err)
     except KeyboardInterrupt:
-        raise typer.Exit(EXIT_CANCELLED)
+        raise typer.Exit(EXIT_CANCELLED) from None
     except Exception as exc:
         _fail(err, exc)
         return

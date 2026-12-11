@@ -952,7 +952,7 @@ def snapshot_at(
         sandboxes = [
             usage.model_copy(
                 update={
-                    "ended_ms": usage.ended_ms if (usage.ended_ms is not None and usage.ended_ms <= clamped and at_end) else None,
+                    "ended_ms": usage.ended_ms if (usage.ended_ms is not None and usage.ended_ms <= clamped) else None,
                     "keep_alive_seconds": usage.keep_alive_seconds if at_end else 0,
                 }
             )
