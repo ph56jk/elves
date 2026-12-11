@@ -126,6 +126,9 @@ def bridge(
     cwd: str = typer.Option("/work", "--cwd", help="Working directory inside the sandbox."),
     env_file: Optional[Path] = typer.Option(None, "--env-file", help="Path of the .env file."),
     team: str = typer.Option("", "--team", help="Comma-separated agent names that @mentions may use."),
+    read_only: bool = typer.Option(
+        False, "--read-only", help="Expose only read-only review tools (no bash, write_file, or edit_file)."
+    ),
 ) -> None:
     """Run the MCP stdio bridge for one agent (started by Claude Code, not by hand)."""
     from .archil_client import create_client, open_workshop_disk
@@ -146,7 +149,7 @@ def bridge(
         return
     try:
         roster = [name for name in team.split(",") if name] or None
-        run_bridge_stdio(BridgeCore(box, disk, job_id=job, agent=agent, cwd=cwd, team=roster))
+        run_bridge_stdio(BridgeCore(box, disk, job_id=job, agent=agent, cwd=cwd, team=roster), read_only=read_only)
     except Exception as exc:
         _fail_friendly(exc)
 
@@ -223,6 +226,11 @@ def run(
         "--notify",
         help="Send a completion alert to 'ntfy:<topic>' or 'telegram' (off by default).",
     ),
+    review: bool = typer.Option(
+        False,
+        "--review",
+        help="Run a cross-brain read-only branch review before merging (off by default).",
+    ),
 ) -> None:
     """Hand a task to Santa and a team of elves."""
     from . import preflight
@@ -294,6 +302,7 @@ def run(
                 env_file=env_file.resolve(),
                 console=console,
                 source_issue=source_issue,
+                enable_review=review,
             )
     except (ConfigError, OrchestratorError) as exc:
         _fail_friendly(exc)

@@ -230,6 +230,7 @@ def bridge_args(
     env_file: str | None,
     *,
     team: list[str] | None = None,
+    read_only: bool = False,
 ) -> list[str]:
     """Arguments for the stdio MCP bridge exposed to every brain adapter."""
     args = ["bridge", "--job", job_id, "--agent", agent, "--sandbox", sandbox_id, "--cwd", sandbox_cwd]
@@ -237,6 +238,8 @@ def bridge_args(
         args += ["--env-file", env_file]
     if team:
         args += ["--team", ",".join(team)]
+    if read_only:
+        args.append("--read-only")
     return args
 
 
@@ -285,6 +288,7 @@ class BrainAdapter(ABC):
         model: str | None = None,
         effort: str | None = None,
         team: list[str] | None = None,
+        read_only: bool = False,
     ) -> BrainInvocation:
         """Create invocation-scoped configuration and return the exact command to run."""
 

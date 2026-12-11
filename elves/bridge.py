@@ -656,19 +656,28 @@ TOOL_NAMES = [
     "chat_read",
     "board_update",
 ]
+READ_ONLY_TOOL_NAMES = [
+    "read_file",
+    "list_files",
+    "grep",
+    "chat_say",
+    "chat_read",
+    "board_update",
+]
 
 
-def build_mcp_server(core: BridgeCore) -> Any:
-    """Register every tool on an MCP server named ``elves``."""
+def build_mcp_server(core: BridgeCore, *, read_only: bool = False) -> Any:
+    """Register every tool (or read-only review subset) on an MCP server named ``elves``."""
     from mcp.server.mcpserver import MCPServer
 
     server = MCPServer("elves")
-    for name in TOOL_NAMES:
+    names = READ_ONLY_TOOL_NAMES if read_only else TOOL_NAMES
+    for name in names:
         fn = getattr(core, name)
         server.add_tool(fn, name=name, description=(fn.__doc__ or "").strip())
     return server
 
 
-def run_bridge_stdio(core: BridgeCore) -> None:
+def run_bridge_stdio(core: BridgeCore, *, read_only: bool = False) -> None:
     configure_stderr_logging()
-    build_mcp_server(core).run(transport="stdio")
+    build_mcp_server(core, read_only=read_only).run(transport="stdio")

@@ -75,8 +75,9 @@ class ClaudeAdapter(BrainAdapter):
         model: str | None = None,
         effort: str | None = None,
         team: list[str] | None = None,
+        read_only: bool = False,
     ) -> BrainInvocation:
-        args = bridge_args(job_id, agent, sandbox_id, sandbox_cwd, env_file, team=team)
+        args = bridge_args(job_id, agent, sandbox_id, sandbox_cwd, env_file, team=team, read_only=read_only)
         workdir.mkdir(parents=True, exist_ok=True)
         mcp_path = workdir / f"mcp-{agent}.json"
         mcp_path.write_text(json.dumps(mcp_server_config(elves_bin, args)), encoding="utf-8")

@@ -356,6 +356,37 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
     if not any_activity:
         lines.extend(["no notable agent activity", ""])
 
+    raw_reviews = summary.get("reviews") or []
+    review_rows = [item for item in raw_reviews if isinstance(item, dict)] if isinstance(raw_reviews, list) else []
+    if review_rows:
+        lines.extend(["## Reviews", ""])
+        table_rows = []
+        for rev in review_rows:
+            findings_list = [f for f in (rev.get("findings") or []) if isinstance(f, dict)]
+            if findings_list:
+                findings_cell = "; ".join(
+                    f"[{f.get('severity', 'medium')}] {f.get('file', '-')}"
+                    + (f":{f['line']}" if f.get("line") else "")
+                    + f": {f.get('summary', '')}"
+                    for f in findings_list
+                )
+            elif rev.get("skipped_reason"):
+                findings_cell = str(rev["skipped_reason"])
+            else:
+                findings_cell = "none"
+            table_rows.append(
+                [
+                    _agent_label(str(rev.get("agent", "elf")), brains),
+                    f"{rev.get('reviewer', 'reviewer')} ({rev.get('reviewer_brain', '?')})",
+                    str(rev.get("branch", "")),
+                    str(rev.get("verdict", "skipped")),
+                    findings_cell,
+                    "yes" if rev.get("revised") else "no",
+                ]
+            )
+        lines.extend(_table(["Author", "Reviewer", "Branch", "Verdict", "Findings", "Revised"], table_rows))
+        lines.append("")
+
     if qa_rounds:
         lines.extend(["## QA findings & repairs", ""])
         qa_rows = []

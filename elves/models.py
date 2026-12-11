@@ -96,6 +96,7 @@ class JobMetadata(BaseModel):
     task_states: dict[str, str] = Field(default_factory=dict)  # task id -> pending|running|completed|failed|blocked
     repo_info: dict[str, Any] | None = None
     source_issue: dict[str, Any] | None = None
+    reviews: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class RunResult(BaseModel):
@@ -132,3 +133,4 @@ class RunResult(BaseModel):
     qa_rounds: list[dict[str, Any]] = Field(default_factory=list)  # one entry per QA elf round, as in summary.json
     repo_info: dict[str, Any] | None = None
     source_issue: dict[str, Any] | None = None
+    reviews: list[dict[str, Any]] = Field(default_factory=list)

@@ -140,12 +140,13 @@ class CodexAdapter(BrainAdapter):
         model: str | None = None,
         effort: str | None = None,
         team: list[str] | None = None,
+        read_only: bool = False,
     ) -> BrainInvocation:
         workdir.mkdir(parents=True, exist_ok=True)
         env = self.env_allowlist()
         empty_dir = Path(tempfile.mkdtemp(prefix=f"codex-empty-{agent}-", dir=workdir))
         cleanup_paths: list[Path] = [empty_dir]
-        args = bridge_args(job_id, agent, sandbox_id, sandbox_cwd, env_file, team=team)
+        args = bridge_args(job_id, agent, sandbox_id, sandbox_cwd, env_file, team=team, read_only=read_only)
         command = [
             resolve_cli_binary("codex"),
             "exec",

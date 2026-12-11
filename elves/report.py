@@ -901,6 +901,37 @@ def render_report_html(
             )
         out.append("</table></div>")
 
+    raw_reviews = summary.get("reviews") or []
+    review_rows = [item for item in raw_reviews if isinstance(item, dict)] if isinstance(raw_reviews, list) else []
+    if review_rows:
+        out.append("<h2>Reviews</h2><table><tr><th>Author</th><th>Reviewer</th><th>Branch</th><th>Verdict</th><th>Findings</th><th>Revised</th></tr>")
+        for rev in review_rows:
+            verdict_text = str(rev.get("verdict") or "skipped")
+            pill_cls = "done" if verdict_text == "approve" else "failed" if verdict_text == "request_changes" else "working"
+            findings_list = [f for f in (rev.get("findings") or []) if isinstance(f, dict)]
+            if findings_list:
+                findings_html = "<ul>" + "".join(
+                    f"<li><code>{_esc(f.get('severity', 'medium'))}</code> {_esc(f.get('file', '-'))}"
+                    + (f":{_esc(f['line'])}" if f.get("line") else "")
+                    + f" &mdash; {_esc(f.get('summary', ''))}</li>"
+                    for f in findings_list
+                ) + "</ul>"
+            elif rev.get("skipped_reason"):
+                findings_html = f'<span class="muted">{_esc(rev["skipped_reason"])}</span>'
+            else:
+                findings_html = '<span class="muted">none</span>'
+            reviewer_label = f"{rev.get('reviewer', 'reviewer')} [{rev.get('reviewer_brain', '?')}]"
+            revised_label = "yes" if rev.get("revised") else "no"
+            out.append(
+                f'<tr><td class="nowrap">{badge(str(rev.get("agent", "elf")))}</td>'
+                f'<td class="nowrap"><code>{_esc(reviewer_label)}</code></td>'
+                f'<td><code>{_esc(rev.get("branch", ""))}</code></td>'
+                f'<td><span class="pill {pill_cls}">{_esc(verdict_text)}</span></td>'
+                f"<td>{findings_html}</td>"
+                f'<td class="nowrap">{revised_label}</td></tr>'
+            )
+        out.append("</table>")
+
     raw_commits_section = summary.get("commits_by_agent")
     has_patch_notes = bool(
         (isinstance(raw_commits_section, dict) and any(raw_commits_section.values()))

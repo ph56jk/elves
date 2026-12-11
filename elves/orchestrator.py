@@ -48,6 +48,7 @@ from .brain_runner import (
     build_claude_brain_cmd,
     claude_login_method,
     clean_claude_env,
+    run_brain,
     run_brains_parallel,
     run_cancel_safe,
     write_mcp_config,
@@ -101,6 +102,14 @@ from .repo_inspect import (
 )
 from .report import publish_report
 from .report_visuals import agent_sort_key, format_test_counts, parse_test_counts
+from .review import (
+    DEFAULT_REVIEW_TIMEOUT_SECONDS,
+    ReviewParseError,
+    ReviewResult,
+    format_review_findings_prompt,
+    parse_review_output,
+    pick_reviewer,
+)
 from .run_progress import (
     heartbeat,
     print_detail,
@@ -1529,6 +1538,225 @@ def _publish_wave(run: _Run, meta: JobMetadata, queue: TaskQueue, wave: int) -> 
     return summary
 
 
+def _run_wave_reviews(
+    run: _Run,
+    plan: WorkshopPlan,
+    result: RunResult,
+    job_task: str,
+    wave_completed: list[tuple[str, str, str]],
+    task_by_id: dict[str, TaskSpec],
+    *,
+    agent_brains: dict[str, str],
+    available_brains: list[str],
+    brain_dir: str,
+    brain_timeout: int,
+    env_file: Path | None,
+    review_timeout: int = DEFAULT_REVIEW_TIMEOUT_SECONDS,
+    review_runner: Any = None,
+    revision_runner: Any = None,
+) -> None:
+    """Run opt-in cross-brain read-only branch reviews after a wave completes (best-effort, single revision max)."""
+    elves_bin = bridge_command() or str(Path(sys.executable).parent / "elves")
+    roster = _team_roster(plan)
+    env_path_str = str(env_file.resolve()) if env_file else None
+    stall_timeout = getattr(run.settings, "elves_stall_timeout_seconds", 300)
+
+    for slot, branch, task_id in wave_completed:
+        if run.cancel.is_set():
+            raise KeyboardInterrupt()
+        task_spec = task_by_id[task_id]
+        author_brain = agent_brains.get(slot, "claude")
+        reviewer_agent, reviewer_brain = pick_reviewer(slot, author_brain, agent_brains, available_brains)
+        started = time.monotonic()
+        entry: dict[str, Any] = {
+            "agent": slot,
+            "author_brain": author_brain,
+            "branch": branch,
+            "task_id": task_id,
+            "reviewer": reviewer_agent,
+            "reviewer_brain": reviewer_brain,
+            "verdict": "skipped",
+            "findings": [],
+            "revised": False,
+            "duration_s": 0.0,
+        }
+        try:
+            if review_runner is not None:
+                raw = review_runner(
+                    slot=slot,
+                    branch=branch,
+                    task=task_spec,
+                    author_brain=author_brain,
+                    reviewer=reviewer_agent,
+                    reviewer_brain=reviewer_brain,
+                    sandbox=run.elves[slot],
+                    disk=run.disk,
+                    cancel=run.cancel,
+                )
+                if run.cancel.is_set():
+                    raise KeyboardInterrupt()
+                if isinstance(raw, ReviewResult):
+                    review_res = raw
+                elif isinstance(raw, BrainRunResult):
+                    if raw.cancelled:
+                        raise KeyboardInterrupt()
+                    if not raw.ok:
+                        raise RuntimeError(raw.error or f"reviewer exited with code {raw.exit_code}")
+                    review_res = parse_review_output(raw.output)
+                else:
+                    review_res = parse_review_output(str(raw))
+            else:
+                adapter = _brain_adapter(reviewer_brain)
+                prompt = render_prompt(
+                    "elf_review.md",
+                    agent=reviewer_agent,
+                    author=slot,
+                    branch=branch,
+                    task_title=task_spec.title,
+                    job_task=job_task,
+                    contract=plan.contract,
+                    owned_files="\n".join(f"- {o}" for o in task_spec.owns) or "- (none)",
+                )
+                model = getattr(run.settings, "elves_model", None) if reviewer_brain == "claude" else None
+                invocation = adapter.prepare_invocation(
+                    prompt,
+                    workdir=Path(brain_dir),
+                    elves_bin=elves_bin,
+                    job_id=run.job_id,
+                    agent=reviewer_agent,
+                    sandbox_id=run.elves[slot].id,
+                    sandbox_cwd=WORK,
+                    env_file=env_path_str,
+                    model=model,
+                    effort=getattr(run.settings, "elves_elf_effort", None),
+                    team=roster,
+                    read_only=True,
+                )
+                spec = BrainSpec(
+                    agent=reviewer_agent,
+                    command=invocation.command,
+                    cwd=invocation.cwd,
+                    timeout_seconds=review_timeout,
+                    env=invocation.env,
+                    retry_on_zero_tools=False,
+                    brain_kind=reviewer_brain,
+                    stall_timeout_seconds=stall_timeout,
+                    parse_event=adapter.parse_event,
+                    detect_rate_limit=adapter.detect_rate_limit,
+                )
+                try:
+                    brain_res = run_brain(spec, run.disk, run.job_id, run.cancel)
+                finally:
+                    _cleanup_invocation_paths(list(invocation.cleanup_paths))
+                if brain_res.cancelled or run.cancel.is_set():
+                    raise KeyboardInterrupt()
+                if not brain_res.ok:
+                    raise RuntimeError(brain_res.error or f"reviewer exited with code {brain_res.exit_code}")
+                review_res = parse_review_output(brain_res.output)
+        except KeyboardInterrupt:
+            raise
+        except (ReviewParseError, Exception) as exc:
+            if run.cancel.is_set():
+                raise KeyboardInterrupt() from None
+            reason = redact_secrets(str(exc))[:200] or type(exc).__name__
+            entry["duration_s"] = round(time.monotonic() - started, 1)
+            entry["skipped_reason"] = reason
+            result.reviews.append(entry)
+            print_warning(run.console, f"Review skipped for {branch} ({reviewer_brain}): {reason}")
+            try:
+                post_chat(run.disk, run.job_id, "santa", f"Review skipped for {branch} ({reviewer_brain}): {reason}")
+            except Exception:
+                pass
+            continue
+
+        entry["verdict"] = review_res.verdict
+        entry["findings"] = [f.to_dict() for f in review_res.findings]
+        if review_res.verdict == "approve":
+            entry["duration_s"] = round(time.monotonic() - started, 1)
+            result.reviews.append(entry)
+            print_detail(run.console, f"review ({reviewer_brain}): approved {branch}", style=OK_STYLE)
+            post_chat(run.disk, run.job_id, "santa", f"Review ({reviewer_brain}) approved {branch}.")
+            continue
+
+        top_notes = "; ".join(f.summary for f in review_res.findings[:3]) or "requested changes"
+        print_detail(run.console, f"review ({reviewer_brain}): requested changes on {branch}", style=WARN_STYLE)
+        post_chat(
+            run.disk,
+            run.job_id,
+            "santa",
+            f"@{slot} review ({reviewer_brain}) requested changes on {branch}: {redact_secrets(top_notes)[:220]}",
+        )
+        try:
+            if revision_runner is not None:
+                rev_res = revision_runner(
+                    slot=slot,
+                    branch=branch,
+                    task=task_spec,
+                    findings=review_res.findings,
+                    sandbox=run.elves[slot],
+                    disk=run.disk,
+                    cancel=run.cancel,
+                )
+                if run.cancel.is_set():
+                    raise KeyboardInterrupt()
+                rev_ok = not isinstance(rev_res, BrainRunResult) or (rev_res.ok and not rev_res.cancelled)
+                if isinstance(rev_res, BrainRunResult) and rev_res.cancelled:
+                    raise KeyboardInterrupt()
+            else:
+                author_adapter = _brain_adapter(author_brain)
+                rev_prompt = format_review_findings_prompt(
+                    branch, reviewer_agent, reviewer_brain, review_res.findings, task_spec.owns
+                )
+                author_model = getattr(run.settings, "elves_model", None) if author_brain == "claude" else None
+                rev_inv = author_adapter.prepare_invocation(
+                    rev_prompt,
+                    workdir=Path(brain_dir),
+                    elves_bin=elves_bin,
+                    job_id=run.job_id,
+                    agent=slot,
+                    sandbox_id=run.elves[slot].id,
+                    sandbox_cwd=WORK,
+                    env_file=env_path_str,
+                    model=author_model,
+                    effort=getattr(run.settings, "elves_elf_effort", None),
+                    team=roster,
+                    read_only=False,
+                )
+                rev_spec = BrainSpec(
+                    agent=slot,
+                    command=rev_inv.command,
+                    cwd=rev_inv.cwd,
+                    timeout_seconds=brain_timeout,
+                    env=rev_inv.env,
+                    retry_on_zero_tools=(author_brain == "claude"),
+                    brain_kind=author_brain,
+                    stall_timeout_seconds=stall_timeout,
+                    parse_event=author_adapter.parse_event,
+                    detect_rate_limit=author_adapter.detect_rate_limit,
+                )
+                try:
+                    rev_brain = run_brain(rev_spec, run.disk, run.job_id, run.cancel)
+                finally:
+                    _cleanup_invocation_paths(list(rev_inv.cleanup_paths))
+                if rev_brain.cancelled or run.cancel.is_set():
+                    raise KeyboardInterrupt()
+                rev_ok = rev_brain.ok
+            entry["revised"] = bool(rev_ok)
+            if rev_ok:
+                try:
+                    _sh(run.santa, f"git fetch -q origin {shlex.quote(branch)}", cwd=WORK, timeout=60, what="review fetch")
+                except Exception:
+                    pass
+        except KeyboardInterrupt:
+            raise
+        except Exception as exc:
+            if run.cancel.is_set():
+                raise KeyboardInterrupt() from None
+            print_warning(run.console, f"Revision skipped for {branch}: {redact_secrets(str(exc))[:160]}")
+        entry["duration_s"] = round(time.monotonic() - started, 1)
+        result.reviews.append(entry)
+
+
 def _execute_task_waves(
     run: _Run,
     plan: WorkshopPlan,
@@ -1545,6 +1773,10 @@ def _execute_task_waves(
     env_file: Path | None,
     contained_dir_checks: list[dict[str, Any]] | None = None,
     soft_cross_elf: bool = True,
+    enable_review: bool = False,
+    review_timeout: int = DEFAULT_REVIEW_TIMEOUT_SECONDS,
+    review_runner: Any = None,
+    revision_runner: Any = None,
 ) -> tuple[list[tuple[str, str, str]], set[str]]:
     """Run the validated task DAG in dependency waves over a fixed pool of elf sandboxes."""
     try:
@@ -1764,6 +1996,23 @@ def _execute_task_waves(
             # Continue no further (and merge nothing more: the run fails, so a merge would only waste time
             # and could hide this error behind a merge error). Dependents are already blocked by the queue.
             raise OrchestratorError("elves failed: " + "; ".join(final_failures))
+        if enable_review and wave_completed:
+            _run_wave_reviews(
+                run,
+                plan,
+                result,
+                job_task,
+                wave_completed,
+                task_by_id,
+                agent_brains=agent_brains,
+                available_brains=available_brains,
+                brain_dir=brain_dir,
+                brain_timeout=brain_timeout,
+                env_file=env_file,
+                review_timeout=review_timeout,
+                review_runner=review_runner,
+                revision_runner=revision_runner,
+            )
         completed_ids = {task_id for _, _, task_id in wave_completed}
         feeds_pending = any(
             dependency in completed_ids
@@ -2259,6 +2508,10 @@ def run_job(
     live_interval: float = WRITE_INTERVAL_SECONDS,
     soft_cross_elf: bool = True,
     source_issue: dict[str, Any] | None = None,
+    enable_review: bool = False,
+    review_timeout: int = DEFAULT_REVIEW_TIMEOUT_SECONDS,
+    review_runner: Any = None,
+    revision_runner: Any = None,
 ) -> RunResult:
     console = console or Console()
     if repo_url is not None:
@@ -2384,6 +2637,7 @@ def run_job(
             "repo_info": result.repo_info,
             "source_issue": result.source_issue,
             "qa_rounds": qa_rounds_data,
+            **({"reviews": result.reviews} if result.reviews else {}),
             "cost_estimate": {
                 "usd": result.cost_usd,
                 "keep_alive_usd": result.keep_alive_cost_usd,
@@ -2676,6 +2930,10 @@ def run_job(
             env_file=child_env_file,
             contained_dir_checks=contained_dir_checks,
             soft_cross_elf=soft_cross_elf,
+            enable_review=enable_review,
+            review_timeout=review_timeout,
+            review_runner=review_runner,
+            revision_runner=revision_runner,
         )
         lap("work_s")
 

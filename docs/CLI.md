@@ -58,6 +58,7 @@ Hands a task to Santa and a team of elves. Pass exactly one task source: inline 
 | `--timeout SECONDS` | `1200` | Per-attempt timeout for each elf brain (elf sandbox TTL scales via `elf_ttl_seconds(timeout)`). Planning and repair calls have their own fixed 600-second timeouts. |
 | `--no-keep-awake` | off | Do not inhibit laptop sleep while waiting on the run (default is to inhibit idle sleep on Linux, macOS, and Windows best-effort). |
 | `--notify TARGET` | none | Send an opt-in completion alert after the summary via `ntfy:<topic>` (POSTs to `https://ntfy.sh/<topic>`) or `telegram` (reads `ELVES_TELEGRAM_BOT_TOKEN` and `ELVES_TELEGRAM_CHAT_ID` from `.env` or environment; never pass tokens on CLI). Warn: `ntfy.sh` topics are public — use a long random topic name — and alerts include bearer app/report links when available. Verified offline with mock HTTP transports. |
+| `--review` | off | Run a cross-brain read-only review on each elf branch before merge (Claude reviews Codex, Codex reviews Claude; single-brain teams use another slot). Triggers at most one author revision round on `request_changes`, and skips safely on reviewer failure/timeout. Verified offline only; not yet run live. |
 | `--env-file PATH` | `.env` | The `.env` file to read for configuration. |
 
 At the start of the run, the CLI prints the job id and `>> Live dashboard: https://...`. Each of the six phases gets a numbered header (`4/6 WORK · 2m 05s`) followed by short detail lines: the plan, each scheduler wave, the merge and test result, and the app URL. While Santa plans, a spinner (or, in logs, a line every 30 seconds) shows the elapsed time. At the end, `elves run` prints the "Elves run summary" box (`Status`, `QA`, `App`, `Dashboard`, `Report`, `Time`, `Phases`, `Cost`, `Stays up`, and a QR code of the app on interactive terminals).
@@ -206,3 +207,4 @@ The MCP stdio server that Claude Code starts for one agent. Do not run it by han
 | `--cwd PATH` | `/work` | Working directory inside the sandbox. |
 | `--env-file PATH` | `./.env` | The `.env` file. |
 | `--team NAMES` | empty | Comma-separated agent names that `@mentions` in `chat_say` may target. |
+| `--read-only` | off | Expose only read-only review tools (`read_file`, `list_files`, `grep`, `chat_say`, `chat_read`, `board_update`); omit `bash`, `write_file`, and `edit_file`. |
