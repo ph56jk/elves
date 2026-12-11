@@ -865,6 +865,11 @@ def snapshot_at(
     # Reconstruct board chronologically
     board_map: dict[str, BoardEntry] = {}
     if orig_meta is not None:
+        santa_brain = (
+            (orig_meta.team.get("santa") if orig_meta.team else None)
+            or (orig_board["santa"].brain if "santa" in orig_board else None)
+            or "claude"
+        )
         santa_elapsed = max(0, int((clamped - start_ms) / 1000))
         if visible_plan is None:
             board_map["santa"] = BoardEntry(
@@ -872,7 +877,7 @@ def snapshot_at(
                 status="planning",
                 summary=f"planning... {santa_elapsed}s elapsed",
                 updated_ms=clamped,
-                brain="claude",
+                brain=santa_brain,
             )
         else:
             board_map["santa"] = BoardEntry(
@@ -880,7 +885,7 @@ def snapshot_at(
                 status="working" if not at_end else orig_board.get("santa", BoardEntry(agent="santa", status="done")).status,
                 summary="integrating" if (ms_info["merge"] and clamped >= ms_info["merge"] and not at_end) else "waiting for elves",
                 updated_ms=clamped,
-                brain="claude",
+                brain=santa_brain,
             )
             for task in visible_plan.tasks:
                 if task.agent not in board_map:
@@ -1024,15 +1029,18 @@ def replay_job(
     console = console or Console()
     step_ms = max(1, int(interval * 1000 * speed))
 
-    times: list[int] = list(range(start_ms, end_ms, step_ms))
-    if not times or times[-1] != end_ms:
-        times.append(end_ms)
-    if max_frames is not None and max_frames > 0 and len(times) > max_frames:
-        if max_frames == 1:
-            times = [end_ms]
+    if end_ms <= start_ms:
+        times = [end_ms]
+    else:
+        n_steps = (end_ms - start_ms - 1) // step_ms + 2
+        if max_frames is not None and max_frames > 0 and n_steps > max_frames:
+            if max_frames == 1:
+                times = [end_ms]
+            else:
+                stride = (end_ms - start_ms) / (max_frames - 1)
+                times = [min(end_ms, int(round(start_ms + i * stride))) for i in range(max_frames - 1)] + [end_ms]
         else:
-            stride = (end_ms - start_ms) / (max_frames - 1)
-            times = [min(end_ms, int(round(start_ms + i * stride))) for i in range(max_frames - 1)] + [end_ms]
+            times = [*range(start_ms, end_ms, step_ms), end_ms]
 
     first = snapshot_at(data, times[0], speed=speed)
     last_snapshot = first

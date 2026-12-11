@@ -219,3 +219,39 @@ def test_cli_watch_replay_and_validation_errors(monkeypatch: pytest.MonkeyPatch,
     res = runner.invoke(app, ["watch", "20261210-1611Z-demo", "--replay", "--speed", "60000", "--interval", "0.001"])
     assert res.exit_code == 0, res.output
     assert "Replay (60000x speed" in res.output
+
+
+def test_snapshot_at_preserves_custom_santa_brain_and_o1_max_frames_on_huge_span() -> None:
+    disk = MemDisk()
+    t0 = _seed_finished_job(disk, "20261210-custom-santa")
+    data = load_replay_data(disk, "20261210-custom-santa")
+    assert data["meta"] is not None
+    data["meta"] = data["meta"].model_copy(
+        update={
+            "team": {"santa": "codex", "elf-1": "claude", "elf-2": "codex"},
+            "sandboxes": [
+                u.model_copy(update={"ended_ms": t0 + 86_400_000}) if u.agent == "santa" else u
+                for u in data["meta"].sandboxes
+            ],
+        }
+    )
+
+    s_plan = snapshot_at(data, t0 + 4_000, speed=20.0)
+    santa_board = next(b for b in s_plan["board"] if b.agent == "santa")
+    assert santa_board.brain == "codex"
+
+    # Write updated huge-span metadata back to disk and verify O(1) max_frames stepping finishes cleanly
+    write_job_meta(disk, data["meta"])
+    sleeps: list[float] = []
+    console = Console(file=io.StringIO(), width=140, color_system=None, force_terminal=False)
+    final = replay_job(
+        disk,
+        "20261210-custom-santa",
+        speed=1.0,
+        interval=0.001,
+        console=console,
+        max_frames=3,
+        sleep_fn=sleeps.append,
+    )
+    assert len(sleeps) == 2
+    assert final["now_ms"] == t0 + 86_400_000

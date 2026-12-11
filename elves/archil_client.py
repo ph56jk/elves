@@ -64,9 +64,7 @@ def create_elf_sandbox(
     extra_labels: dict[str, str] | None = None,
 ) -> Any:
     """Start a sandbox that mounts only this job's workshop directory. Always labelled and TTL-limited."""
-    labels = {"app": "elves", "job": job_id, "agent": agent}
-    if extra_labels:
-        labels.update(extra_labels)
+    labels = {**(extra_labels or {}), "app": "elves", "job": job_id, "agent": agent}
     mount_sub = f"jobs/{job_id}" if subdirectory is None else (subdirectory or None)
     return client.sandboxes.create(
         name=name,
@@ -82,9 +80,11 @@ def create_elf_sandbox(
 
 _SECRET_PATTERNS = [
     re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_\-]{20,}"),
     re.compile(r"\bkey-[A-Za-z0-9_\-]{8,}"),
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]{8,}"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{8,}"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{16,}"),
 ]
 
 
@@ -262,7 +262,8 @@ def cleanup_sandboxes(client: archil.Archil, *, job_id: str | None = None) -> tu
     """Stop and delete every sandbox labelled ``app=elves`` (optionally for one job); returns ``(deleted, failed)``."""
     deleted: list[str] = []
     failed_boxes: list[Any] = []
-    for sandbox in _deletion_order(list_elves_sandboxes(client, job_id=job_id)):
+    active = [box for box in list_elves_sandboxes(client, job_id=job_id) if not _is_gone(box)]
+    for sandbox in _deletion_order(active):
         if safe_delete_sandbox(sandbox):
             deleted.append(sandbox.id)
         else:
