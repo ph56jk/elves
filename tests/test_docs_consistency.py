@@ -235,3 +235,31 @@ def test_reports_do_not_show_brain_retry_counters_so_docs_point_to_summary_json(
     troubleshooting = _doc("TROUBLESHOOTING.md")
     assert "elf_results.<elf>.retries" in troubleshooting
     assert "Check the `retries` field in the report" not in troubleshooting
+
+
+def test_deliberate_non_goals_cite_existing_code_and_tests():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    security = _doc("SECURITY.md")
+    heading = "## What Elves deliberately does NOT do"
+    assert heading in readme
+    assert heading in security
+    assert readme.index(heading) < readme.index("<details>")
+
+    ref_re = re.compile(r"`((?:elves|tests)/[A-Za-z0-9_./-]+?)(?:::([A-Za-z0-9_]+))?`")
+    for text in (readme, security):
+        after = text.split(heading, 1)[1]
+        section = after.split("\n## ", 1)[0]
+        matches = ref_re.findall(section)
+        assert matches
+        for rel_path, symbol in matches:
+            target = root / rel_path
+            assert target.is_file(), f"Cited file does not exist: {rel_path}"
+            if symbol:
+                content = target.read_text(encoding="utf-8")
+                assert (
+                    f"def {symbol}" in content or f"class {symbol}" in content or f"{symbol} =" in content
+                ), f"Cited symbol {symbol!r} not found in {rel_path}"

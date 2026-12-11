@@ -69,6 +69,19 @@ Every command accepts `--env-file` when the config file is not `./.env`, and `el
 - **Security & Operations:** [Security model](docs/SECURITY.md) · [Platforms (Linux, macOS, Windows)](docs/PLATFORMS.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Archil & MCP notes](docs/ARCHIL_NOTES.md) · [Hardening log](docs/HARDENING_LOG.md)
 - **Video & Examples:** [Video script](docs/VIDEO.md) · [Video shot list](docs/video/shot-list.md) · [Example tasks](examples/) ([Secret Santa](examples/secret-santa.md), [Todo API](examples/todo-api.md), [North Pole](examples/north-pole.md), [Existing repo](examples/existing-repo.md))
 
+## What Elves deliberately does NOT do
+
+Elves publishes explicit software boundaries instead of relying on prompt politeness alone:
+
+- **No local shell or laptop file writes from agent brains:** `claude` runs with `--tools ""` and `--strict-mcp-config`, `codex` strips `apply_patch_tool_type` and `shell_type` via `elves/brains/codex.py::strip_model_catalog` with 10 local-execution `--disable` flags and an empty `-C` directory, and every tool routes through `elves/bridge.py` into per-job Archil sandboxes (`tests/test_fix_planning_isolation.py`, `tests/test_security_audit.py::test_bridge_bash_is_sent_to_the_sandbox_not_executed_on_the_host`).
+- **No forwarding of ambient API keys or billing tokens to brains:** `elves/config.py::load_settings` does not mutate `os.environ`, and `elves/brains/base.py::filter_env` / `elves/brain_runner.py::clean_claude_env` keep a small operational allowlist while explicitly denying API keys, auth tokens, passwords, and secrets (`tests/test_env_isolation.py::test_clean_claude_env_uses_minimal_allowlist_with_fake_base`, `tests/test_brains.py::test_filter_env_secret_denial_wins_over_explicit_extras`).
+- **No unvetted or API-metered CLI adapters enabled by default:** `devin` and `pi` remain disabled in `elves/brains/__init__.py` (`tests/test_brains.py::test_adapter_registry_metadata`).
+- **No hook, filter driver, or submodule execution during `elves pull`:** `elves/pull.py::pull_job` clones exported bundles with user/system git config disabled, `transfer.fsckObjects=true`, `core.symlinks=false`, `submodule.recurse=false`, and case-collision rejection (`tests/test_pull_hardening.py`).
+- **No unbounded retries, unbounded disk reads, or `.env` clobbering:** Santa caps planning retries (`tests/test_docs_consistency.py::test_planning_timeout_counts_as_a_failed_attempt_and_is_retried_once`) and `MAX_HEAL_ROUNDS = 2`; `elves/workshop.py::read_object` caps object sizes; `elves init` edits only `ELVES_DISK_ID` atomically (`tests/test_security_audit.py::test_update_env_disk_id_preserves_bytes_mode_and_does_not_log_content`); and `repo.bundle` stays in `export/` outside publicly served `result/` (`tests/test_fix_bundle_not_public.py`).
+- **No multi-user RBAC or private auth gateway:** Elves is a single-user CLI; same-job sandboxes share `/workshop`, and exposed app, live dashboard, and 7-day share URLs act as bearer links while active.
+
+See [docs/SECURITY.md](docs/SECURITY.md) for the full code-and-test matrix and honest known limitations.
+
 ---
 
 ## Reference & Details
