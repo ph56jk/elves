@@ -1,0 +1,27 @@
+1
+00:00:00,300 --> 00:00:03,800
+Elves: a team of Claude and Codex agents on Archil.
+
+2
+00:00:04,200 --> 00:00:08,800
+Santa's sandbox forks into six elf sandboxes on one shared disk.
+
+3
+00:00:09,200 --> 00:00:15,800
+The elves hand off work with @mentions, live on the dashboard.
+
+4
+00:00:16,200 --> 00:00:21,800
+Every claim is checked against the disk and the git bundle.
+
+5
+00:00:22,200 --> 00:00:26,800
+Agent code never runs on your laptop.
+
+6
+00:00:27,200 --> 00:00:30,800
+Recorded live on Archil, December 10, 2026.
+
+7
+00:00:31,200 --> 00:00:33,600
+Replay live Run #10 on your laptop with one command.
