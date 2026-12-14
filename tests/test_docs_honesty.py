@@ -352,3 +352,23 @@ def test_archil_docs_say_what_the_code_and_the_recorded_runs_show() -> None:
     troubleshooting = (DOCS / "TROUBLESHOOTING.md").read_text(encoding="utf-8")
     assert "small shared-disk propagation delay" not in troubleshooting
     assert "Elves has not measured the cause" in troubleshooting
+
+
+def test_readme_watch_screenshot_is_the_run_10_replay_that_the_script_regenerates() -> None:
+    """First-ten-minutes verifier, cycle 5: docs/img/watch.png showed the old dashboard of the baseline run."""
+    import struct
+
+    import elves.snapshot as snapshot_mod
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "![elves demo: the terminal dashboard replaying real Run #10, 5 minutes in](docs/img/watch.png)" in readme
+    assert "`uv run --python 3.13 python scripts/make_watch_png.py` regenerates it from the bundled recording" in readme
+    script = (ROOT / "scripts" / "make_watch_png.py").read_text(encoding="utf-8")
+    assert 'JOB = "20261210-1622Z-north-pole-workshop-dashboard"' in script
+    assert "default=300" in script and "width: int = 120" in script
+    bundled = {snapshot_mod.load_snapshot(path).job_id for path in snapshot_mod.bundled_snapshots()}
+    assert "20261210-1622Z-north-pole-workshop-dashboard" in bundled
+    png = (DOCS / "img" / "watch.png").read_bytes()
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    width, _height = struct.unpack(">II", png[16:24])
+    assert width == 1482  # Rich's SVG export of a 120-column terminal; the old screenshot was 1220 wide

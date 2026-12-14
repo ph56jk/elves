@@ -280,7 +280,9 @@ Example `elves run` summary output (from live Run `#8`; interactive terminals al
 
 ![Elves Secret Santa HTML report](docs/img/report.png)
 
-![Elves terminal watch dashboard](docs/img/watch.png)
+![elves demo: the terminal dashboard replaying real Run #10, 5 minutes in](docs/img/watch.png)
+
+*`elves demo` replaying real Run #10 at +5m 00s in a 120-column terminal; `uv run --python 3.13 python scripts/make_watch_png.py` regenerates it from the bundled recording.*
 
 </details>
 
