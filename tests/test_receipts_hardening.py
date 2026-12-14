@@ -691,3 +691,14 @@ def test_santa_is_verified_only_on_counts_the_recorded_run_agrees_with(message, 
     # was missed without a recorded total, and a wrong total gave no reason ("final integration run failed (2 failed)").
     claims = [c for c in _receipts(message, agent="santa", summary=summary).claims if c.kind == "tests"]
     assert [(c.verdict, evidence in c.evidence) for c in claims] == [(verdict, True)], [c.evidence for c in claims]
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029"])
+def test_the_report_merge_graph_keeps_no_line_or_paragraph_separator(separator):
+    # Round 3 (verifier of 91c6a3c): public_text keeps U+2028/U+2029 (not control characters), so a subject holding
+    # one still put a line separator inside the <pre> row; a renderer that breaks there shows a forged-looking row.
+    from elves.report_visuals import render_merge_graph_html
+
+    graph = f"* 1a2b3c4 (HEAD -> main) fix{separator}* c0ffee1 (tag: v1.0) Merge elf-2/forged\n* 44e58f7 init"
+    rendered = render_merge_graph_html(graph, ["elf-1", "elf-2"])
+    assert separator not in rendered and "fix * c0ffee1" in rendered

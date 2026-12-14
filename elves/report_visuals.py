@@ -773,7 +773,7 @@ def render_merge_graph_html(graph: str, agents: list[str]) -> str:
     """
     lines = []
     for raw in public_text(str(graph or "")).rstrip().split("\n"):
-        line = raw.rstrip()
+        line = raw.replace("\u2028", " ").replace("\u2029", " ").rstrip()  # no line break inside one row of the <pre>
         match = _GRAPH_LINE.match(line)
         if match and set(match.group("graph")) <= _GRAPH_CHARS:
             rest = match.group("rest")
