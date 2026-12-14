@@ -85,6 +85,9 @@ def test_fork_time_is_stop_fork_restart_and_run_8_codex_is_not_shown_isolated() 
     assert "Elves stops Santa once (Archil refuses to fork a running or paused sandbox that has a disk mounted" in readme
     assert "the three `fork()` calls alone took `1.49 s`" in faq
     assert "stop · fork · start 8.8 s" in index
+    svg = (DOCS / "img" / "architecture.svg").read_text(encoding="utf-8")
+    assert ">8.8 s with stop+start</text>" in svg and "warm /work" not in svg
+    assert "is stopped, forked into the elf sandboxes with sandbox.fork() and started again, in 8.8 seconds" in svg
     figure = index[index.index('<figure class="fork-card"') : index.index("</figure>", index.index('<figure class="fork-card"'))]
     assert "codex, contained in this run" in figure and ">contained in #8</text>" in figure
     assert figure.count(">0 local tools</text>") == 2, "only the two Claude elves of Run #8 had no local tools"

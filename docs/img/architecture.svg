@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" role="img" aria-labelledby="ea-title ea-desc">
   <title id="ea-title">Elves architecture: brains on your laptop, hands in Archil sandboxes, one shared workbench</title>
-  <desc id="ea-desc">On the laptop, the elves CLI and deterministic orchestrator start a Santa brain and one brain per elf. Both Claude and Codex brains are verified isolated with 0 local tools. Brains connect only through the elves bridge MCP server with nine tools. Through the Archil SDK the bridge runs commands and uploads files in Archil sandboxes. Santa's sandbox forks into elf sandboxes with sandbox.fork() in 8.8 seconds. Every sandbox mounts only its own job folder at /workshop on one shared Archil disk. Santa exposes the finished app with expose_port(3000) and live dashboard with expose_port(8080), and disk.share() mints a seven-day link to the HTML report.</desc>
+  <desc id="ea-desc">On the laptop, the elves CLI and deterministic orchestrator start a Santa brain and one brain per elf. Both Claude and Codex brains are verified isolated with 0 local tools. Brains connect only through the elves bridge MCP server with nine tools. Through the Archil SDK the bridge runs commands and uploads files in Archil sandboxes. Santa's sandbox is stopped, forked into the elf sandboxes with sandbox.fork() and started again, in 8.8 seconds. Every sandbox mounts only its own job folder at /workshop on one shared Archil disk. Santa exposes the finished app with expose_port(3000) and live dashboard with expose_port(8080), and disk.share() mints a seven-day link to the HTML report.</desc>
   <style>
     .ea-root {
       --ea-bg: #fafafa;
@@ -160,7 +160,7 @@
     <path class="ea-fork-line" d="M520 208 V238 M520 238 H436 V260 M520 238 V260 M520 238 H604 V260"/>
     <path class="ea-tip-mint" d="M432 254 L436 262 L440 254 z M516 254 L520 262 L524 254 z M600 254 L604 262 L608 254 z"/>
     <text class="ea-mono ea-accent-ink" x="510" y="230" text-anchor="end" font-weight="700">sandbox.fork()</text>
-    <text class="ea-mono ea-t2" x="530" y="230">8.8 s · warm /work</text>
+    <text class="ea-mono ea-t2" x="530" y="230">8.8 s with stop+start</text>
 
     <!-- Elf sandboxes -->
     <rect class="ea-box" x="572" y="270" width="76" height="72" rx="8" opacity="0.45"/>
