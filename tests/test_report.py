@@ -325,6 +325,34 @@ def test_report_renders_brain_tags_multi_model_table_contained_notice_and_qa_rou
     assert '<span class="pill done">passed</span>' in html
 
 
+def _contained_notice(html):
+    match = re.search(r'<div class="notice-contained" role="note">(.*?)</div>', html, re.S)
+    assert match, "no contained-mode notice"
+    return match.group(1)
+
+
+def test_contained_notice_says_a_recorded_codex_run_predates_codex_isolation():
+    # v5 #2 (LEAD): Runs #8 and #10 recorded codex as contained, before 558ff5c isolated it. This version declares
+    # codex isolated, so the notice of such a run must not say, in the present tense, that codex runs contained.
+    notice = _contained_notice(render_report_html(multimodel_report()))
+    assert notice.startswith(
+        "<b>Contained mode: codex.</b> These brain kinds ran in contained mode rather than strict MCP-only isolation. "
+        "In this run, codex ran without shell in a read-only sandbox and an empty working directory"
+    )
+    assert "The run predates codex isolation: this version of Elves runs codex isolated (MCP-only), like claude." in notice
+    assert "such as codex" not in notice and "remains visible" not in notice
+
+
+def test_contained_notice_of_a_brain_still_contained_today_keeps_its_wording():
+    report = multimodel_report()
+    report.meta = report.meta.model_copy(update={"contained_brains": ["devin"]})
+    report.summary["contained_brains"] = ["devin"]
+    notice = _contained_notice(render_report_html(report))
+    assert "<b>Contained mode: devin.</b>" in notice
+    assert "Contained brains (such as codex) run without shell in a read-only sandbox and empty working directory" in notice
+    assert "predates" not in notice
+
+
 def test_new_report_fields_are_escaped_and_redacted():
     secret = "sk-ant-api03-multimodelsecret"
     brain = "claude<script>alert(1)</script>"

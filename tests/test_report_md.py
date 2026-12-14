@@ -357,6 +357,15 @@ def test_markdown_renders_multi_model_contained_notice_brain_labels_and_qa_findi
     assert "| 1 | failed | contract, security | @elf-2 missing accessible label (repaired)<br>@elf-1 contract route mismatch (not repaired) |" in md
 
 
+def test_markdown_contained_notice_says_a_recorded_codex_run_predates_codex_isolation():
+    # v5 #2 (LEAD): the recorded run is described in the past tense, and this version runs codex isolated.
+    md = render_report_markdown(multimodel_data())
+    notice = next(line for line in md.split("\n") if line.startswith("> **Contained mode: codex.**"))
+    assert "In this run, codex ran without shell in a read-only sandbox and an empty working directory" in notice
+    assert "The run predates codex isolation: this version of Elves runs codex isolated (MCP-only), like claude." in notice
+    assert "such as codex" not in notice
+
+
 def test_markdown_escapes_and_redacts_multi_model_and_qa_fields():
     secret = "sk-ant-api03-markdownmultimodel"
     report = data()

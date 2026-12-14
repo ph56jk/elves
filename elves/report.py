@@ -17,6 +17,7 @@ from .archil_ledger import (
     format_sandbox_breakdown,
     format_storage_counts,
 )
+from .brains import ADAPTERS
 from .cost import (
     RATES_NOTE,
     CostEstimate,
@@ -491,13 +492,37 @@ def _chat_body(message: str, agents: list[str]) -> str:
 CSS = ENHANCED_CSS
 
 
+def _isolated_in_this_version(kind: str) -> str | None:
+    """The adapter name of a brain kind this version of Elves runs isolated (MCP-only), else None."""
+    adapter = ADAPTERS.get(str(kind).strip().lower())
+    return adapter.name if adapter is not None and adapter.isolation == "isolated" else None
+
+
 def contained_notice_notes(data: ReportData) -> list[str]:
     """Return explanatory and post-run empty-dir verification lines for contained brains."""
+    kinds = contained_brain_kinds(data)
+    isolated_now = list(dict.fromkeys(name for kind in kinds if (name := _isolated_in_this_version(kind))))
+    if kinds and all(_isolated_in_this_version(kind) for kind in kinds):
+        # A run recorded before these brains were isolated (Runs #8 and #10: codex before 558ff5c): the past tense.
+        description = (
+            f"In this run, {', '.join(isolated_now)} ran without shell in a read-only sandbox and an empty working "
+            "directory (apply_patch stayed visible to the model but was blocked locally), unlike claude (isolated, "
+            "MCP-only)."
+        )
+    else:
+        description = (
+            "Contained brains (such as codex) run without shell in a read-only sandbox and empty "
+            "working directory (apply_patch remains visible to the model but blocked locally), "
+            "unlike claude (isolated, MCP-only)."
+        )
+    if isolated_now:
+        names = ", ".join(isolated_now)
+        description += (
+            f" The run predates {names} isolation: this version of Elves runs {names} isolated (MCP-only), like claude."
+        )
     notes = [
         "These brain kinds ran in contained mode rather than strict MCP-only isolation.",
-        "Contained brains (such as codex) run without shell in a read-only sandbox and empty "
-        "working directory (apply_patch remains visible to the model but blocked locally), "
-        "unlike claude (isolated, MCP-only).",
+        description,
     ]
     checks = data.summary.get("contained_dir_checks")
     if isinstance(checks, list) and checks:
