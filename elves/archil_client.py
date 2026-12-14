@@ -6,14 +6,35 @@ import logging
 import re
 import time
 from dataclasses import is_dataclass, replace
-from typing import Any, Callable
-
-import archil
+from typing import TYPE_CHECKING, Any, Callable
 
 from .config import Settings, require_archil_key, require_disk_id
 from .preflight import WORKSHOP_DISK_NAME, region_error
 
+if TYPE_CHECKING:
+    import archil
+
 log = logging.getLogger(__name__)
+
+
+def _sdk() -> Any:
+    """The Archil SDK, imported on first use.
+
+    Importing it takes seconds (httpx, pydantic models, ...), and most of Elves imports this module only for
+    ``redact_secrets``: the zero-key ``elves demo`` and ``elves doctor --offline`` never talk to Archil, so they
+    no longer pay for it.
+    """
+    import archil
+
+    return archil
+
+
+def __getattr__(name: str) -> Any:
+    """``archil_client.archil`` still names the SDK module (PEP 562), imported on first use like ``_sdk()``."""
+    if name == "archil":
+        return _sdk()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 DEFAULT_IMAGE = "node:24-bookworm"
 DEFAULT_VCPU = 2
@@ -22,6 +43,7 @@ DEFAULT_MEM_MIB = 4096
 
 def create_client(settings: Settings) -> archil.Archil:
     key = require_archil_key(settings)
+    archil = _sdk()
     try:
         return archil.Archil(api_key=key, region=settings.archil_region)
     except ValueError as exc:  # archil 0.27: 'Unknown region "x". Valid regions: ...'
@@ -67,6 +89,7 @@ def create_elf_sandbox(
     """Start a sandbox that mounts only this job's workshop directory. Always labelled and TTL-limited."""
     labels = {**(extra_labels or {}), "app": "elves", "job": job_id, "agent": agent}
     mount_sub = f"jobs/{job_id}" if subdirectory is None else (subdirectory or None)
+    archil = _sdk()
     return client.sandboxes.create(
         name=name,
         base_image=base_image,
@@ -222,6 +245,7 @@ def _result_with_output(result: Any, stdout: str, stderr: str) -> Any:
     """Copy an exec result with replacement stdout/stderr, preserving the SDK result type when possible."""
     if is_dataclass(result) and not isinstance(result, type):
         return replace(result, stdout=stdout, stderr=stderr)
+    archil = _sdk()
     return archil.SandboxProcessResult(
         status=getattr(result, "status", "completed"),
         stdout=stdout,
