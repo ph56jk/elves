@@ -183,7 +183,8 @@ def test_cost_rates_cite_archils_price_list() -> None:
         "for Santa." in readme
     )
     assert "Santa plus the default 3 elves" not in readme, "the default is --elves auto (elves/cli.py)"
-    assert "Santa plus 3 elves (4 sandboxes, `--elves 3`) stays under that cap" in readme
+    # 5 sandboxes = Santa + up to 4 elves: the QA elf runs in Santa's sandbox (orchestrator: sandbox_id=run.santa.id)
+    assert "Santa plus up to 4 elves fits that cap (`--elves 4` or fewer; the QA elf runs in Santa's sandbox)" in readme
 
 
 def test_submission_counts_of_the_property_and_fault_suites_match_the_tests() -> None:
@@ -256,3 +257,32 @@ def test_readme_run_table_ratios_and_costs_come_from_the_recorded_numbers() -> N
     index = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
     assert "over 3× cheaper" not in index and "up to 3.5× cheaper in Archil sandbox compute" in index
     assert "29.9 min" not in _doc("FAQ.md")
+
+
+def test_site_links_the_real_run_10_report_and_readme_defines_phase_5_and_wave_1() -> None:
+    """First-ten-minutes judge, cycle 5: the nav, hero and Architecture buttons opened the fake-data sample report
+    (1 merge conflict, 1 repair round), and "Phase 5", "Wave 1" and "combined effect" were never defined."""
+    import re
+
+    index = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+    real = "demo-run/run10-north-pole-report.html"
+    assert (DOCS / real).is_file()
+    for link in (
+        f'<a class="opt" href="{real}">Run #10 report</a>',
+        f'<a href="{real}">Run #10 report</a>',
+        f'<a class="btn primary" href="{real}">Open the Run #10 report</a>',
+    ):
+        assert link in index, link
+    assert index.count('href="sample-report.html"') == 1
+    assert '<a href="sample-report.html">sample-report.html (layout sample, fake data)</a>' in index
+    assert "Generated offline from fake data" in (DOCS / "sample-report.html").read_text(encoding="utf-8")
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    runs = re.findall(r"^\| \**Phase 5 #(\d+)\** \| `(\d{8})-(\d{4})Z-", readme, re.M)
+    baseline = re.search(r"^\| Baseline \| `(\d{8})-(\d{4})Z-", readme, re.M)
+    assert sorted(int(n) for n, _, _ in runs) == list(range(1, 11)) and {d for _, d, _ in runs} == {"20261210"}
+    assert baseline and baseline.group(1) == "20261210" and baseline.group(2) < min(hm for _, _, hm in runs)
+    assert "*Phase 5* is the series of 10 live Archil runs recorded on 2026-12-10 (`#1`–`#10`; the baseline ran earlier" in readme
+    assert "*Wave 1 soft handoffs* (`cdb253d`)" in readme and "Wave 1 and `2e45941`" in readme
+    assert "Phase 5 is the series of 10 live runs recorded on 2026-12-10; with Wave 1 soft handoffs" in index
+    assert "[Replay of real Run #10's team chat](https://ph56jk.github.io/elves/#replay)" in readme and 'id="replay"' in index

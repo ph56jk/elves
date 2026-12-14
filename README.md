@@ -13,11 +13,13 @@
 
 **Brains on your laptop, hands in Archil sandboxes, one shared workbench.**
 
-**Video:** `VIDEO_URL_HERE` · [Live page](https://ph56jk.github.io/elves/) · [Benchmark results](docs/RESULTS.md) · [FAQ](docs/FAQ.md) · [Submission](SUBMISSION.md)
+**Video:** `VIDEO_URL_HERE` · [Replay of real Run #10's team chat](https://ph56jk.github.io/elves/#replay) · [Live page](https://ph56jk.github.io/elves/) · [Benchmark results](docs/RESULTS.md) · [FAQ](docs/FAQ.md) · [Submission](SUBMISSION.md)
 
 | Reliability | Speed | Verification |
 |---|---|---|
 | 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s to stop Santa, fork 3 or 6 elves and restart him · 3.04× on Todo API #9 vs #6 (combined effect; like-for-like #7 → #8: 1.21×, n=1) | 109/109 elf-written app tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
+
+*Phase 5* is the series of 10 live Archil runs recorded on 2026-12-10 (`#1`–`#10`; the baseline ran earlier that day). *Wave 1 soft handoffs* (`cdb253d`): a task that needs another elf's code no longer waits for a later wave; it starts in the same wave, writes against `CONTRACT.md` and merges the teammate's branch once its READY message arrives. A *combined effect* compares runs from before and after two changes, Wave 1 and `2e45941` (which removed a four-minute idle wait).
 
 **No Archil key yet? Start here.** Replay the recorded live Run #10 (Santa + 6 elves on Archil) on your laptop: dashboard, claim receipts and HTML report, with no key, no sandboxes and no LLM calls.
 
@@ -288,7 +290,7 @@ Example `elves run` summary output (from live Run `#8`; interactive terminals al
 - The planner is opinionated toward small Node/CommonJS/npm web applications listening on port 3000 (`--repo` seeds existing git repositories, not arbitrary language buildpacks).
 - `--mock` uses a fixed tiny Node app plan to demonstrate orchestration rather than solving arbitrary prompts.
 - File ownership is validated in the plan and emphasized in prompts, not enforced as a filesystem ACL inside a checkout.
-- Concurrent elf sandboxes are capped at `19` (leaving `1` of the Developer plan's `20` concurrent sandboxes for Santa); larger `depends_on` DAGs reuse sandboxes across waves. Archil's Free plan allows `5` concurrent sandboxes and sessions of up to 30 minutes ([archil.com/pricing](https://archil.com/pricing), read 2026-12-14): Santa plus 3 elves (4 sandboxes, `--elves 3`) stays under that cap; a 6-elf team (7 sandboxes) does not, and `--elves auto`, the default, can pick more than 4. Elves also asks Archil for lifetimes beyond 30 minutes: `9300 s` for Santa and `3000 s` per elf by default, and never less than `5100 s` for Santa. It has not been run on a Free account, so whether Archil refuses or shortens those there is untested.
+- Concurrent elf sandboxes are capped at `19` (leaving `1` of the Developer plan's `20` concurrent sandboxes for Santa); larger `depends_on` DAGs reuse sandboxes across waves. Archil's Free plan allows `5` concurrent sandboxes and sessions of up to 30 minutes ([archil.com/pricing](https://archil.com/pricing), read 2026-12-14): Santa plus up to 4 elves fits that cap (`--elves 4` or fewer; the QA elf runs in Santa's sandbox); a 6-elf team (7 sandboxes) does not, and the default `--elves auto` lets Santa pick up to 19. Elves also asks Archil for lifetimes beyond 30 minutes: `9300 s` for Santa and `3000 s` per elf by default, and never less than `5100 s` for Santa. It has not been run on a Free account, so whether Archil refuses or shortens those there is untested.
 - Only `claude` and `codex` are enabled as brains; `devin` and `pi` adapters exist but are disabled by policy, and `agy`, `opencode` and `hermes` have no adapter.
 - Santa has at most two integration repair rounds (`MAX_HEAL_ROUNDS = 2`); unresolved conflicts or failing tests fail the job.
 - Secret redaction is regex-based; cleanup is best-effort with Archil TTLs as backstop; exposed app URLs and 7-day report share links are temporary bearer URLs.
