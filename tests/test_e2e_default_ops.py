@@ -4,7 +4,8 @@
 Wave 4 added ``--notify``, ``--review``, ``elves say``, receipts, patch notes and keep-awake (on by default, laptop
 side). None of them may change what a run with no new flags does to its sandboxes. This module records every sandbox
 operation of an offline run (``tests/fakes.py``: fake Archil account, scripted Claude brains, the real orchestrator
-and bridge) and compares it, byte for byte after normalisation, with goldens recorded in the c3607a2 tree.
+and bridge) and compares it, byte for byte after normalisation, with its committed golden: the c3607a2 recording,
+re-recorded since only for the fixes its ``rerecorded`` list names.
 
 What is recorded (by wrapping the fakes from the test; product code is never patched):
 
@@ -69,13 +70,17 @@ it does not touch git state)::
     (cd "$base" && ELVES_RECORD_GOLDEN="$base/golden" uv run --python 3.13 pytest -q -p no:cacheprovider tests/test_e2e_default_ops.py)
 
 ``$base/golden/<scenario>.json`` then differs from the committed golden only by the operations of the fixes its
-``rerecorded`` list names (none at all if that list is empty: then the goldens are that recording).
+``rerecorded`` list names, and by that list (empty there). That tree has no goldens to compare with, so no .diff is
+written: compare by hand (``git diff --no-index tests/snapshots/default_run_ops "$base/golden"``). A new scenario's
+golden is recorded at HEAD, with a reason, and its operations checked by hand.
 
 Record mode (``ELVES_RECORD_GOLDEN=<dir>``, a path relative to the current directory or absolute) writes
-``<dir>/<scenario>.json`` (plus, when it differs from the committed golden, the whole ``<dir>/<scenario>.diff``) and
-skips the comparison. In a tree that contains wave-4 modules it also needs ``ELVES_RECORD_GOLDEN_REASON``. A golden
-that a merge left with conflict markers fails the comparison; record mode then records afresh, with a warning that
-the old ``rerecorded`` list (lost with the unreadable golden) must be merged back by hand.
+``<dir>/<scenario>.json`` (plus, when it differs from the committed golden, the whole ``<dir>/<scenario>.diff``, or a
+line saying the operations are unchanged when only the ``rerecorded`` list is) and skips the comparison. In a tree
+that contains wave-4 modules it also needs ``ELVES_RECORD_GOLDEN_REASON``, which it adds to that list once. A golden
+that a merge left with conflict markers fails the comparison; record mode then records afresh and warns (in pytest's
+warnings summary and in the .diff) that the old ``rerecorded`` list, lost with the unreadable golden, must be merged
+back by hand.
 """
 
 from __future__ import annotations
@@ -89,6 +94,7 @@ import hashlib
 import http.client
 import json
 import os
+import warnings
 import re
 import tempfile
 import threading
@@ -802,20 +808,21 @@ SCENARIOS = {
 
 
 @pytest.mark.parametrize("scenario", list(SCENARIOS))
-def test_default_run_drives_the_sandboxes_exactly_as_c3607a2(scenario, monkeypatch, tmp_path):
+def test_default_run_drives_the_sandboxes_exactly_as_its_golden(scenario, monkeypatch, tmp_path):
     if RECORD_DIR and os.environ.get("CI"):
         pytest.fail("ELVES_RECORD_GOLDEN is set in CI: goldens are only ever re-recorded by hand")
     if RECORD_DIR and not _baseline_tree() and not RECORD_REASON:
         pytest.fail(f"ELVES_RECORD_GOLDEN is set in a tree with wave-4 modules: re-record only for a default-path bug "
-                    f"fix, named in ELVES_RECORD_GOLDEN_REASON (the goldens come from {BASELINE})")
+                    f"fix, named in ELVES_RECORD_GOLDEN_REASON (the goldens are the {BASELINE} recording plus the fixes "
+                    "their rerecorded lists name)")
     rec, h, outcome = SCENARIOS[scenario](monkeypatch, tmp_path)
     assert outcome["status"] == "done", h.explain()
     assert not h.world.violations and not h.world.harness_errors, h.explain()
     net = getattr(h, "net", None)  # E2EHarness's offline httpx; the c3607a2 harness has none (_block_real_network)
     assert net is None or not net.requests, f"a default run made HTTP requests: {[str(r.url) for r in net.requests]}"
     assert not rec.refused_network, f"a default run tried to reach the network: {rec.refused_network}"
-    record, warnings = normalise(rec, h.world, h.job_id, outcome, scenario)
-    assert not warnings, f"the thread interleaving cannot be canonicalised: {warnings}"
+    record, uncanonical = normalise(rec, h.world, h.job_id, outcome, scenario)
+    assert not uncanonical, f"the thread interleaving cannot be canonicalised: {uncanonical}"
     path = GOLDEN_DIR / f"{scenario}.json"
     golden, unreadable = None, ""
     if path.exists():
@@ -825,23 +832,32 @@ def test_default_run_drives_the_sandboxes_exactly_as_c3607a2(scenario, monkeypat
             if not RECORD_DIR:
                 pytest.fail(f"the golden {path.name} is not valid JSON ({exc}): a merge conflict? Re-record it (see "
                             "this module's docstring) and merge its rerecorded list by hand", pytrace=False)
-            unreadable = (f"; WARNING: the committed {path.name} is not valid JSON ({exc}), so its rerecorded list "
-                          "is lost: merge it back by hand")
+            unreadable = (f"WARNING: the committed {path.name} is not valid JSON ({exc}), so its rerecorded list is "
+                          "lost: merge it back by hand")
     record["rerecorded"] = list(golden["rerecorded"]) if golden else []  # provenance, not run output
     if RECORD_DIR:
-        if RECORD_REASON and not _baseline_tree():
+        if RECORD_REASON and not _baseline_tree() and RECORD_REASON not in record["rerecorded"]:
             record["rerecorded"].append(RECORD_REASON)
         text = render(record)
         target = Path(RECORD_DIR) / f"{scenario}.json"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8", newline="\n")
         diff = target.with_suffix(".diff")
-        if golden is not None and render(golden) != text:  # what the re-record changes, to check before committing it
+        if unreadable:  # a skip reason is not shown by default: warn in pytest's summary, and where the review looks
+            old = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            diff.write_text(unreadable + "\n\n" + _unified(old, text.splitlines(), f"{path.name} (unreadable) -> now",
+                                                           None), encoding="utf-8", newline="\n")
+            warnings.warn(f"{scenario}: {unreadable}", UserWarning, stacklevel=1)
+        elif golden is not None and render({**golden, "rerecorded": record["rerecorded"]}) == text != render(golden):
+            diff.write_text(f"The sandbox operations are unchanged; only the rerecorded list changed: "
+                            f"{golden['rerecorded']} -> {record['rerecorded']}\n", encoding="utf-8", newline="\n")
+        elif golden is not None and render(golden) != text:  # what the re-record changes, to check before committing
             diff.write_text(explain(golden, record, path, whole=True), encoding="utf-8", newline="\n")
         elif diff.exists():
             diff.unlink()  # from an earlier recording
-        pytest.skip(f"recorded {target}{unreadable}")
+        pytest.skip(f"recorded {target}" + (f"; {unreadable}" if unreadable else ""))
     text = render(record)
-    assert golden is not None, f"no golden {path}: record it in the {BASELINE} tree (see this module's docstring)"
+    assert golden is not None, (f"no golden {path}: record a new scenario's golden at HEAD, with a reason, and check its "
+                                "operations by hand (see this module's docstring)")
     if render(golden) != text:
         pytest.fail(explain(golden, record, path), pytrace=False)
