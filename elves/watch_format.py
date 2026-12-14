@@ -387,10 +387,19 @@ def qa_status(
     *,
     job_status: str | None,
     qa_rounds: list[dict[str, Any]] | None = None,
+    chat_state: tuple[QAStatus | None, int] | None = None,
 ) -> QAStatus | None:
-    """What the QA elf is doing, from its chat reports and tool calls; ``None`` before showtime."""
-    reports = [status for msg in chat if msg.agent == "qa-elf" and (status := parse_qa_message(msg.message))]
-    last = reports[-1] if reports else None
+    """What the QA elf is doing, from its chat reports and tool calls; ``None`` before showtime.
+
+    ``chat_state`` is an optional precomputed ``(latest parsed report, latest qa-elf timestamp)`` pair. Replay
+    supplies it so rendering a frame does not have to rescan the whole chat history; normal callers omit it.
+    """
+    if chat_state is None:
+        reports = [status for msg in chat if msg.agent == "qa-elf" and (status := parse_qa_message(msg.message))]
+        last = reports[-1] if reports else None
+        last_report_ms = max((msg.ts_ms for msg in chat if msg.agent == "qa-elf"), default=0)
+    else:
+        last, last_report_ms = chat_state
     rounds_list = qa_rounds if isinstance(qa_rounds, list) else None
     if rounds_list and not last:
         entry = rounds_list[-1]
@@ -411,7 +420,6 @@ def qa_status(
                 ),
             )
     qa_events = logs.get("qa-elf") or []
-    last_report_ms = max((msg.ts_ms for msg in chat if msg.agent == "qa-elf"), default=0)
     busy = bool(qa_events) and qa_events[-1].ts_ms > last_report_ms
     if job_status == "showtime":
         if busy:

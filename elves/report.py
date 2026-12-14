@@ -6,6 +6,7 @@ import html
 import re
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
 
 from .cost import (
@@ -124,6 +125,16 @@ def planning_summary(summary: dict[str, Any]) -> str | None:
 
 def _esc(value: Any) -> str:
     return html.escape(public_text(str(value)), quote=True)
+
+
+def _receipt_group_verdict(claims: list[Any]) -> str:
+    """Worst verdict in one already-grouped claim list (contradicted beats verified beats unverifiable)."""
+    verdicts = {item.verdict for item in claims}
+    if "contradicted" in verdicts:
+        return "contradicted"
+    if "verified" in verdicts:
+        return "verified"
+    return "unverifiable"
 
 
 def _short_task(task: str, limit: int = 110) -> str:
@@ -383,8 +394,14 @@ def normalize_qa_rounds(value: Any) -> list[dict[str, Any]]:
     return rounds
 
 
+@lru_cache(maxsize=4096)
+def _cached_hue(agent: str, agents_key: tuple[str, ...]) -> int:
+    return agent_hue(agent, list(agents_key))
+
+
 def _hue(agent: str, agents: list[str]) -> int:
-    return agent_hue(agent, agents)
+    # A large report calls this once per chat row and mention; the hue depends only on the agent set, not the row.
+    return _cached_hue(agent, tuple(agents))
 
 
 def _safe_link(url: str | None, label: str | None = None) -> str:
@@ -791,6 +808,7 @@ def render_report_html(
 
     receipts = data.receipts if data.receipts is not None else verify_job_receipts(data)
     receipts_by_chat = receipts.by_chat_index()
+    receipt_verdicts = {index: _receipt_group_verdict(items) for index, items in receipts_by_chat.items()}
 
     out.append('<h2>Chat</h2><div class="chat">')
     for idx, m in enumerate(data.chat):
@@ -799,7 +817,7 @@ def render_report_html(
         chat_claims = receipts_by_chat.get(idx)
         badge_html = ""
         if chat_claims:
-            verdict = receipts.chat_verdict(idx)
+            verdict = receipt_verdicts[idx]
             pill_cls = "done" if verdict == "verified" else "failed" if verdict == "contradicted" else "working"
             n_bad = sum(1 for item in chat_claims if item.verdict == "contradicted")
             n_ok = sum(1 for item in chat_claims if item.verdict == "verified")

@@ -8,10 +8,12 @@ rows of idle agents fold into one summary row and the chat shrinks, so 19 elves 
 
 from __future__ import annotations
 
+import heapq
 import json
 import math
 import re
 import time
+from bisect import bisect_right
 from collections.abc import Callable
 from datetime import datetime, timezone, tzinfo
 from typing import Any
@@ -46,6 +48,7 @@ from .watch_format import (
     format_duration_ms,
     format_elapsed,
     highlight_mentions,
+    parse_qa_message,
     phase_index,
     progress_ratio,
     qa_status,
@@ -271,7 +274,11 @@ def render_watch_view(
     tz: tzinfo | None = None,
 ) -> WatchView:
     """The watch frame for ``snapshot``. ``height`` (terminal rows) makes it fold rows to fit one screen."""
-    return WatchView(terminal_safe_snapshot(snapshot), chat_lines=chat_lines, height=height, live=live, tz=tz)
+    # Chat histories can be tens of thousands of messages while only a small tail is ever drawn. Deep-clean the
+    # small non-chat state here; WatchView sanitizes just the chat rows and QA messages that can reach the terminal.
+    safe_snapshot = terminal_safe_snapshot({**snapshot, "chat": []})
+    safe_snapshot["chat"] = list(snapshot.get("chat") or [])
+    return WatchView(safe_snapshot, chat_lines=chat_lines, height=height, live=live, tz=tz)
 
 
 class _Row:
@@ -307,9 +314,10 @@ class WatchView:
         self.plan: WorkshopPlan | None = snapshot.get("plan")
         self.result: dict[str, Any] | None = snapshot.get("result")
         self.now_ms: int | None = snapshot.get("now_ms")
-        self.agents = sort_agents(
-            {entry.agent for entry in self.board} | {msg.agent for msg in self.chat} | set(self.logs)
-        )
+        chat_agents = self.snapshot.get("chat_agents")
+        if chat_agents is None:
+            chat_agents = {terminal_safe(msg.agent) for msg in self.chat}
+        self.agents = sort_agents({entry.agent for entry in self.board} | set(chat_agents) | set(self.logs))
 
     # -- helpers ------------------------------------------------------------------------------------------------
 
@@ -362,11 +370,27 @@ class WatchView:
 
         self._progress_rows(grid, glyphs)
 
+        if "qa_state" in self.snapshot:
+            qa_messages: list[ChatMessage] = []
+            qa_state = self.snapshot["qa_state"]
+        else:
+            qa_state = None
+            qa_messages = [
+                ChatMessage(
+                    ts_ms=msg.ts_ms,
+                    agent=agent,
+                    message=terminal_safe(msg.message),
+                    mentions=[terminal_safe(mention) for mention in msg.mentions],
+                )
+                for msg in self.chat
+                if (agent := terminal_safe(msg.agent)) == "qa-elf"
+            ]
         qa = qa_status(
-            self.chat,
+            qa_messages,
             self.logs,
             job_status=status,
             qa_rounds=(self.result or {}).get("qa_rounds") if self.result is not None else None,
+            chat_state=qa_state,
         )
         if qa is not None:
             grid.add_row("QA:     ", self._qa_text(qa, glyphs))
@@ -595,22 +619,26 @@ class WatchView:
         feed: list[Text] = []
         for msg in self.chat[-lines:]:
             stamp = safe_time_hms(msg.ts_ms, self.tz)
+            agent = terminal_safe(msg.agent)
+            message = terminal_safe(msg.message)
             line = Text(no_wrap=True, overflow="ellipsis")
             line.append(f"{stamp} ", style=MUTED_STYLE)
-            if msg.agent == "you":
+            if agent == "you":
                 line.append("YOU [operator]: ", style="bold cyan")
-                body = " | ".join(part for part in msg.message.splitlines() if part.strip())
+                body = " | ".join(part for part in message.splitlines() if part.strip())
                 line.append(body, style="bold")
             else:
-                line.append(f"{msg.agent}: ", style=self.color(msg.agent))
+                line.append(f"{agent}: ", style=self.color(agent))
                 line.append_text(
-                    highlight_mentions(" | ".join(part for part in msg.message.splitlines() if part.strip()), self.color)
+                    highlight_mentions(" | ".join(part for part in message.splitlines() if part.strip()), self.color)
                 )
             feed.append(line)
         if not self.chat:
             feed.append(Text("no messages yet", style=MUTED_STYLE))
-        hidden = len(self.chat) - lines
-        title = "Chat" if hidden <= 0 else f"Chat (latest {lines} of {len(self.chat)})"
+        shown = len(self.chat[-lines:])
+        total = self.snapshot.get("chat_total", len(self.chat))
+        hidden = max(0, total - shown)
+        title = "Chat" if hidden <= 0 else f"Chat (latest {shown} of {total})"
         return Group(Rule(Text(title, style="bold"), align="left", style=MUTED_STYLE), *feed)
 
     # -- layout -------------------------------------------------------------------------------------------------
@@ -833,48 +861,194 @@ def _milestone_ms(data: dict[str, Any], start_ms: int, end_ms: int) -> dict[str,
     }
 
 
+_REPLAY_INDEX_KEY = "__elves_replay_index"
+
+
+def _sequence_signature(values: Any) -> tuple[int, int, int | None, int | None]:
+    """Cheap identity/shape signature for replay input lists (they are immutable during normal playback)."""
+    if not isinstance(values, list):
+        return (id(values), 0, None, None)
+    return (id(values), len(values), id(values[0]) if values else None, id(values[-1]) if values else None)
+
+
+def _replay_fingerprint(data: dict[str, Any]) -> tuple[Any, ...]:
+    """Invalidate the replay index when a caller replaces or extends any input collection."""
+    # Do not use ``or []``/``or {}`` here: those allocate a fresh empty container and make every fingerprint differ.
+    logs = data.get("logs")
+    log_signature = (
+        tuple(
+            (str(agent), _sequence_signature(events))
+            for agent, events in sorted(logs.items(), key=lambda item: str(item[0]))
+        )
+        if isinstance(logs, dict)
+        else ()
+    )
+    return (
+        id(data.get("meta")),
+        id(data.get("plan")),
+        id(data.get("result")),
+        _sequence_signature(data.get("board")),
+        _sequence_signature(data.get("chat")),
+        id(logs),
+        log_signature,
+    )
+
+
+class _ReplayIndex:
+    """Sorted event indexes and frame-invariant replay facts, built once per immutable loaded job."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.fingerprint = _replay_fingerprint(data)
+        self.bounds = replay_time_bounds(data)
+        self.milestones = _milestone_ms(data, *self.bounds)
+
+        self.chat = sorted(list(data.get("chat") or []), key=lambda msg: (msg.ts_ms, msg.agent))
+        self.chat_ts = [msg.ts_ms for msg in self.chat]
+
+        self.chat_agents = {terminal_safe(msg.agent) for msg in self.chat}
+        self.qa_ts: list[int] = []
+        self.qa_latest_report: list[QAStatus | None] = []
+        latest_report: QAStatus | None = None
+        for msg in self.chat:
+            if terminal_safe(msg.agent) != "qa-elf":
+                continue
+            self.qa_ts.append(msg.ts_ms)
+            parsed = parse_qa_message(terminal_safe(msg.message))
+            if parsed is not None:
+                latest_report = parsed
+            self.qa_latest_report.append(latest_report)
+
+        self.logs: dict[str, list[LogEvent]] = {}
+        self.log_end_ts: dict[str, list[int]] = {}
+        self.active_points: dict[str, list[int]] = {}
+        self.active_orders: dict[str, list[int | None]] = {}
+        self.board_updates: dict[str, list[tuple[int, str | None, str | None]]] = {}
+        self.board_update_ts: dict[str, list[int]] = {}
+        for agent, raw_events in (data.get("logs") or {}).items():
+            events = sorted(list(raw_events or []), key=lambda ev: ev.ts_ms)
+            self.logs[agent] = events
+            end_ts: list[int] = []
+            intervals: list[tuple[int, int, int]] = []
+            updates: list[tuple[int, str | None, str | None]] = []
+            update_ts: list[int] = []
+            last_status: str | None = None
+            last_summary: str | None = None
+            for order, ev in enumerate(events):
+                end_ts.append(ev.ts_ms)
+                if ev.tool == "board_update":
+                    args = ev.args if isinstance(ev.args, dict) else {}
+                    raw_status = args.get("status")
+                    raw_summary = args.get("summary")
+                    if raw_status:
+                        last_status = str(raw_status)
+                    if raw_summary:
+                        last_summary = str(raw_summary)
+                    updates.append((ev.ts_ms, last_status, last_summary))
+                    update_ts.append(ev.ts_ms)
+                start = ev.ts_ms - max(0, ev.duration_ms)
+                if start < ev.ts_ms:
+                    intervals.append((start, ev.ts_ms, order))
+            self.log_end_ts[agent] = end_ts
+            self.board_updates[agent] = updates
+            self.board_update_ts[agent] = update_ts
+            self.active_points[agent], self.active_orders[agent] = self._active_timeline(intervals)
+
+    @staticmethod
+    def _active_timeline(intervals: list[tuple[int, int, int]]) -> tuple[list[int], list[int | None]]:
+        """Sweep tool-call intervals once so an in-flight lookup is a binary search per frame.
+
+        Each tuple is ``(start_ms, end_ms, order)`` with ``order`` positions in end-time order. When intervals
+        overlap, the sweep keeps the one the old reverse scan chose: greatest end time, then greatest order.
+        """
+        if not intervals:
+            return [], []
+        intervals = sorted(intervals, key=lambda item: item[0])
+        points = sorted({start for start, _, _ in intervals} | {end for _, end, _ in intervals})
+        heap: list[tuple[int, int, int]] = []
+        active: list[int | None] = []
+        cursor = 0
+        for point in points:
+            while cursor < len(intervals) and intervals[cursor][0] <= point:
+                _, end, order = intervals[cursor]
+                heapq.heappush(heap, (-end, -order, order))
+                cursor += 1
+            while heap and -heap[0][0] <= point:
+                heapq.heappop(heap)
+            active.append(heap[0][2] if heap else None)
+        return points, active
+
+    def active_event_index(self, agent: str, at_ms: int) -> int | None:
+        points = self.active_points.get(agent) or []
+        position = bisect_right(points, at_ms) - 1
+        if position < 0:
+            return None
+        return self.active_orders[agent][position]
+
+    def board_update_at(self, agent: str, at_ms: int) -> tuple[int, str | None, str | None] | None:
+        timestamps = self.board_update_ts.get(agent) or []
+        position = bisect_right(timestamps, at_ms) - 1
+        if position < 0:
+            return None
+        return self.board_updates[agent][position]
+
+    def qa_state_at(self, at_ms: int) -> tuple[QAStatus | None, int]:
+        position = bisect_right(self.qa_ts, at_ms) - 1
+        if position < 0:
+            return None, 0
+        return self.qa_latest_report[position], self.qa_ts[position]
+
+
+def _replay_index(data: dict[str, Any]) -> _ReplayIndex:
+    fingerprint = _replay_fingerprint(data)
+    cached = data.get(_REPLAY_INDEX_KEY)
+    if isinstance(cached, _ReplayIndex) and cached.fingerprint == fingerprint:
+        return cached
+    index = _ReplayIndex(data)
+    data[_REPLAY_INDEX_KEY] = index
+    return index
+
+
 def snapshot_at(
     data: dict[str, Any],
     at_ms: int,
     *,
     speed: float | None = None,
     banner: str | None = None,
+    _chat_tail: int | None = None,
 ) -> dict[str, Any]:
     """Reconstruct the watch snapshot as of epoch millisecond ``at_ms``."""
-    start_ms, end_ms = replay_time_bounds(data)
+    index = _replay_index(data)
+    start_ms, end_ms = index.bounds
     clamped = max(start_ms, min(at_ms, end_ms)) if end_ms >= start_ms else at_ms
     at_end = clamped >= end_ms
-    ms_info = _milestone_ms(data, start_ms, end_ms)
+    ms_info = index.milestones
     orig_meta: JobMetadata | None = data.get("meta")
     orig_plan: WorkshopPlan | None = data.get("plan")
     orig_board: dict[str, BoardEntry] = {entry.agent: entry for entry in (data.get("board") or [])}
-    orig_chat: list[ChatMessage] = data.get("chat") or []
-    orig_logs: dict[str, list[LogEvent]] = data.get("logs") or {}
+    orig_chat: list[ChatMessage] = index.chat
+    orig_logs: dict[str, list[LogEvent]] = index.logs
 
     plan_ready_ms = ms_info["plan_ready"]
     plan_visible = orig_plan is not None and (plan_ready_ms is None or clamped >= plan_ready_ms or at_end)
     visible_plan = orig_plan if plan_visible else None
 
-    visible_chat = [msg for msg in orig_chat if msg.ts_ms <= clamped]
+    visible_chat_count = bisect_right(index.chat_ts, clamped)
+    first_chat = max(0, visible_chat_count - _chat_tail) if _chat_tail is not None else 0
+    visible_chat = orig_chat[first_chat:visible_chat_count]
 
     visible_logs: dict[str, list[LogEvent]] = {}
     in_flight: dict[str, LogEvent] = {}
     tool_counts: dict[str, int] = {}
-    board_events: dict[str, list[LogEvent]] = {}
     for agent, events in orig_logs.items():
-        finished = [ev for ev in events if ev.ts_ms <= clamped]
-        if finished:
-            visible_logs[agent] = [finished[-1]]
-            tool_counts[agent] = len(finished)
+        finished_count = bisect_right(index.log_end_ts[agent], clamped)
+        if finished_count:
+            visible_logs[agent] = [events[finished_count - 1]]
+            tool_counts[agent] = finished_count
         elif events:
             tool_counts[agent] = 0
-        active = next(
-            (ev for ev in reversed(events) if (ev.ts_ms - max(0, ev.duration_ms)) <= clamped < ev.ts_ms),
-            None,
-        )
-        if active is not None:
-            in_flight[agent] = active
-        board_events[agent] = [ev for ev in finished if ev.tool == "board_update"]
+        active_order = index.active_event_index(agent, clamped)
+        if active_order is not None:
+            in_flight[agent] = events[active_order]
 
     # Reconstruct board chronologically
     board_map: dict[str, BoardEntry] = {}
@@ -914,19 +1088,21 @@ def snapshot_at(
                         brain=brain,
                     )
 
-    for agent, evs in board_events.items():
-        for ev in evs:
-            args = ev.args if isinstance(ev.args, dict) else {}
-            prev = board_map.get(agent)
-            board_map[agent] = BoardEntry(
-                agent=agent,
-                status=str(args.get("status") or (prev.status if prev else "working")),
-                summary=str(args.get("summary") or (prev.summary if prev else "")),
-                updated_ms=ev.ts_ms,
-                task_id=prev.task_id if prev else None,
-                title=prev.title if prev else None,
-                brain=orig_meta.team.get(agent) if orig_meta else (prev.brain if prev else None),
-            )
+    for agent in orig_logs:
+        update = index.board_update_at(agent, clamped)
+        if update is None:
+            continue
+        updated_ms, explicit_status, explicit_summary = update
+        prev = board_map.get(agent)
+        board_map[agent] = BoardEntry(
+            agent=agent,
+            status=explicit_status or (prev.status if prev else "working"),
+            summary=explicit_summary or (prev.summary if prev else ""),
+            updated_ms=updated_ms,
+            task_id=prev.task_id if prev else None,
+            title=prev.title if prev else None,
+            brain=orig_meta.team.get(agent) if orig_meta else (prev.brain if prev else None),
+        )
 
     for agent in set(visible_logs) | set(in_flight):
         if agent not in board_map:
@@ -1012,12 +1188,15 @@ def snapshot_at(
         "plan": visible_plan,
         "board": reconstructed_board,
         "chat": visible_chat,
+        "chat_total": visible_chat_count,
+        "chat_agents": index.chat_agents,
         "logs": visible_logs,
         "in_flight": in_flight,
         "tool_counts": tool_counts,
         "result": data.get("result") if at_end else None,
         "now_ms": clamped,
         "replay_banner": banner_text,
+        "qa_state": index.qa_state_at(clamped),
     }
 
 
@@ -1039,7 +1218,7 @@ def replay_job(
         raise ValueError("interval must be positive and finite")
 
     data = load_replay_data(disk, job_id)
-    start_ms, end_ms = replay_time_bounds(data)
+    start_ms, end_ms = _replay_index(data).bounds
     console = console or Console()
     step_ms = max(1, int(interval * 1000 * speed))
 
@@ -1056,7 +1235,9 @@ def replay_job(
         else:
             times = [*range(start_ms, end_ms, step_ms), end_ms]
 
-    first = snapshot_at(data, times[0], speed=speed)
+    # Rendering needs only the small visible chat tail plus its total count/QA state. Intermediate frames therefore
+    # avoid copying a long history that no widget can display; the final returned snapshot remains complete.
+    first = snapshot_at(data, times[0], speed=speed, _chat_tail=None if len(times) == 1 else 12)
     last_snapshot = first
     height = console.size.height or None
     with Live(
@@ -1065,9 +1246,9 @@ def replay_job(
         refresh_per_second=10,
         transient=False,
     ) as live:
-        for cursor in times[1:]:
+        for position, cursor in enumerate(times[1:], start=1):
             sleep_fn(interval)
-            last_snapshot = snapshot_at(data, cursor, speed=speed)
+            last_snapshot = snapshot_at(data, cursor, speed=speed, _chat_tail=None if position == len(times) - 1 else 12)
             live.update(render_watch_view(last_snapshot, height=height, live=True, tz=tz))
     return last_snapshot
 
