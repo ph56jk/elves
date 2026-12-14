@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import elves.receipts as receipts
 from elves.models import ChatMessage
 from elves.pull import bundle_key
 from elves.receipts import BundleFacts, inspect_bundle_facts, verify_job_receipts
@@ -33,6 +34,14 @@ def _file_tree(repo: Path, name: str = "README.md") -> str:
 
 def _commit(repo: Path, tree: str, message: str, *parents: str) -> str:
     return _git(repo, "commit-tree", tree, *(arg for parent in parents for arg in ("-p", parent)), "-m", message)
+
+
+def _tree_bomb(repo: Path, depth: int) -> str:
+    """A tree of 10**depth paths (``3/1/4/f``...) made of depth + 2 objects: each level names the one below ten times."""
+    tree = _file_tree(repo, "f")
+    for _ in range(depth):
+        tree = _git(repo, "mktree", data="".join(f"040000 tree {tree}\t{i}\n" for i in range(10)).encode())
+    return tree
 
 
 def _disk_with_bundle(tmp_path: Path, repo: Path) -> MemDisk:
@@ -119,3 +128,35 @@ def test_commits_reachable_only_from_remote_tracking_refs_are_bundle_truth(tmp_p
 
     data = ReportData(job_id=JOB, chat=_chat(f"pushed at {first[:12]}"))
     assert _commit_verdicts(data, facts)[f"commit {first[:12]}"] == ("verified", f"commit {first[:7]} present in git bundle")
+
+
+def test_a_tree_bomb_bundle_is_cut_off_instead_of_listed_whole(tmp_path):
+    # A bundle of a few hundred bytes whose HEAD lists a million paths: the listing stops at the cap.
+    repo = _bare_repo(tmp_path)
+    commit = _commit(repo, _tree_bomb(repo, 6), "one commit, a million paths")
+    _git(repo, "update-ref", "refs/heads/main", commit)
+
+    facts = inspect_bundle_facts(_disk_with_bundle(tmp_path, repo), JOB)
+    assert len(facts.head_files) == 0  # no partial list either
+    assert facts.head_files_complete is False
+    assert facts.available and commit in facts.commit_shas and "main" in facts.branches
+
+
+def test_the_listing_byte_cap_and_the_commit_cap_hold(tmp_path, monkeypatch):
+    repo = _bare_repo(tmp_path)
+    tree = _tree_bomb(repo, 2)  # 100 paths of 6 bytes each with the NUL (0/0/f)
+    commits = [_commit(repo, tree, "c0")]
+    for i in range(1, 4):
+        commits.append(_commit(repo, tree, f"c{i}", commits[-1]))
+    _git(repo, "update-ref", "refs/heads/main", commits[-1])
+    disk = _disk_with_bundle(tmp_path, repo)
+
+    facts = inspect_bundle_facts(disk, JOB)
+    assert len(facts.head_files) == 100 and "9/9/f" in facts.head_files and facts.head_files_complete
+    assert set(commits) <= facts.commit_shas
+
+    monkeypatch.setattr(receipts, "MAX_TREE_LISTING_BYTES", 300)
+    monkeypatch.setattr(receipts, "MAX_BUNDLE_COMMITS", 2)
+    capped = inspect_bundle_facts(disk, JOB)
+    assert capped.head_files == frozenset() and capped.head_files_complete is False
+    assert capped.commit_shas == {commits[3], commits[2]}  # git log stops after the newest two

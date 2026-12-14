@@ -217,14 +217,26 @@ def _string_items(value: Any) -> list[str]:
     return [str(value)]
 
 
+# What one bundle inspection may read from git. A bundle is small but what it expands to need not be: trees that name
+# the same subtree over and over list millions of paths from a few hundred bytes (a "tree bomb").
+MAX_BUNDLE_COMMITS = 100_000
+MAX_HEAD_FILES = 200_000
+MAX_TREE_LISTING_BYTES = 32 * 1024 * 1024
+
+
 @dataclass(frozen=True)
 class BundleFacts:
-    """Commits, branch refs, and tree paths extracted offline from ``export/repo.bundle``."""
+    """Commits, branch refs, and tree paths extracted offline from ``export/repo.bundle``.
+
+    ``head_files_complete`` is False when HEAD's tree could not be listed whole (more than ``MAX_HEAD_FILES`` paths
+    or ``MAX_TREE_LISTING_BYTES`` of names): ``head_files`` is then empty, never a partial list.
+    """
 
     available: bool = False
     commit_shas: frozenset[str] = field(default_factory=frozenset)
     branches: frozenset[str] = field(default_factory=frozenset)
     head_files: frozenset[str] = field(default_factory=frozenset)
+    head_files_complete: bool = True
 
 
 @dataclass(frozen=True)
@@ -311,6 +323,54 @@ class ReceiptsReport:
         }
 
 
+def _list_head_files(git: _Git, repo: Path) -> list[str] | None:
+    """HEAD's paths, read while git streams them; None if git fails or passes ``MAX_HEAD_FILES`` paths or
+    ``MAX_TREE_LISTING_BYTES`` of output.
+
+    git is stopped at the cap, so a tree bomb never sits in the laptop's memory whole.
+    """
+    import threading  # only this streamed listing needs a watchdog thread
+
+    proc = subprocess.Popen(
+        ["git", *git.config, "-C", str(repo), "ls-tree", "-r", "--name-only", "-z", "HEAD"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env=git.env,
+    )
+    timed_out = threading.Event()
+
+    def stop() -> None:
+        timed_out.set()
+        proc.kill()
+
+    watchdog = threading.Timer(git.timeout, stop)
+    watchdog.daemon = True
+    watchdog.start()
+    chunks: list[bytes] = []
+    size = entries = 0
+    try:
+        while chunk := proc.stdout.read(1 << 16):
+            size += len(chunk)
+            entries += chunk.count(b"\0")
+            if size > MAX_TREE_LISTING_BYTES or entries > MAX_HEAD_FILES:
+                return None
+            chunks.append(chunk)
+    finally:
+        watchdog.cancel()
+        proc.stdout.close()  # a git that is still listing stops at its next write
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    if timed_out.is_set():
+        raise subprocess.TimeoutExpired(proc.args, git.timeout)
+    if proc.returncode != 0:
+        return None
+    return [entry for entry in b"".join(chunks).decode("utf-8", "replace").split("\0") if entry]
+
+
 def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
     """Inspect commits, branches, and HEAD files from the job's git bundle without executing repo code."""
     try:
@@ -353,18 +413,15 @@ def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
                 str(repo),
                 what="git clone for receipts",
             )
-            log_raw = git.output(repo, "log", "--all", "--format=%H")
+            log_raw = git.output(repo, "log", "--all", f"--max-count={MAX_BUNDLE_COMMITS}", "--format=%H")
             for line in log_raw.splitlines():
                 sha = line.strip().lower()
                 if len(sha) >= 7:
                     shas.add(sha)
 
-            head_files: set[str] = set()
+            head_files: list[str] | None = []
             if git.run("rev-parse", "--verify", "-q", "HEAD^{commit}", repo=repo).returncode == 0:
-                tree_raw = git.output(repo, "ls-tree", "-r", "--name-only", "-z", "HEAD")
-                for entry in tree_raw.split("\0"):
-                    if entry:
-                        head_files.add(entry)
+                head_files = _list_head_files(git, repo)
     except (OSError, subprocess.SubprocessError, RuntimeError):
         return BundleFacts(available=False)
 
@@ -372,7 +429,8 @@ def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
         available=True,
         commit_shas=frozenset(shas),
         branches=frozenset(branches),
-        head_files=frozenset(head_files),
+        head_files=frozenset(head_files or ()),
+        head_files_complete=head_files is not None,
     )
 
 
