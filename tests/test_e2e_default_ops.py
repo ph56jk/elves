@@ -94,10 +94,10 @@ import hashlib
 import http.client
 import json
 import os
-import warnings
 import re
 import tempfile
 import threading
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -824,7 +824,7 @@ def test_default_run_drives_the_sandboxes_exactly_as_its_golden(scenario, monkey
     record, uncanonical = normalise(rec, h.world, h.job_id, outcome, scenario)
     assert not uncanonical, f"the thread interleaving cannot be canonicalised: {uncanonical}"
     path = GOLDEN_DIR / f"{scenario}.json"
-    golden, unreadable = None, ""
+    golden, unreadable, unreadable_text = None, "", ""
     if path.exists():
         try:
             golden = load_golden(path)
@@ -832,6 +832,7 @@ def test_default_run_drives_the_sandboxes_exactly_as_its_golden(scenario, monkey
             if not RECORD_DIR:
                 pytest.fail(f"the golden {path.name} is not valid JSON ({exc}): a merge conflict? Re-record it (see "
                             "this module's docstring) and merge its rerecorded list by hand", pytrace=False)
+            unreadable_text = path.read_text(encoding="utf-8", errors="replace")  # before a record in place
             unreadable = (f"WARNING: the committed {path.name} is not valid JSON ({exc}), so its rerecorded list is "
                           "lost: merge it back by hand")
     record["rerecorded"] = list(golden["rerecorded"]) if golden else []  # provenance, not run output
@@ -844,7 +845,7 @@ def test_default_run_drives_the_sandboxes_exactly_as_its_golden(scenario, monkey
         target.write_text(text, encoding="utf-8", newline="\n")
         diff = target.with_suffix(".diff")
         if unreadable:  # a skip reason is not shown by default: warn in pytest's summary, and where the review looks
-            old = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            old = unreadable_text.splitlines()  # read before the record: ELVES_RECORD_GOLDEN may be the golden dir
             diff.write_text(unreadable + "\n\n" + _unified(old, text.splitlines(), f"{path.name} (unreadable) -> now",
                                                            None), encoding="utf-8", newline="\n")
             warnings.warn(f"{scenario}: {unreadable}", UserWarning, stacklevel=1)
