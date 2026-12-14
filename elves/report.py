@@ -184,6 +184,9 @@ def brain_assignments(data: ReportData, *, include_board: bool = True) -> dict[s
         for entry in data.board:
             if entry.brain and entry.agent not in brains:
                 brains[entry.agent] = entry.brain
+    if data.meta is not None and data.meta.mode == "mock":
+        # a mock run never starts a real brain: every agent is the local mock elf, whatever the team map says
+        return {agent: "mock" for agent in brains}
     return brains
 
 

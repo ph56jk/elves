@@ -330,6 +330,8 @@ class WatchView:
         return format_age(self.now_ms - ts_ms)
 
     def _brain(self, agent: str, entry: BoardEntry | None) -> str | None:
+        if self.meta is not None and self.meta.mode == "mock":
+            return "mock"  # a mock run never starts a real brain: every agent is the local mock elf
         return (entry.brain if entry else None) or (self.meta.team.get(agent) if self.meta else None)
 
     def _rows(self) -> list[_Row]:
