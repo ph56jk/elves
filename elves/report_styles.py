@@ -845,7 +845,7 @@ main { display: block; }
 }
 
 td { overflow-wrap: anywhere; }
-td.nowrap, th.nowrap { white-space: nowrap; overflow-wrap: normal; }
+.nowrap { white-space: nowrap; overflow-wrap: normal; }
 td.nowrap code { white-space: nowrap; overflow-wrap: normal; } /* 'chat#10', not 'chat#1' + '0' */
 td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; overflow-wrap: normal; }
 tr.total td { background: var(--card-soft); border-top: 1px solid var(--line); }

@@ -33,11 +33,11 @@ def test_app_card_drops_the_dead_link_once_keep_alive_expires():
 
     live, offline_note = app_availability(data, now_ms=expiry_ms)
     assert not live
-    assert offline_note == "Offline now: Santa's sandbox was deleted about 09:15 UTC, 10 min after the run."
+    assert offline_note == "Offline now: Santa's sandbox was due to be deleted about 09:15 UTC, 10 min after the run."
 
     page = render_report_html(data, now_ms=expiry_ms)
     assert "Open live app" not in page and 'class="app-qr"' not in page
-    assert "Santa&#x27;s sandbox was deleted about 09:15 UTC, 10 min after the run." in page
+    assert "Santa&#x27;s sandbox was due to be deleted about 09:15 UTC, 10 min after the run." in page
 
 
 def test_sandbox_rows_count_down_remaining_keep_alive_and_then_show_deleted():

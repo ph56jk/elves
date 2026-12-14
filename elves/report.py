@@ -7,6 +7,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any
 
@@ -104,7 +105,7 @@ def collect_report_data(disk: Any, job_id: str, *, bundle_facts: Any = None) -> 
         ledger = None  # the report must still render when a damaged disk listing makes the ledger unavailable
     data = ReportData(
         job_id=job_id,
-        task=read_task(disk, job_id).replace("# Task", "").strip(),
+        task=read_task(disk, job_id).removeprefix("# Task\n\n").strip(),
         meta=meta,
         plan=read_plan(disk, job_id),
         summary=summary,
@@ -187,6 +188,23 @@ def _short_task(task: str, limit: int = 110) -> str:
     if space >= limit - 30:  # end on a whole word when one ends close to the limit
         cut = cut[:space]
     return cut.rstrip(" ,;:-") + "..."
+
+
+def _created_label(created_at: str) -> str:
+    """Compact UTC creation time for the report header; malformed legacy strings stay verbatim."""
+    text = public_text(str(created_at)).strip()
+    if not text:
+        return ""
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return text
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    try:
+        return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    except OverflowError:  # valid ISO near year 1/9999 can leave the datetime range when converted to UTC
+        return text
 
 
 def _string_items(value: Any) -> list[str]:
@@ -584,7 +602,7 @@ def app_availability(data: ReportData, now_ms: int | None = None) -> tuple[bool,
     minutes = max(1, round(usage.keep_alive_seconds / 60))
     now = int(time.time() * 1000) if now_ms is None else now_ms
     if now >= expiry_ms:
-        return False, f"Offline now: Santa's sandbox was deleted about {until} UTC, {minutes} min after the run."
+        return False, f"Offline now: Santa's sandbox was due to be deleted about {until} UTC, {minutes} min after the run."
     return True, f"Temporary demo: Santa keeps it up about {minutes} min after the run (until about {until} UTC)."
 
 
@@ -748,11 +766,12 @@ def render_report_html(
     full_task = data.task or (meta.task if meta else data.job_id)
     short_task = _short_task(full_task) or data.job_id
     heading_title = _esc(short_task)
+    created_label = _created_label(meta.created_at) if meta and meta.created_at else ""
     out.append(
         header_html(heading_title)
         + f'<p class="sub">Job <code>{_esc(data.job_id)}</code>'
         + (f" &middot; mode {_esc(meta.mode)}" if meta else "")
-        + (f" &middot; {_esc(meta.created_at)}" if meta and meta.created_at else "")
+        + (f' &middot; <span class="nowrap">{_esc(created_label)}</span>' if created_label else "")
         + "</p>"
     )
     if contained:
@@ -825,10 +844,17 @@ def render_report_html(
     owns = {t.agent: ", ".join(t.owns) for t in plan.tasks} if plan else {}
     for b in data.board:
         usage = sandbox_by_agent.get(b.agent)
+        borrowed_santa = False
+        if b.agent == "qa-elf":
+            # The QA brain runs inside Santa's sandbox rather than getting an Archil sandbox of its own.
+            santa_usage = sandbox_by_agent.get("santa")
+            if santa_usage and santa_usage.sandbox_id:
+                usage = santa_usage
+                borrowed_santa = True
         owned = owns.get(b.agent, "")
         owned_html = f"<code>{_esc(owned)}</code>" if owned else '<span class="muted">-</span>'
         if usage and usage.sandbox_id:
-            state = "live" if usage.ended_ms is None else "done"
+            state = "santa's" if borrowed_santa else ("live" if usage.ended_ms is None else "done")
             sandbox_html = f"<code>{_esc(short_sandbox_id(usage.sandbox_id))}</code> <span class=\"muted\">({_esc(state)})</span>"
         else:
             sandbox_html = '<span class="muted">-</span>'

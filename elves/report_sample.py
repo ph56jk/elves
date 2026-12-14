@@ -41,6 +41,7 @@ SAMPLE_BANNER = (
     "The app address and its QR code are placeholders.</div>"
 )
 TASK = (
+    "# Secret Santa web app\n\n"
     "Build a Secret Santa web app: create a group, add participants with optional wish lists, draw names so "
     "nobody gets themselves, and give every participant a private reveal link.\n"
     "Keep it dependency-free (Node 22, node:test) and festive."
@@ -238,10 +239,6 @@ def sample_report_data(elves: int = 4, *, long_message: bool = True, seed: int =
             SandboxUsage(agent=name, sandbox_id=f"sbx-{i:02d}{rng.getrandbits(40):010x}", vcpu=2, mem_mib=4096,
                          started_ms=spawn_start + 1_500 * i, ended_ms=work_end + 3_000 + 400 * i)
         )
-    sandboxes.append(
-        SandboxUsage(agent="qa-elf", sandbox_id="sbx-qa5e21b7aa90", vcpu=2, mem_mib=4096, started_ms=show_start,
-                     ended_ms=show_end + 2_000)
-    )
     duration = round(sum(PHASES.values()) + 5.0, 1)
     meta = JobMetadata(
         job_id=SAMPLE_JOB_ID,
