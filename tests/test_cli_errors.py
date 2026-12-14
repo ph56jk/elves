@@ -538,6 +538,8 @@ def test_beginner_claude_not_logged_in_has_login_and_mock_hint(runner, monkeypat
     monkeypatch.setattr(orchestrator_module, "create_client", lambda _s: object())
     monkeypatch.setattr(orchestrator_module, "open_workshop_disk", lambda _s: object())
     monkeypatch.setattr(orchestrator_module, "claude_login_method", lambda: None)
+    # Claude Code is installed but logged out; CI runners have no `claude` on PATH at all.
+    monkeypatch.setattr("elves.preflight.shutil.which", lambda name, *a, **k: f"/fake/bin/{name}")
     monkeypatch.setattr("elves.preflight.bridge_command", lambda: "/fake/bin/elves")
 
     result = runner.invoke(cli.app, ["run", "Build app", "--env-file", str(env)])
