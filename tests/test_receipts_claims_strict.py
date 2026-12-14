@@ -174,3 +174,30 @@ def test_board_done_is_verified_only_by_attributed_commits_and_knows_every_branc
     assert _done_claims("elf-1", branches=["elf-12/x", "elf-10-api"], commits={"elf-12": ["9b8c7d6 feat: x"]}) == {
         "elf-1": ("contradicted", "no commits or branch recorded for elf-1")
     }
+
+
+# --------------------------------------------------------------------------------------- reviewer-only identities
+
+
+def _review(verdict: str, reviewer: str = "reviewer-elf-1") -> dict:
+    return {"agent": "elf-1", "author_brain": "claude", "branch": "elf-1/store", "task_id": "store",
+            "reviewer": reviewer, "reviewer_brain": "codex", "verdict": verdict, "findings": [], "revised": False}
+
+
+def test_a_reviewer_identity_board_done_is_checked_against_the_recorded_reviews():
+    def done(reviews):
+        claims = _done_claims("reviewer-elf-1", branches=["elf-1/store"], commits={"elf-1": ["1a2b3c4 feat: store"]},
+                              reviews=reviews)
+        return claims["reviewer-elf-1"]
+
+    assert done([_review("approve")]) == ("verified", "review by reviewer-elf-1 recorded (approve)")
+    assert done([_review("request_changes")]) == ("verified", "review by reviewer-elf-1 recorded (request_changes)")
+    # No finished review of its own: nothing to check the done against, but never "no commits" contradicted.
+    for reviews in ([_review("skipped")], [_review("approve", reviewer="reviewer-elf-2")], [], None):
+        assert done(reviews) == ("unverifiable", "no finished review by reviewer-elf-1 recorded"), reviews
+
+
+def test_a_reviewer_identity_quoting_the_authors_files_makes_no_file_claims():
+    quote = "Reviewed elf-1/store: src/store.js has no test for an empty wish; src/ghost.js is referenced but absent."
+    assert _file_claims(quote, agent="reviewer-elf-1") == []
+    assert _file_claims("pushed src/api.js", agent="elf-2") == [("src/api.js", "verified")]

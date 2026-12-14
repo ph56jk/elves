@@ -25,6 +25,7 @@ from rich.text import Text
 
 from .pull import _download_bundle, _Git
 from .report_visuals import public_text
+from .review import is_reviewer_identity
 from .term import safe_text, terminal_safe
 
 if TYPE_CHECKING:
@@ -641,8 +642,8 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                 )
             )
 
-        # 4. File delivery claims (elves only)
-        if agent not in {"santa", "qa-elf"} and _FILE_CONTEXT_RE.search(text):
+        # 4. File delivery claims (elves only: a reviewer identity quotes the author's files)
+        if agent not in {"santa", "qa-elf"} and not is_reviewer_identity(agent) and _FILE_CONTEXT_RE.search(text):
             seen_files: set[str] = set()
             for m in _FILE_PATH_RE.finditer(text):
                 fpath = m.group(1)
@@ -774,6 +775,23 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
             else:
                 verdict = "unverifiable"
                 evidence = "no qa_rounds metadata stored"
+        elif is_reviewer_identity(agent):
+            # The read-only reviewer-<slot> (no teammate slot could review) has no task, branch or commits of its
+            # own: its "done" is a finished review.
+            raw_reviews = summary.get("reviews")
+            review_verdicts = [
+                str(r.get("verdict"))
+                for r in (raw_reviews if isinstance(raw_reviews, list) else [])
+                if isinstance(r, dict)
+                and str(r.get("reviewer") or "").strip() == agent
+                and r.get("verdict") in {"approve", "request_changes"}
+            ]
+            if review_verdicts:
+                verdict = "verified"
+                evidence = f"review by {agent} recorded ({', '.join(review_verdicts)})"
+            else:
+                verdict = "unverifiable"
+                evidence = f"no finished review by {agent} recorded"
         else:
             agent_rows = ownership_by_agent.get(agent, [])
             violations = [v for r in agent_rows for v in _string_items(r.get("violations"))]
