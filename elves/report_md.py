@@ -11,6 +11,7 @@ from .models import LogEvent
 from .report import (
     _CANONICAL_GITHUB_ISSUE_RE,
     ReportData,
+    _review_revision_state,
     _short_task,
     brain_assignments,
     brain_summary_rows,
@@ -397,6 +398,9 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
                 findings_cell = str(rev["skipped_reason"])
             else:
                 findings_cell = "none"
+            revised_label, revision_reason = _review_revision_state(rev)
+            if revision_reason:
+                revised_label = f"{revised_label}: {revision_reason}"
             table_rows.append(
                 [
                     _agent_label(str(rev.get("agent", "elf")), brains),
@@ -404,7 +408,7 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
                     str(rev.get("branch", "")),
                     str(rev.get("verdict", "skipped")),
                     findings_cell,
-                    "yes" if rev.get("revised") else "no",
+                    revised_label,
                 ]
             )
         lines.extend(_table(["Author", "Reviewer", "Branch", "Verdict", "Findings", "Revised"], table_rows))

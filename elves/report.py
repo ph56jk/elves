@@ -665,6 +665,12 @@ def _sandbox_rows(data: ReportData, now_ms: int | None, badge: Any) -> list[str]
     return rows
 
 
+def _review_revision_state(review: dict[str, Any]) -> tuple[str, str]:
+    """The concise revision outcome and the recorded reason/caveat, when summary.json has one."""
+    label = "yes" if review.get("revised") else "cancelled" if review.get("revision_cancelled") else "no"
+    return label, str(review.get("revision_reason") or "").strip()
+
+
 def render_report_html(
     data: ReportData,
     *,
@@ -1097,14 +1103,17 @@ def render_report_html(
             else:
                 findings_html = '<span class="muted">none</span>'
             reviewer_label = f"{rev.get('reviewer', 'reviewer')} [{rev.get('reviewer_brain', '?')}]"
-            revised_label = "yes" if rev.get("revised") else "no"
+            revised_label, revision_reason = _review_revision_state(rev)
+            revised_html = f'<span class="nowrap">{_esc(revised_label)}</span>'
+            if revision_reason:
+                revised_html += f'<br><span class="muted">{_esc(revision_reason)}</span>'
             out.append(
                 f'<tr><td class="nowrap">{badge(str(rev.get("agent", "elf")))}</td>'
                 f'<td class="nowrap"><code>{_esc(reviewer_label)}</code></td>'
                 f'<td><code>{_esc(rev.get("branch", ""))}</code></td>'
                 f'<td><span class="pill {pill_cls}">{_esc(verdict_text)}</span></td>'
                 f"<td>{findings_html}</td>"
-                f'<td class="nowrap">{revised_label}</td></tr>'
+                f"<td>{revised_html}</td></tr>"
             )
         out.append("</table>")
 
