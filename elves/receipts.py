@@ -424,19 +424,24 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
     meta = data.meta
     summary = data.summary
 
+    # The inspected bundle is the whole commit truth. Without it only the SHA that leads a recorded commit line
+    # (``%h %s``) or a merge-graph line counts: a hex word in a commit subject is agent-written text, not a commit.
     known_shas: set[str] = set(facts.commit_shas)
+    commit_source = "git bundle" if facts.available else "recorded commits"
     raw_commits = summary.get("commits_by_agent")
     commits_by_agent: dict[str, list[str]] = {}
     if isinstance(raw_commits, dict):
         for agent, items in raw_commits.items():
             if isinstance(items, (list, tuple)):
                 commits_by_agent[str(agent)] = [str(x) for x in items]
+                if facts.available:
+                    continue
                 for entry in commits_by_agent[str(agent)]:
                     lead = _LEADING_SHA_RE.match(entry.strip())
                     if lead:
                         known_shas.add(lead.group(1).lower())
 
-    merge_graph = str(summary.get("merge_graph") or "")
+    merge_graph = "" if facts.available else str(summary.get("merge_graph") or "")
     for line in merge_graph.splitlines():
         graph_sha = _GRAPH_SHA_RE.match(line)
         if graph_sha:
@@ -533,7 +538,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                 seen_shas.add(sha)
                 if matched:
                     verdict: Verdict = "verified"
-                    evidence = f"commit {matched[:7]} present in bundle/history"
+                    evidence = f"commit {matched[:7]} present in {commit_source}"
                 elif sha_match == "ambiguous":
                     verdict = "unverifiable"
                     evidence = f"commit {sha} is an ambiguous prefix in recorded commits"
@@ -542,7 +547,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                     evidence = f"commit {sha} extends a recorded short SHA, but no full bundle history is available"
                 elif commit_truth_available:
                     verdict = "contradicted"
-                    evidence = f"commit {sha} not found in git bundle or recorded commits"
+                    evidence = f"commit {sha} not found in {commit_source}"
                 else:
                     verdict = "unverifiable"
                     evidence = "no git bundle or commit history available to check SHA"
