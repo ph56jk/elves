@@ -48,3 +48,41 @@ def test_a_passed_round_without_a_usable_check_count_states_no_count(checks_run)
 def test_a_passed_round_counts_checks_run_or_else_its_named_check_categories(round_entry, note):
     rounds = [{"round": 2, "passed": True, "status": "passed", "findings": [], **round_entry}]
     assert _known_issues(rounds) == [f"- No open QA findings (QA round 2 passed, {note})."]
+
+
+FINDING = {"owner": "elf-1", "severity": "high", "summary": "POST /api returns 500", "repaired": False}
+
+
+def test_a_last_round_that_failed_without_findings_is_a_known_issue():
+    rounds = [{"round": 1, "passed": False, "status": "failed", "checks_run": 6, "findings": []}]
+    assert _known_issues(rounds) == ["- QA round 1 failed without detailed findings."]
+
+
+def test_a_last_round_that_failed_without_findings_follows_the_earlier_findings():
+    rounds = [
+        {"round": 1, "passed": False, "status": "failed", "checks_run": 6, "findings": [FINDING]},
+        {"round": 2, "passed": False, "status": "failed", "checks_run": 6, "findings": []},
+    ]
+    assert _known_issues(rounds) == [
+        "- QA round 1: @elf-1 POST /api returns 500 (not repaired)",
+        "- QA round 2 failed without detailed findings.",
+    ]
+
+
+def test_a_last_round_without_a_recorded_result_or_findings_is_not_left_out():
+    rounds = [{"round": 1, "checks_run": 3, "findings": []}]
+    assert _known_issues(rounds) == ["- QA round 1 did not pass (status: unknown) without detailed findings."]
+
+
+@pytest.mark.parametrize(
+    "rounds",
+    [
+        [{"round": 1, "passed": False, "status": "failed", "checks_run": 6, "findings": [FINDING]}],
+        [
+            {"round": 1, "passed": False, "status": "failed", "checks_run": 6, "findings": []},
+            {"round": 2, "passed": True, "status": "passed", "checks_run": 6, "findings": []},
+        ],
+    ],
+)
+def test_no_failed_without_findings_line_when_the_last_round_has_findings_or_passed(rounds):
+    assert not any("without detailed findings" in line for line in _known_issues(rounds))

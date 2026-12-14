@@ -259,6 +259,10 @@ def render_patch_notes(data: ReportData) -> str:
                 text = _md_text(finding.get("text"))
                 repair = _md_text(finding.get("repair") or qa.get("status"))
                 issue_lines.append(f"- QA round {_md_text(qa['round'])}: {mention}{text} ({repair})")
+    if qa_rounds and qa_rounds[-1]["status"] != "passed" and not qa_rounds[-1]["findings"]:
+        last_status = _single_line(qa_rounds[-1]["status"])
+        outcome = "failed" if last_status == "failed" else f"did not pass (status: {_md_text(last_status)})"
+        issue_lines.append(f"- QA round {_md_text(qa_rounds[-1]['round'])} {outcome} without detailed findings.")
     for agent, viol in sorted(violations_by_agent.items(), key=lambda kv: agent_sort_key(kv[0])):
         if viol:
             issue_lines.append(
