@@ -112,6 +112,22 @@ _FILE_PATH_RE = re.compile(
     r"(?<![A-Za-z0-9_./:-])([A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+\.(?:js|mjs|cjs|ts|tsx|jsx|py|html|css|json|md|yml|yaml|txt)"
     r"|(?:package\.json|server\.js|index\.js|README\.md|app\.js))(?![A-Za-z0-9_./-])"
 )
+# Notices the orchestrator posts as "santa" (orchestrator.py): a retry or brain switch, a review result, an ownership
+# or post-run check, a repair round, a rejected plan. They report recorded events and quote other agents' words
+# (failure reasons, reviewer notes), so they are not Santa's claims. "Merged ...", "Tests PASSED" and "The app is
+# live at ..." are Santa's integration claims and stay checked.
+_SANTA_NOTICE_RE = re.compile(
+    r"@\S+ failed \S+ on \S+: .*\. Retrying it with \S+\.\Z"
+    r"|@\S+ switched from \S+ to \S+ for \S+ \(attempt \d+\): "
+    r"|@\S+ review \(\S+\) requested changes on \S+: "
+    r"|Review skipped for \S+ \(\S+\): "
+    r"|Review \(\S+\) approved \S+\.\Z"
+    r"|Ownership check: @\S+ \(\S+\) touched outside owns: "
+    r"|WARNING: Post-run check failed for \S+ \(\S+\): empty working directory contains "
+    r"|Repair round \d+: (?:merging \S+ into \S+ produced conflicts|(?:install|tests) failed after merging all branches)\Z"
+    r"|Plan attempt \d+ rejected \(\d+s\): .*\. Replanning\.\.\.\Z",
+    re.DOTALL,
+)
 _QA_CLAIM_RE = re.compile(r"\bQA\s+round\s+(\d+)\s+passed\s*\((\d+)\s+checks?\)", re.IGNORECASE)
 _APP_URL_CLAIM_RE = re.compile(r"\bapp\s+is\s+live\s+at\s+(https?://\S+)", re.IGNORECASE)
 
@@ -473,7 +489,11 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
             continue
         text = msg.message or ""
         stripped = text.lstrip()
-        if agent == "santa" and (stripped.startswith("Plan ready:") or stripped.startswith("Forked myself into")):
+        if agent == "santa" and (
+            stripped.startswith("Plan ready:")
+            or stripped.startswith("Forked myself into")
+            or _SANTA_NOTICE_RE.match(stripped)
+        ):
             continue
 
         # 1. Commit SHA claims
