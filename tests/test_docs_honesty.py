@@ -160,3 +160,23 @@ def test_cost_rates_cite_archils_price_list() -> None:
     for name, text in (("README.md", readme), ("FAQ.md", faq)):
         assert "published Developer and Team rates" in text and "(https://archil.com/pricing), read 2026-12-14" in text, name
     assert "Archil's Free plan allows `5` concurrent sandboxes" in readme and "Elves has not been run on a Free account" in readme
+
+
+def test_submission_counts_of_the_property_and_fault_suites_match_the_tests() -> None:
+    import re
+    import subprocess
+    import sys
+
+    submission = (ROOT / "SUBMISSION.md").read_text(encoding="utf-8")
+    collected = {}
+    for name, count in (("test_scheduler_properties.py", 252), ("test_e2e_faults.py", 36)):
+        out = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "--collect-only", "-p", "no:cacheprovider", f"tests/{name}"],
+            cwd=ROOT, capture_output=True, text=True, timeout=120,
+        ).stdout
+        assert re.search(rf"\b{count} tests? collected", out), (name, out[-300:])
+        collected[name] = out
+    assert "`252` seeded random DAGs (`60` seeds)" in submission and "`36` end-to-end failure injections" in submission
+    assert "Ctrl+C in `18` phases" in submission
+    assert collected["test_e2e_faults.py"].count("test_ctrl_c_cancels_and_cleans_up_everything[") == 18
+    assert "all 10 live Archil runs" not in _doc("PLATFORMS.md")

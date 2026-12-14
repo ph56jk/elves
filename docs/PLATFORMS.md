@@ -6,7 +6,7 @@ Elves runs the local CLI, terminal watcher, and coding-agent brain processes on 
 
 | Platform | Verification status | Notes |
 |---|---|---|
-| **Linux (x86_64)** | Verified live on Archil + CI (`ruff`, `pytest`) | Primary development environment; all 10 live Archil runs and live Codex `isolated` probe ran here. |
+| **Linux (x86_64)** | Verified live on Archil + CI (`ruff`, `pytest`) | Primary development environment; all 11 live Archil runs (10 Phase 5 + 1 baseline) and the live Codex `isolated` probe ran here. |
 | **macOS** | Shared POSIX codebase (offline suite compatible; untested on physical macOS hardware) | Shares Python/POSIX subprocess, `os.chmod`, signal handling, and `sh` behavior with Linux; `elves pull` explicitly guards against APFS/HFS+ case collisions. |
 | **Windows** | Hardened in code and verified offline via `os.name == "nt"` simulations; the offline suite also passes on a physical Windows 10 PC (Python 3.13), including tests that start the real `cmd.exe` and Node.js | Offline test suite, CLI help/doctor/mock/watch flows, `.cmd`/`.exe` binary shim resolution, case-insensitive env allowlists, signal/chmod guards, and read-only pack deletion are implemented in code; live runs on Windows (real Archil sandboxes and Claude) were not executed. |
 
