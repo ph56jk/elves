@@ -181,6 +181,14 @@ def _sanitize_single_line(value: str, limit: int, secrets: tuple[str, ...] = ())
     return collapsed[:limit]
 
 
+def _santa_stays_up(result: RunResult) -> bool:
+    """Whether Santa's sandbox (and therefore its exposed app/dashboard URLs) intentionally remains up."""
+    try:
+        return int(getattr(result, "keep_alive_minutes", 0) or 0) > 0
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def format_notification(result: RunResult, *, secrets: tuple[str, ...] = ()) -> tuple[str, str]:
     """Build sanitized ``(title, body)`` strings summarizing a finished ``RunResult``."""
     status = str(getattr(result, "status", "unknown") or "unknown").strip()
@@ -210,7 +218,8 @@ def format_notification(result: RunResult, *, secrets: tuple[str, ...] = ()) -> 
 
     app_url = _valid_http_url(getattr(result, "app_url", None))
     if app_url:
-        lines.append(f"App: {app_url}")
+        availability = "" if _santa_stays_up(result) else " (offline now: Santa's sandbox was deleted)"
+        lines.append(f"App: {app_url}{availability}")
 
     report_url = _valid_http_url(getattr(result, "report_url", None))
     if report_url:
@@ -330,9 +339,8 @@ def send_notification(
                 "Priority": "default" if status == "done" else "high",
                 "Tags": "white_check_mark" if status == "done" else "x",
             }
-            click_url = _valid_http_url(getattr(result, "report_url", None)) or _valid_http_url(
-                getattr(result, "app_url", None)
-            )
+            app_click_url = _valid_http_url(getattr(result, "app_url", None)) if _santa_stays_up(result) else None
+            click_url = _valid_http_url(getattr(result, "report_url", None)) or app_click_url
             if click_url:
                 headers["Click"] = _ascii_header(_redact_secret_variants(click_url, *secret_tuple))
             response = _post_notification(

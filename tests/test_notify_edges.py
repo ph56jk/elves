@@ -358,6 +358,69 @@ def test_unencodable_surrogate_in_title_is_replaced_not_raised():
     )
 
 
+def test_deleted_santa_app_is_marked_offline_and_not_used_as_ntfy_click():
+    app_url = "https://3000-offline.example.app"
+    result = _result(app_url=app_url, report_url=None, keep_alive_minutes=0)
+
+    _title, body = format_notification(result)
+
+    assert f"App: {app_url} (offline now: Santa's sandbox was deleted)" in body
+
+    seen: list[httpx.Request] = []
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200)
+
+    send_notification(
+        parse_notify_target("ntfy:offline-app-edge"),
+        result,
+        transport=httpx.MockTransport(ok_handler),
+    )
+    assert "Click" not in seen[0].headers
+
+
+def test_kept_santa_app_remains_the_ntfy_click_fallback():
+    app_url = "https://3000-live.example.app"
+    result = _result(app_url=app_url, report_url=None, keep_alive_minutes=5)
+
+    _title, body = format_notification(result)
+
+    assert f"App: {app_url}" in body
+    assert "offline now" not in body
+
+    seen: list[httpx.Request] = []
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200)
+
+    send_notification(
+        parse_notify_target("ntfy:live-app-edge"),
+        result,
+        transport=httpx.MockTransport(ok_handler),
+    )
+    assert seen[0].headers["Click"] == app_url
+
+
+def test_report_link_is_preferred_over_an_offline_app_for_ntfy_click():
+    app_url = "https://3000-offline.example.app"
+    report_url = "https://share.invalid/report-offline"
+    result = _result(app_url=app_url, report_url=report_url, keep_alive_minutes=0)
+    seen: list[httpx.Request] = []
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200)
+
+    send_notification(
+        parse_notify_target("ntfy:offline-report-edge"),
+        result,
+        transport=httpx.MockTransport(ok_handler),
+    )
+    assert seen[0].headers["Click"] == report_url
+
+
 def test_malformed_bracketed_urls_are_ignored_instead_of_aborting_notification():
     result = _result(
         app_url="https://[broken-ipv6/app",
@@ -676,6 +739,55 @@ def test_cli_unicode_title_and_very_long_unicode_body_deliver_without_raising(mo
     assert len(seen[0].content) <= 4096
     seen[0].headers["Title"].encode("ascii")
     _assert_secret_absent(result.output, TOKEN)
+
+
+def test_cli_real_offline_run_does_not_offer_a_deleted_app_as_ntfy_click(monkeypatch, tmp_path):
+    """`--keep-alive 0` deletes Santa before the alert, so the notification must not present the app as live."""
+    harness = E2EHarness(monkeypatch)
+    real_run_job = orchestrator_mod.run_job
+
+    def offline_run_job(settings, task, **kwargs):
+        kwargs.update(client=harness.world, disk=harness.world.disk, live_interval=0.05, verify_url=True)
+        return real_run_job(settings, task, **kwargs)
+
+    monkeypatch.setattr(orchestrator_mod, "run_job", offline_run_job)
+    monkeypatch.setattr(preflight_mod, "check_run", lambda *args, **kwargs: None)
+
+    @contextmanager
+    def noop_keep_awake(*_args, **_kwargs):
+        yield SimpleNamespace(active=False, backend="fake", warning=None)
+
+    monkeypatch.setattr(keep_awake_mod, "keep_awake", noop_keep_awake)
+    seen: list[httpx.Request] = []
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200)
+
+    _install_notification_transport(monkeypatch, ok_handler)
+    result = CliRunner().invoke(
+        app,
+        [
+            "run",
+            harness.TASK,
+            "--notify",
+            "ntfy:offline-app-e2e",
+            "--keep-alive",
+            "0",
+            "--env-file",
+            str(_cli_env_file(tmp_path)),
+            "--no-keep-awake",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output[-4000:]
+    assert len(seen) == 1
+    body = seen[0].content.decode("utf-8")
+    app_line = next(line for line in body.splitlines() if line.startswith("App: "))
+    assert "offline now: Santa's sandbox was deleted" in app_line
+    app_url = app_line.removeprefix("App: ").split(" ", 1)[0]
+    assert seen[0].headers["Click"] != app_url
+    assert "shared-reports" in seen[0].headers["Click"]
 
 
 def test_cli_real_offline_run_survives_telegram_timeout(monkeypatch, tmp_path):
