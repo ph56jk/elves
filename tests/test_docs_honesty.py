@@ -182,7 +182,8 @@ def test_cost_rates_cite_archils_price_list() -> None:
         "lifetimes beyond 30 minutes: `9300 s` for Santa and `3000 s` per elf by default, and never less than `5100 s` "
         "for Santa." in readme
     )
-    assert "Santa plus the default 3 elves fits" not in readme
+    assert "Santa plus the default 3 elves" not in readme, "the default is --elves auto (elves/cli.py)"
+    assert "Santa plus 3 elves (4 sandboxes, `--elves 3`) stays under that cap" in readme
 
 
 def test_submission_counts_of_the_property_and_fault_suites_match_the_tests() -> None:
@@ -199,7 +200,37 @@ def test_submission_counts_of_the_property_and_fault_suites_match_the_tests() ->
         ).stdout
         assert re.search(rf"\b{count} tests? collected", out), (name, out[-300:])
         collected[name] = out
-    assert "`252` seeded random DAGs (`60` seeds)" in submission and "`36` end-to-end failure injections" in submission
-    assert "Ctrl+C in `18` phases" in submission
-    assert collected["test_e2e_faults.py"].count("test_ctrl_c_cancels_and_cleans_up_everything[") == 18
+    # 252 pytest cases, not 252 DAGs: seeded scheduler simulations, seeded random graphs for cycles, targeted cases
+    cases = [line for line in collected["test_scheduler_properties.py"].splitlines() if "::" in line]
+    seeded = [case for case in cases if "[seed-" in case]
+    cycles = [case for case in seeded if "test_random_graphs_report_exactly_the_tasks_on_cycles[" in case]
+    assert (len(cases), len(seeded) - len(cycles), len(cycles), len(cases) - len(seeded)) == (252, 160, 80, 12)
+    assert "runs `252` scheduler property cases. `160` are seeded simulations of random DAGs and flat plans" in submission
+    assert "`80` random graphs must report exactly the tasks on a dependency cycle; `12` are targeted cases." in submission
+    assert "seeded random DAGs (`60` seeds)" not in submission and "`36` end-to-end failure injections" in submission
+    points = re.findall(r"test_ctrl_c_cancels_and_cleans_up_everything\[([a-z-]+)\]", collected["test_e2e_faults.py"])
+    phases = {point.split("-", 1)[0] for point in points}
+    assert (len(points), len(phases)) == (18, 7) and phases == {"init", "plan", "spawn", "work", "integrate", "showtime", "qa"}
+    assert "a Ctrl+C at `18` points across all `7` phases, from init to QA)" in submission
     assert "all 10 live Archil runs" not in _doc("PLATFORMS.md")
+
+
+def test_readme_receipts_counts_are_the_ones_receipts_prints_for_the_recordings() -> None:
+    """README kept "38/38 verified" and "93/93 verified" after receipts split checked claims into verified and
+    consistent (bb9a4b5); every count below is recomputed from the bundled recordings."""
+    import re
+
+    from elves.report import collect_report_data
+    from elves.snapshot import bundled_snapshots, load_snapshot
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    runs = {"20261210-1611Z-": "#8", "20261210-1622Z-": "#10"}
+    found = {}
+    for path in bundled_snapshots():
+        snap = load_snapshot(path)
+        run = next(label for prefix, label in runs.items() if snap.job_id.startswith(prefix))
+        line = collect_report_data(snap.disk(), snap.job_id).receipts.summary_line()
+        found[run] = line
+        ticked = re.sub(r"(\d+)", r"`\1`", line)  # README writes numbers as code
+        assert f"Run `{run}` ({ticked})" in readme, (run, line)
+    assert set(found) == {"#8", "#10"} and all(" 0 contradicted" in line for line in found.values())
