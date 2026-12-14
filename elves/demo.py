@@ -253,12 +253,43 @@ def run_demo(
         console.print(safe_text("Code:     add --pull DIR to import the code the elves wrote (git bundle, nothing runs)", style="dim"), soft_wrap=True)
 
     console.rule("[bold]Run it for real[/bold]")
-    console.print(
-        safe_text(
-            "uv run elves init                       # create the shared Archil disk (needs ARCHIL_API_KEY in .env)\n"
-            'uv run elves run --mock "a tiny app"    # real Archil sandboxes, scripted elves, no Claude quota\n'
-            "uv run elves run --task-file examples/secret-santa.md   # real Claude Code elves"
-        ),
-        soft_wrap=True,
-    )
+    console.print(safe_text(run_for_real_steps(in_checkout=in_source_checkout())), soft_wrap=True)
     return DemoResult(job_id=job, report_path=written, receipts_line=receipts_line, speed=used_speed, opened=opened, pulled_to=pulled_to)
+
+
+REPO_URL = "https://github.com/ph56jk/elves"
+
+
+def in_source_checkout(root: Path | None = None) -> bool:
+    """True when ``root`` (default: the current directory) is an Elves clone, where `uv run elves ...` runs Elves."""
+    try:
+        text = ((root or Path.cwd()) / "pyproject.toml").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return any(line.replace(" ", "") == 'name="elves"' for line in text.splitlines())
+
+
+def run_for_real_steps(*, in_checkout: bool) -> str:
+    """The commands after the demo, one per line so they paste into bash and Windows PowerShell 5.1 alike.
+
+    `elves demo` is often started with `uvx --from git+...` outside any clone, where `uv run elves` would not find
+    Elves, so the clone comes first there. Only a fresh clone gets `cp .env.example .env`: in an existing checkout it
+    could overwrite a real .env.
+    """
+    lines = (
+        []
+        if in_checkout
+        else [
+            f"git clone {REPO_URL}",
+            "cd elves",
+            "uv sync",
+            "cp .env.example .env                    # then put your ARCHIL_API_KEY in it",
+        ]
+    )
+    lines += [
+        "uv run elves doctor --offline           # is Claude Code logged in? (Codex is optional)",
+        "uv run elves init                       # create the shared Archil disk (needs ARCHIL_API_KEY in .env)",
+        'uv run elves run --mock "a tiny app"    # real Archil sandboxes, scripted elves, no Claude quota',
+        "uv run elves run --task-file examples/secret-santa.md   # real Claude Code elves",
+    ]
+    return "\n".join(lines)

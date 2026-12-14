@@ -22,7 +22,7 @@ import elves.cli as cli
 import elves.snapshot as snapshot_mod
 from elves.cli import app
 from elves.config import Settings
-from elves.demo import auto_speed, compact_disk_tree, run_demo
+from elves.demo import REPO_URL, auto_speed, compact_disk_tree, in_source_checkout, run_demo, run_for_real_steps
 from elves.pull import bundle_key
 from elves.report import collect_report_data
 from elves.watch import load_replay_data, replay_time_bounds
@@ -218,6 +218,7 @@ def test_demo_replays_the_recorded_run_and_shows_the_same_numbers_as_the_live_di
     assert story.job_id in html and "Rebuilt offline by <code>elves demo</code>" in html
     assert opened == [report.resolve().as_uri()] and result.opened
     assert "uv run elves run --mock" in out
+    assert "uv run elves doctor --offline" in out
 
 
 def test_demo_without_replay_prints_the_final_frame_and_no_browser(story, tmp_path):
@@ -406,6 +407,36 @@ def test_missing_key_hint_points_at_the_demo_only_when_a_recording_ships(monkeyp
     for bundled, expect in (([], False), ([tmp_path / "x.snapshot.json.gz"], True)):
         monkeypatch.setattr(snapshot_mod, "bundled_snapshots", lambda bundled=bundled: bundled)
         for settings, env_file in cases:
-            with pytest.raises(preflight.PreflightError) as caught:
-                preflight.check_archil_key(settings, env_file)
-            assert ("No key yet? `elves demo` replays a recorded real run offline" in caught.value.hint) is expect
+            for check in (
+                preflight.check_archil_key_or_point_at_demo,
+                lambda s, e: preflight.check_run(s, e, mock=True),  # the `elves run` path
+            ):
+                with pytest.raises(preflight.PreflightError) as caught:
+                    check(settings, env_file)
+                assert ("No key yet? `elves demo` replays a recorded real run offline" in caught.value.hint) is expect
+
+
+# ------------------------------------------------------------------------------------------------ "Run it for real"
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_run_for_real_clones_first_outside_a_checkout_and_every_step_exists(tmp_path):
+    assert in_source_checkout(ROOT), "this repo's own pyproject.toml must be recognised"
+    assert not in_source_checkout(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "not-elves"\n', encoding="utf-8")
+    assert not in_source_checkout(tmp_path)
+
+    outside = run_for_real_steps(in_checkout=False).splitlines()
+    assert outside[:3] == [f"git clone {REPO_URL}", "cd elves", "uv sync"]
+    assert outside[3].startswith("cp .env.example .env") and (ROOT / ".env.example").is_file()
+    inside = run_for_real_steps(in_checkout=True).splitlines()
+    assert inside == outside[4:], "a checkout gets neither the clone nor a cp that could overwrite its real .env"
+
+    commands = {cmd.name or cmd.callback.__name__ for cmd in app.registered_commands}
+    for line in outside:
+        assert "&&" not in line, "one command per line: `&&` is a parse error in Windows PowerShell 5.1"
+        words = line.split("#")[0].split()
+        if words[:3] == ["uv", "run", "elves"]:
+            assert words[3] in commands, line
+        if "--task-file" in words:
+            assert (ROOT / words[words.index("--task-file") + 1]).is_file(), line
