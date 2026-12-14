@@ -169,8 +169,11 @@ def test_an_unknown_batch_file_only_gets_arguments_cmd_passes_on_intact(tmp_path
             spawn_argv([str(other), "-p", unsafe])
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot create the PosixPath this test needs; the test above runs there")
 def test_unknown_batch_file_rejects_delayed_expansion_and_block_chars_off_windows(tmp_path, monkeypatch):
-    """The unsafe-character half is pure argument validation, so it must be exercised in the Linux suite too."""
+    """The unsafe-character half is pure argument validation, so it must be exercised in the Linux suite too.
+
+    Windows runs it in the test above, natively: Python 3.13 refuses to create a PosixPath there."""
     monkeypatch.setattr(base.os, "name", "nt")
     monkeypatch.setattr(base, "Path", PosixPath)  # the unknown-batch branch never needs Windows path semantics
     other = _touch(tmp_path / "bin" / "claude.bat", "@echo off\nC:\\tools\\claude-real.exe %*\n")
