@@ -307,8 +307,12 @@ def _format_bytes(size: int) -> str:
     return f"{size / (1024 * 1024):.1f} MB"
 
 
-def render_disk_tree(disk: Any, job_id: str) -> str:
-    """Render the shared-disk object layout for ``job_id``, collapsing git internals cleanly."""
+def render_disk_tree(disk: Any, job_id: str, *, ascii_only: bool = False) -> str:
+    """Render the shared-disk object layout for ``job_id``, collapsing git internals cleanly.
+
+    ``ascii_only`` draws the branches in ASCII (``|--``) for a console that cannot encode box drawing, such as a
+    cp1252 pipe on Windows.
+    """
     prefix = f"{job_prefix(job_id)}/"
     listing = disk.list_objects(prefix, recursive=True)
     objects = getattr(listing, "objects", None) or []
@@ -316,6 +320,7 @@ def render_disk_tree(disk: Any, job_id: str) -> str:
         raise FileNotFoundError(
             f"No objects found on the workshop disk for job {job_id} ({prefix}). Run `elves jobs` to list the job ids."
         )
+    tee, elbow, bar = ("|--", "`--", "|   ") if ascii_only else ("├──", "└──", "│   ")
 
     entries: list[tuple[str, int]] = []
     repo_count = 0
@@ -343,17 +348,17 @@ def render_disk_tree(disk: Any, job_id: str) -> str:
             top_level.append((rel, size))
 
     for rel, size in top_level:
-        lines.append(f"├── {rel} ({_format_bytes(size)})")
+        lines.append(f"{tee} {rel} ({_format_bytes(size)})")
     if repo_count:
-        lines.append(f"├── repo.git/ ({repo_count} git object(s), {_format_bytes(repo_bytes)})")
+        lines.append(f"{tee} repo.git/ ({repo_count} git object(s), {_format_bytes(repo_bytes)})")
     folders = sorted(grouped)
     for f_idx, folder in enumerate(folders):
         items = grouped[folder]
         folder_bytes = sum(sz for _, sz in items)
-        branch = "└──" if f_idx == len(folders) - 1 else "├──"
-        indent = "    " if f_idx == len(folders) - 1 else "│   "
+        branch = elbow if f_idx == len(folders) - 1 else tee
+        indent = "    " if f_idx == len(folders) - 1 else bar
         lines.append(f"{branch} {folder}/ ({len(items)} object(s), {_format_bytes(folder_bytes)})")
         for i_idx, (name, size) in enumerate(items):
-            sub_branch = "└──" if i_idx == len(items) - 1 else "├──"
+            sub_branch = elbow if i_idx == len(items) - 1 else tee
             lines.append(f"{indent}{sub_branch} {name} ({_format_bytes(size)})")
     return "\n".join(lines)

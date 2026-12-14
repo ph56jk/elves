@@ -523,6 +523,7 @@ def jobs(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
     from rich.table import Table
 
     from .archil_client import open_workshop_disk
+    from .term import encodable
     from .workshop import list_jobs
 
     try:
@@ -535,13 +536,17 @@ def jobs(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
         return
     table = Table("Job", "Status", "Mode", "Task", "App", "Report")
     table.columns[0].no_wrap = True
+
+    def cell(value: str) -> Text:  # literal, and writable on a cp1252 pipe (Rich makes only its borders ASCII)
+        return safe_text(encodable(value, console.encoding))
+
     for j in found:
         table.add_row(  # meta.json is writable from every sandbox of the job: print it literally
-            safe_text(j.job_id),
-            safe_text(j.status),
-            safe_text(j.mode),
-            safe_text(j.task[:40]),
-            safe_text((j.app_url or "-")[:36]),
+            cell(j.job_id),
+            cell(j.status),
+            cell(j.mode),
+            cell(j.task[:40]),
+            cell((j.app_url or "-")[:36]),
             "yes" if j.report_url else "-",
         )
     console.print(table if found else "No jobs yet.")
@@ -762,21 +767,25 @@ def disk(
     """Show the job's object layout on the shared Archil workshop disk."""
     from .archil_client import open_workshop_disk
     from .archil_ledger import build_archil_ledger, format_archil_ledger_line, list_job_objects
+    from .run_progress import can_draw
+    from .term import encodable
     from .workshop import render_disk_tree
 
     try:
         workshop_disk = open_workshop_disk(_checked_settings(env_file))
         objects, truncated = list_job_objects(workshop_disk, job)
         ledger = build_archil_ledger(workshop_disk, job, objects=objects, listing_truncated=truncated)
-        tree = render_disk_tree(workshop_disk, job)
+        # Box glyphs only where the console can encode them: on Windows a pipe or redirect is usually cp1252
+        tree = render_disk_tree(workshop_disk, job, ascii_only=not can_draw(console, "├─└│"))
     except ConfigError as exc:
         _fail_friendly(exc)
         return
     except Exception as exc:
         _fail_friendly(exc, "Could not inspect workshop disk")
         return
-    console.print(safe_text(format_archil_ledger_line(ledger), style="bold"))
-    console.print(safe_text(tree), soft_wrap=False)  # object keys are file names agents chose
+    console.print(safe_text(encodable(format_archil_ledger_line(ledger), console.encoding), style="bold"))
+    # Object keys are file names agents chose: print them literally, with ? for what the console cannot encode
+    console.print(safe_text(encodable(tree, console.encoding)), soft_wrap=False)
 
 
 app.command(name="hands", rich_help_panel="Tools")(hands_command)

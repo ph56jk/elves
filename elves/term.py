@@ -35,3 +35,16 @@ def terminal_safe_data(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [terminal_safe_data(item) for item in value]
     return value
+
+
+def encodable(value: Any, encoding: str | None) -> str:
+    """``str(value)`` with each character ``encoding`` cannot write replaced by ``?``.
+
+    On Windows, stdout on a pipe or redirect is usually cp1252, and Rich makes only its own borders ASCII: agent-written
+    text such as a Vietnamese task or file name would raise UnicodeEncodeError mid-output.
+    """
+    codec = encoding or "utf-8"
+    try:
+        return str(value).encode(codec, "replace").decode(codec)
+    except LookupError:  # an encoding Python does not know: print the text as it is
+        return str(value)
