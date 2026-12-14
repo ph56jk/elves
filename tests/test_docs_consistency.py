@@ -119,6 +119,11 @@ def test_security_doc_env_allowlist_matches_the_code():
     prefixes = {name[:-1] for name in listed if name.endswith("*")}
     assert exact == set(brain_runner._KEEP_ENV_EXACT)
     assert prefixes == set(brain_runner._KEEP_ENV_PREFIXES)
+    # "the same names" for the wave elves: filter_env() plus the brain's own config folder
+    from elves.brains import base
+
+    assert base._ENV_EXACT | {"CLAUDE_CONFIG_DIR"} == exact
+    assert set(base._ENV_PREFIXES) == prefixes
 
 
 def test_subprocesses_read_archil_settings_from_child_env_file_without_exposing_to_brains(tmp_path, monkeypatch):

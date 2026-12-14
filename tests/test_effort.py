@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import elves.santa as santa
 from elves.brain_runner import build_claude_brain_cmd
 from elves.mock_elf import build_mock_plan
-from elves.orchestrator import _elf_specs
+from elves.orchestrator import _build_task_spec
 
 
 def test_brain_command_pins_effort_only_when_given():
@@ -52,8 +52,14 @@ def test_elf_brains_use_the_elf_effort(tmp_path):
         settings=SimpleNamespace(elves_model="sonnet", elves_elf_effort="high"),
         elves={"elf-1": SimpleNamespace(id="sbx-1"), "elf-2": SimpleNamespace(id="sbx-2")},
     )
-    specs = _elf_specs(
-        run, build_mock_plan("x", 2), "x", mock=False, brain_dir=str(tmp_path), brain_timeout=60, env_file=None
-    )
+    plan = build_mock_plan("x", 2)
+    specs = [
+        _build_task_spec(
+            run, plan, t, "x", slot=t.agent, branch=t.agent, brain_kind="claude", attempt=1, mock=False,
+            brain_dir=str(tmp_path), brain_timeout=60, env_file=None,
+        )[0]
+        for t in plan.tasks
+    ]
+    assert len(specs) == 2
     for spec in specs:
         assert spec.command[spec.command.index("--effort") + 1] == "high"

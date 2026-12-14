@@ -45,7 +45,6 @@ from .archil_client import (
 from .brain_runner import (
     BrainRunResult,
     BrainSpec,
-    build_claude_brain_cmd,
     claude_login_method,
     clean_claude_env,
     run_brain,
@@ -1265,73 +1264,6 @@ def _call_heal_with_santa(*, operator_notes: str = "", **kwargs: Any) -> BrainRu
     if operator_notes and (has_var_kw or "operator_notes" in names):
         kwargs["operator_notes"] = operator_notes
     return heal_with_santa(**kwargs)
-
-
-def _elf_specs(
-    run: _Run,
-    plan: WorkshopPlan,
-    task: str,
-    *,
-    mock: bool,
-    brain_dir: str,
-    brain_timeout: int,
-    env_file: Path | None,
-) -> list[BrainSpec]:
-    specs = []
-    elves_bin = bridge_command() or str(Path(sys.executable).parent / "elves")
-    for t in plan.tasks:
-        others = [o.agent for o in plan.tasks if o.agent != t.agent]
-        sandbox_id = run.elves[t.agent].id
-        if mock:
-            cmd = [
-                sys.executable, "-m", "elves.mock_elf", "--job", run.job_id, "--agent", t.agent,
-                "--sandbox", sandbox_id, "--task-id", t.id, "--cwd", WORK, "--peers", ",".join(others),
-            ]
-            if env_file:
-                cmd += ["--env-file", str(env_file)]
-            specs.append(
-                BrainSpec(agent=t.agent, command=cmd, cwd=brain_dir, timeout_seconds=brain_timeout, env=clean_claude_env())
-            )
-            continue
-        cfg = write_mcp_config(
-            Path(brain_dir), elves_bin=elves_bin, job_id=run.job_id, agent=t.agent, sandbox_id=sandbox_id,
-            cwd=WORK, env_file=str(env_file) if env_file else None, team=_team_roster(plan),
-        )
-        peers = "\n".join(
-            f"- {o.agent}: {o.title} (owns: {', '.join(o.owns)})" for o in plan.tasks if o.agent != t.agent
-        ) or "none"
-        by_id = {o.id: o for o in plan.tasks}
-        upstream = list(dict.fromkeys(by_id[dep].agent for dep in t.depends_on if dep in by_id and by_id[dep].agent != t.agent))
-        downstream = list(dict.fromkeys(o.agent for o in plan.tasks if t.id in o.depends_on and o.agent != t.agent))
-        prompt = render_prompt(
-            "elf_work.md",
-            agent=t.agent,
-            branch=t.agent,
-            task_title=t.title,
-            task_instructions=t.instructions,
-            job_task=task,
-            contract=plan.contract,
-            owned_files="\n".join(f"- {o}" for o in t.owns),
-            peers=peers,
-            minutes=max(1, brain_timeout // 60),
-            team=_team_lines(plan, t.agent),
-            upstream=", ".join(upstream) or "none",
-            downstream=", ".join(downstream) or "none",
-            provides=t.provides.strip() or "nothing (no teammate runs your code)",
-        )
-        specs.append(
-            BrainSpec(
-                agent=t.agent,
-                command=build_claude_brain_cmd(
-                    prompt, cfg, run.settings.elves_model, effort=getattr(run.settings, "elves_elf_effort", None)
-                ),
-                cwd=brain_dir,
-                timeout_seconds=brain_timeout,
-                env=clean_claude_env(),
-                retry_on_zero_tools=True,
-            )
-        )
-    return specs
 
 
 def _build_task_spec(

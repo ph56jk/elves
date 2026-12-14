@@ -45,7 +45,20 @@ class BrainInvocation:
     cleanup_paths: list[Path] = field(default_factory=list)
 
 
-_ENV_EXACT = {"PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "SHELL", "TMPDIR"}
+# Network plumbing, not credentials: behind a proxy or TLS inspection a brain cannot connect without it. The same
+# names brain_runner.clean_claude_env() keeps for Santa (tests/test_env_isolation.py checks that the lists agree).
+NETWORK_ENV_NAMES = (
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "no_proxy",
+    "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+)
+_ENV_EXACT = {"PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "SHELL", "TMPDIR", *NETWORK_ENV_NAMES}
 _WINDOWS_ENV_EXACT = frozenset(
     {
         "SYSTEMROOT",

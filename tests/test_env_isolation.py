@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +12,7 @@ import pytest
 from elves.brain_runner import build_claude_brain_cmd, clean_claude_env
 from elves.config import load_settings
 from elves.mock_elf import build_mock_plan
-from elves.orchestrator import _elf_specs
+from elves.orchestrator import _build_task_spec
 
 SECRET_ENV_VARS = (
     "ARCHIL_API_KEY",
@@ -94,6 +95,17 @@ def test_load_settings_reads_env_file_without_mutating_process_environment(tmp_p
     assert "UNRELATED_SECRET" not in os.environ
 
 
+def _wave_specs(run, plan, task, *, mock, brain_dir, brain_timeout, env_file, brain_kind="claude"):
+    """The specs run_job starts for wave 1: one _build_task_spec call per task, as _execute_task_waves makes them."""
+    return [
+        _build_task_spec(
+            run, plan, t, task, slot=t.agent, branch=t.agent, brain_kind=brain_kind, attempt=1, mock=mock,
+            brain_dir=brain_dir, brain_timeout=brain_timeout, env_file=env_file,
+        )[0]
+        for t in plan.tasks
+    ]
+
+
 @pytest.mark.parametrize("mock", [False, True])
 def test_brain_specs_have_clean_env_and_pass_env_file_to_the_credential_consumer(tmp_path, monkeypatch, mock):
     env_file = tmp_path / "bridge.env"
@@ -112,7 +124,7 @@ def test_brain_specs_have_clean_env_and_pass_env_file_to_the_credential_consumer
         settings=SimpleNamespace(elves_model="sonnet", elves_elf_effort="medium"),
         elves={"elf-1": SimpleNamespace(id="sbx-1")},
     )
-    specs = _elf_specs(
+    specs = _wave_specs(
         run,
         build_mock_plan("Build a test app", 1),
         "Build a test app",
@@ -137,7 +149,37 @@ def test_brain_specs_have_clean_env_and_pass_env_file_to_the_credential_consumer
         config = json.loads((tmp_path / "mcp-elf-1.json").read_text(encoding="utf-8"))
         args = config["mcpServers"]["elves"]["args"]
         assert "process-archil-secret" not in json.dumps(config)
-    assert args[args.index("--env-file") + 1] == str(env_file)
+    assert Path(args[args.index("--env-file") + 1]).resolve() == env_file.resolve()
+
+
+@pytest.mark.parametrize("brain_kind", ["claude", "codex"])
+def test_wave_elves_keep_the_proxy_and_ca_variables_santa_keeps(tmp_path, monkeypatch, brain_kind):
+    """Behind a proxy or TLS inspection, Santa planned but every wave elf failed to connect: the elves' adapters
+    built their env with filter_env(), which dropped the network names clean_claude_env() keeps."""
+    from elves.brain_runner import _KEEP_ENV_EXACT
+    from elves.brains.base import NETWORK_ENV_NAMES
+
+    network = {name: f"value-of-{name}" for name in NETWORK_ENV_NAMES}
+    for name, value in network.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "process-anthropic-secret")
+    run = SimpleNamespace(
+        job_id="job-env-test",
+        settings=SimpleNamespace(elves_model="sonnet", elves_elf_effort=None),
+        elves={"elf-1": SimpleNamespace(id="sbx-1")},
+    )
+    monkeypatch.setattr("elves.brains.codex.resolve_cli_binary", lambda name: name, raising=False)
+    [spec] = _wave_specs(
+        run, build_mock_plan("x", 1), "x", mock=False, brain_dir=str(tmp_path), brain_timeout=60, env_file=None,
+        brain_kind=brain_kind,
+    )
+    env = {key.upper() if os.name == "nt" else key: value for key, value in (spec.env or {}).items()}
+    for name, value in network.items():
+        assert env.get(name.upper() if os.name == "nt" else name) == (
+            os.environ.get(name)
+        ), f"{brain_kind} wave elf lost {name}"
+    assert "ANTHROPIC_API_KEY" not in env
+    assert set(NETWORK_ENV_NAMES) <= set(_KEEP_ENV_EXACT), "Santa's and the elves' allowlists must keep the same names"
 
 
 def test_build_claude_brain_cmd_adds_effort_only_when_provided(tmp_path):
