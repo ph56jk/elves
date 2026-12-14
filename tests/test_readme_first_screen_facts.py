@@ -107,6 +107,9 @@ def test_the_glossary_under_the_stats_is_short_and_the_full_one_says_what_the_pa
     assert "by commit time, 35–36 commits to `elves/` came between the two runs of each pair " \
            "(`git rev-list --no-merges df9b1c6..ea193f4 -- elves/` counts 36, 21 of them fixes)" in full
     assert "No run isolates one change, and every pair is n=1." in full
+    brand = (ROOT / "docs" / "brand.md").read_text(encoding="utf-8")
+    assert "Each pair is one run per side (n=1), and by commit time 35–36 commits to `elves/` came between its two " \
+           "runs (`git rev-list --no-merges df9b1c6..ea193f4 -- elves/` counts 36)" in brand
 
     def subjects(revisions: str) -> list[str]:
         result = subprocess.run(["git", "-C", str(ROOT), "log", "--no-merges", "--format=%s", revisions, "--", "elves/"],
