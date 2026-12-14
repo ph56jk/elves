@@ -657,9 +657,15 @@ def receipts(
 ) -> None:
     """Verify agent chat and board claims against stored disk and git bundle truth."""
     from .archil_client import open_workshop_disk
+    from .pull import validate_job_id
     from .receipts import format_receipts_table, inspect_bundle_facts, verify_job_receipts
     from .report import collect_report_data
 
+    try:
+        validate_job_id(job)
+    except ValueError as exc:
+        _fail(str(exc), soft_wrap=True)
+        return
     try:
         disk = open_workshop_disk(_checked_settings(env_file))
         data = collect_report_data(disk, job)
@@ -671,6 +677,15 @@ def receipts(
         return
     except Exception as exc:
         _fail_friendly(exc, "Could not inspect receipts")
+        return
+    # Not meta.json alone: jobs from older versions have none, so any stored record or the bundle counts.
+    records = (data.task, data.plan, data.summary, data.board, data.chat, data.tool_logs)
+    if data.meta is None and not any(records) and not verified_report.bundle_inspected:
+        _fail(
+            f"Job {job} was not found on the workshop disk (no metadata or records). "
+            "Run `elves jobs` to list the stored jobs.",
+            soft_wrap=True,
+        )
         return
 
     if json_output:
