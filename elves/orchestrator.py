@@ -670,8 +670,10 @@ def _prepare_slot_for_branch(
 
 
 def _extend_wave_ttls(run: _Run, slots: list[str], batches: int, brain_timeout: int) -> None:
-    """Before a wave, make sure its sandboxes (and Santa, who merges after it) outlive it. Best-effort.
+    """Before a wave, make sure the ``slots`` sandboxes (and Santa, who merges after it) outlive it. Best-effort.
 
+    The caller passes every elf slot, also those that sit this wave out: they may get a later task, and an
+    idle sandbox whose TTL ran out is deleted by Archil before then.
     Elf TTLs are sized at creation for one round of brains (``elf_ttl_seconds``), but a DAG runs several
     waves on the same sandboxes, and a wave wider than ``ELVES_MAX_BRAINS`` runs its brains in ``batches``.
     A TTL is only ever raised, to the time already spent plus this wave's worst case (plus, for Santa, the
@@ -1825,7 +1827,9 @@ def _execute_task_waves(
         wave = queue.assign_wave(slots, agent_brains, available_brains, legacy_branches=simple_first_wave)
         if not wave:
             raise OrchestratorError("task scheduler made no progress: pending tasks have incomplete dependencies")
-        _extend_wave_ttls(run, [item.slot for item in wave], brain_batches(len(wave), max_brains), brain_timeout)
+        # Every slot, not only this wave's: one that sits this wave out may get a later task, retry or spill, and
+        # Archil deletes a sandbox once its TTL is up.
+        _extend_wave_ttls(run, slots, brain_batches(len(wave), max_brains), brain_timeout)
 
         assignments: list[dict[str, Any]] = []
         cleanup_paths: list[Path] = []
