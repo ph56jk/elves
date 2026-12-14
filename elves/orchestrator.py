@@ -3127,12 +3127,13 @@ def run_job(
                     Text(f"could not write the final dashboard page: {live.last_error}", style=WARN_STYLE),
                     soft_wrap=True,
                 )
-            shutil.rmtree(brain_dir, ignore_errors=True)
             if result.status == "done" and not keep_santa and not santa_deleted:
                 print_warning(console, f"Santa's sandbox could not be deleted; run `{cleanup_command}`.")
             # App, dashboard and report links, time and cost are printed by `elves run` in its summary box.
             console.print(Text(f"Cleaned up {len(deleted)} elf sandbox(es){' and Santa' if santa_deleted else ''}."))
         finally:
+            # child.env holds the Archil key: remove it on every way out, the guard's "quit" Ctrl+C and SIGTERM too.
+            shutil.rmtree(brain_dir, ignore_errors=True)
             if restore_sigint is not None:
                 restore_sigint()
             if in_main and sigterm is not None and previous_term is not None:

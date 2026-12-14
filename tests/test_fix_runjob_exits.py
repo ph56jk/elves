@@ -1,0 +1,36 @@
+"""Regression tests for run_job's exit and cleanup paths.
+
+Offline: the real ``run_job`` on ``FakeArchil`` with ``FakeClaude`` brains (``E2EHarness``)."""
+
+from __future__ import annotations
+
+import signal
+from pathlib import Path
+
+import pytest
+
+from fakes import E2EHarness
+
+
+# A quit after the report ------------------------------------------------------------------------------------------
+def _brain_files(h: E2EHarness) -> list[Path]:
+    env_files = [Path(s.bridge["env-file"]) for s in h.claude.sessions if s.bridge.get("env-file")]
+    return env_files + [Path(env.parent) for env in env_files]
+
+
+@pytest.mark.parametrize("how", ["second-ctrl-c", "sigterm"])
+def test_a_quit_after_the_report_still_removes_child_env(monkeypatch, how):
+    h = E2EHarness(monkeypatch)
+    final_page = lambda e: e.key.endswith("/result/live.html") and any(ev == "share" for ev, _ in h.world.fired)  # noqa: E731
+    if how == "second-ctrl-c":
+        h.world.on("share", "sigint")  # swallowed by guard_cleanup_from_ctrl_c ("press Ctrl+C again to quit")
+        h.world.on("put", "sigint", when=final_page)  # the guard's quit: KeyboardInterrupt
+    else:
+        h.world.on("share", lambda e: None)  # only records that the report was shared
+        h.world.on("put", lambda e: signal.raise_signal(signal.SIGTERM), when=final_page)  # run_job's own handler
+    with pytest.raises(AssertionError, match="KeyboardInterrupt escaped run_job"):  # quitting is the guard's design
+        h.run()
+    assert h.world.leaked() == []
+    files = _brain_files(h)
+    assert files and not [p for p in files if p.exists()]  # before the fix: child.env (ARCHIL_API_KEY) survived
+    assert (signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)) == h.signals_before
