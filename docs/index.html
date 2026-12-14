@@ -211,7 +211,7 @@
 
   /* Hero */
   .hero {
-    padding: clamp(36px, 6vw, 72px) 0 clamp(36px, 5vw, 56px);
+    padding: clamp(28px, 4vw, 44px) 0 clamp(36px, 5vw, 56px);
     border-bottom: 1px solid var(--border);
   }
   .hero-grid {
@@ -243,7 +243,7 @@
     background: var(--accent);
   }
   .hero h1 {
-    font-size: clamp(2.05rem, 1.35rem + 2.8vw, 3.35rem);
+    font-size: clamp(2.05rem, 1.35rem + 2.8vw, 2.6rem);
     line-height: 1.08;
     letter-spacing: -0.03em;
     font-weight: 800;
@@ -258,7 +258,7 @@
   }
   .lede {
     color: var(--muted);
-    max-width: 44ch;
+    max-width: 62ch;
     font-size: 0.98rem;
   }
 
@@ -313,7 +313,7 @@
     font-family: var(--font-mono);
   }
   .hero-links a { color: var(--muted); }
-  .hero-try { margin: 18px 0 6px; color: var(--muted); font-size: 0.95rem; }
+  .hero-try { margin: 16px 0 6px; color: var(--muted); font-size: 0.95rem; }
   .hero-cmd pre { margin: 0; }
   .hero-links a:hover { color: var(--accent); }
 
@@ -527,7 +527,7 @@
   }
   .bench-box-head h3 { margin: 0; }
   .bench-box-head span { font-family: var(--font-mono); font-size: 0.8rem; color: var(--muted); }
-  .compare-list { display: grid; gap: 18px; }
+  .compare-list { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
   .compare-item { display: grid; gap: 6px; }
   .compare-top {
     display: flex;
@@ -538,6 +538,7 @@
     font-size: 0.92rem;
   }
   .compare-top strong { color: var(--ink); }
+  .compare-top .pill { white-space: normal; }
   .bar-pair { display: grid; gap: 6px; }
   .bar-line {
     display: grid;
@@ -718,7 +719,8 @@
     font-size: 0.76rem;
     line-height: 1.55;
     overflow-x: auto;
-    white-space: pre;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
     max-width: 100%;
   }
   .copy-btn {
@@ -878,6 +880,14 @@
     .hero-grid { grid-template-columns: minmax(0, 1fr); }
     .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .grid-3, .sdk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-3 > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+    .code-block pre { padding: 40px 14px 13px; }
+    table { min-width: 0; }
+    th, td { padding: 10px 9px; }
+    th:nth-child(2), td:nth-child(2) { display: none; }
+  }
+  @media (max-width: 760px) {
+    .nav a.opt { display: none; }
   }
   @media (max-width: 680px) {
     .nav a.opt, .nav a.opt-sm { display: none; }
@@ -886,7 +896,9 @@
     .grid-3, .grid-2, .qs-grid, .sdk-grid { grid-template-columns: minmax(0, 1fr); }
     .bar-line { grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 0.75rem; }
     .bar-val { text-align: left; }
-    .code-block pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    table { font-size: 0.8rem; }
+    th, td { padding: 9px 6px; }
+    th:nth-child(n+7), td:nth-child(n+7) { display: none; }
   }
   @media (max-width: 440px) {
     .nav a.opt-xs { display: none; }
@@ -941,6 +953,10 @@
         <h1 id="hero-title">One command. A team of AI elves.<span class="hl">Zero code on your laptop.</span></h1>
         <p class="pitch">Brains on your laptop. Hands in Archil sandboxes. One shared workbench.</p>
         <p class="lede">Give Santa one task. Santa writes a strict contract, forks its sandbox into parallel elves, coordinates merges and QA over a shared Archil disk, and ships a live HTTPS app without running a single tool locally.</p>
+        <p class="hero-try">No Archil key? Replay real Run #10 on your laptop (no sandboxes, no LLM calls):</p>
+        <div class="code-block hero-cmd">
+          <pre data-copy>uvx --from git+https://github.com/ph56jk/elves elves demo</pre>
+        </div>
         <div class="cta">
           <a class="btn primary" href="https://github.com/ph56jk/elves">View on GitHub</a>
           <a class="btn" href="VIDEO_URL_HERE" data-video><span class="tri" aria-hidden="true"></span><span data-video-label>Watch the demo</span></a>
@@ -949,10 +965,6 @@
           <a href="demo-run/run10-north-pole-report.html">Run #10 report</a>
           <a href="RESULTS.md" data-gh>RESULTS.md</a>
           <a href="FAQ.md" data-gh>FAQ.md</a>
-        </div>
-        <p class="hero-try">No Archil key? Replay real Run #10 on your laptop (no sandboxes, no LLM calls):</p>
-        <div class="code-block hero-cmd">
-          <pre data-copy>uvx --from git+https://github.com/ph56jk/elves elves demo</pre>
         </div>
       </div>
 
