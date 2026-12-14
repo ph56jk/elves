@@ -4,7 +4,8 @@
  "rerecorded": [
   "coord/integ bb9a4b5: 2f1b3f5 (bridge writes scan for symlinks and keep file modes), d1f87b4 (grep checks that its path exists), 2f2c0e4 (_pushed_head without --short: real git rejects --short with two revisions)",
   "integ 61801a1: f129eaf (bound exec output collection: every exec passes collect_output=False and an on_output callback)",
-  "coord/integ e21e167: opus4-x2 fix(orchestrator): a repair ships the tree its tests passed on (after a QA repair's tests pass, Santa commits the tested tree and checks every merged branch is still in HEAD before the push: two more Santa execs)"
+  "coord/integ e21e167: opus4-x2 fix(orchestrator): a repair ships the tree its tests passed on (after a QA repair's tests pass, Santa commits the tested tree and checks every merged branch is still in HEAD before the push: two more Santa execs)",
+  "coord/integ e21e167: opus4-x2 fix(orchestrator): a retry survives the git locks its failed attempt left (the slot reset starts with rm -f of the stale .git locks: same execs, longer reset command)"
  ],
  "result": {
   "app_url": "https://3000-<sbx:santa>.sandbox.fake-archil.dev",
@@ -61,9 +62,9 @@
   {"box": "santa", "by": "orchestrator", "kw": {"wait": true}, "op": "start"},
   {"box": "santa", "by": "orchestrator", "cmd": "python3 -m http.server 8080 --bind 0.0.0.0 --directory /workshop/result", "kw": {"cwd": "/workshop/result"}, "op": "run", "result": {"alive": true, "kind": "static", "port": 8080}},
   {"box": "santa", "by": "orchestrator", "op": "process.disconnect", "process": "python3 -m http.server 8080 --bind 0.0.0.0 --directory /workshop/result", "process_cwd": "/workshop/result"},
-  {"box": "elf-1", "by": "orchestrator", "cmd": "<blob:c439c212f2ac:434>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 120}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
-  {"box": "elf-2", "by": "orchestrator", "cmd": "<blob:ed73badbef23:432>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 120}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
-  {"box": "elf-3", "by": "orchestrator", "cmd": "<blob:aea18853174c:431>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 120}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
+  {"box": "elf-1", "by": "orchestrator", "cmd": "<blob:6d32bdb2b3a7:533>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 120}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
+  {"box": "elf-2", "by": "orchestrator", "cmd": "<blob:0b38a8178317:531>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 120}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
+  {"box": "elf-3", "by": "orchestrator", "cmd": "<blob:cd0585d5e7dd:530>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 120}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
   {"parallel": [
    {"box": "<claude:elf-1>", "by": "elves-brain-elf-1", "mcp": {"mcpServers": {"elves": {"args": ["bridge", "--job", "<JOB>", "--agent", "elf-1", "--sandbox", "<sbx:elf-1>", "--cwd", "/work", "--env-file", "<tmp>/elves-brains-<rand>/child.env", "--team", "elf-1,elf-2,elf-3,santa"], "command": "elves"}}}, "op": "claude.Popen"},
    {"box": "<claude:elf-2>", "by": "elves-brain-elf-2", "mcp": {"mcpServers": {"elves": {"args": ["bridge", "--job", "<JOB>", "--agent", "elf-2", "--sandbox", "<sbx:elf-2>", "--cwd", "/work", "--env-file", "<tmp>/elves-brains-<rand>/child.env", "--team", "elf-1,elf-2,elf-3,santa"], "command": "elves"}}}, "op": "claude.Popen"},
@@ -356,6 +357,9 @@
    "<script src=\"app.js\"></script></body></html>",
    ""
   ],
+  "0b38a8178317": [
+   "rm -f .git/index.lock .git/HEAD.lock .git/ORIG_HEAD.lock .git/config.lock .git/packed-refs.lock && (git merge --abort >/dev/null 2>&1 || true) && (git rebase --abort >/dev/null 2>&1 || true) && (git cherry-pick --abort >/dev/null 2>&1 || true) && git reset -q --hard && git clean -fdq && git checkout -q --detach origin/main && (git branch -D elf-2 >/dev/null 2>&1 || true) && (git push -q origin --delete elf-2 >/dev/null 2>&1 || true) && git fetch -q --prune origin && git checkout -q -f -B elf-2/api origin/main && git clean -fd"
+  ],
   "0d3ec01b0bbd": [
    "UU README.md",
    "A  public/app.js",
@@ -581,6 +585,9 @@
    "* <C:b47ce485/7> (origin/main) chore: add CONTRACT.md",
    "* <C:9008da6c/7> chore: initial commit"
   ],
+  "6d32bdb2b3a7": [
+   "rm -f .git/index.lock .git/HEAD.lock .git/ORIG_HEAD.lock .git/config.lock .git/packed-refs.lock && (git merge --abort >/dev/null 2>&1 || true) && (git rebase --abort >/dev/null 2>&1 || true) && (git cherry-pick --abort >/dev/null 2>&1 || true) && git reset -q --hard && git clean -fdq && git checkout -q --detach origin/main && (git branch -D elf-1 >/dev/null 2>&1 || true) && (git push -q origin --delete elf-1 >/dev/null 2>&1 || true) && git fetch -q --prune origin && git checkout -q -f -B elf-1/store origin/main && git clean -fd"
+  ],
   "7109704fb631": [
    "",
    "> wish-list@1.0.0 test",
@@ -665,9 +672,6 @@
   ],
   "aae7469f9c2e": [
    "git config --global --add safe.directory '*' && git config --global user.name elf-3 && git config --global user.email elf-3@elves.local && git checkout -q -B elf-3"
-  ],
-  "aea18853174c": [
-   "(git merge --abort >/dev/null 2>&1 || true) && (git rebase --abort >/dev/null 2>&1 || true) && (git cherry-pick --abort >/dev/null 2>&1 || true) && git reset -q --hard && git clean -fdq && git checkout -q --detach origin/main && (git branch -D elf-3 >/dev/null 2>&1 || true) && (git push -q origin --delete elf-3 >/dev/null 2>&1 || true) && git fetch -q --prune origin && git checkout -q -f -B elf-3/ui origin/main && git clean -fd"
   ],
   "af389665542f": [
    "# Build a holiday wish list app",
@@ -761,9 +765,6 @@
    "    sys.exit(2)",
    ""
   ],
-  "c439c212f2ac": [
-   "(git merge --abort >/dev/null 2>&1 || true) && (git rebase --abort >/dev/null 2>&1 || true) && (git cherry-pick --abort >/dev/null 2>&1 || true) && git reset -q --hard && git clean -fdq && git checkout -q --detach origin/main && (git branch -D elf-1 >/dev/null 2>&1 || true) && (git push -q origin --delete elf-1 >/dev/null 2>&1 || true) && git fetch -q --prune origin && git checkout -q -f -B elf-1/store origin/main && git clean -fd"
-  ],
   "c59b2f9f8266": [
    "curl -s -X POST -H 'Content-Type: application/json' -d '{\"text\":\"a sled\"}' https://3000-<sbx:santa>.sandbox.fake-archil.dev/api/wishes"
   ],
@@ -780,6 +781,9 @@
    "* <C:b47ce485/7> (origin/main) chore: add CONTRACT.md",
    "* <C:9008da6c/7> chore: initial commit",
    ""
+  ],
+  "cd0585d5e7dd": [
+   "rm -f .git/index.lock .git/HEAD.lock .git/ORIG_HEAD.lock .git/config.lock .git/packed-refs.lock && (git merge --abort >/dev/null 2>&1 || true) && (git rebase --abort >/dev/null 2>&1 || true) && (git cherry-pick --abort >/dev/null 2>&1 || true) && git reset -q --hard && git clean -fdq && git checkout -q --detach origin/main && (git branch -D elf-3 >/dev/null 2>&1 || true) && (git push -q origin --delete elf-3 >/dev/null 2>&1 || true) && git fetch -q --prune origin && git checkout -q -f -B elf-3/ui origin/main && git clean -fd"
   ],
   "d20eb59eefd1": [
    "# Build a holiday wish list app",
@@ -836,9 +840,6 @@
   ],
   "e7fc0481874f": [
    "curl -s -X POST -d '{\"text\":\"\"}' -o /dev/null -w '%{http_code}' https://3000-<sbx:santa>.sandbox.fake-archil.dev/api/wishes"
-  ],
-  "ed73badbef23": [
-   "(git merge --abort >/dev/null 2>&1 || true) && (git rebase --abort >/dev/null 2>&1 || true) && (git cherry-pick --abort >/dev/null 2>&1 || true) && git reset -q --hard && git clean -fdq && git checkout -q --detach origin/main && (git branch -D elf-2 >/dev/null 2>&1 || true) && (git push -q origin --delete elf-2 >/dev/null 2>&1 || true) && git fetch -q --prune origin && git checkout -q -f -B elf-2/api origin/main && git clean -fd"
   ],
   "f2767be7bdf6": [
    "branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || printf %s elf-2); [ -n \"$branch\" ] && [ \"$branch\" != HEAD ] || branch=elf-2; printf \"branch=%s\\n\" \"$branch\"; git rev-parse HEAD \"refs/remotes/origin/$branch\""

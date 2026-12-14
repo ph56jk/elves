@@ -754,6 +754,9 @@ def _prepare_slot_for_branch(
         return
     box = run.elves[slot]
     discard = (
+        # A git command killed mid-way (a hook that hung until the bash timeout, a stalled brain's commit) leaves its
+        # lock, and every git command below would refuse to run: the job would end instead of this retry.
+        "rm -f .git/index.lock .git/HEAD.lock .git/ORIG_HEAD.lock .git/config.lock .git/packed-refs.lock && "
         "(git merge --abort >/dev/null 2>&1 || true) && (git rebase --abort >/dev/null 2>&1 || true) "
         "&& (git cherry-pick --abort >/dev/null 2>&1 || true) && git reset -q --hard && git clean -fdq && "
     )
