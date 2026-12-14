@@ -660,7 +660,7 @@ def test_demo_prose_wraps_by_words_in_an_80_column_console(path, tmp_path):
     lines = console.export_text().splitlines()
     assert [line for line in lines if len(line.rstrip()) > 80 and not line.startswith("Report:")] == []
     flat = " ".join(" ".join(lines).split())  # word wrap only breaks between words, so the sentences come back whole
-    assert "(agent claims checked against the disk and the git bundle)" in flat
+    assert "(chat and board claims checked against the disk and the git bundle)" in flat
     assert "Report is the run's 7-day Archil share link.)" in flat
     assert "add --pull DIR to import the code the elves wrote (git bundle, nothing runs)" in flat
     assert f"({CONSISTENT_LEGEND})" in flat, "both recordings have consistent claims, so the demo says what that means"
@@ -820,3 +820,24 @@ def test_the_demo_help_and_readme_name_the_bundled_runs_by_their_recorded_notes(
         assert note.startswith(f"Live Run {run} on Archil")
     assert "`elves demo secret-santa` replays the shorter Run #8 (3 elves, 5 minutes)" in readme
     assert load_snapshot(snapshot_mod.find_bundled_snapshot("secret-santa")).note.endswith("5m 00s")
+
+
+def test_the_demo_says_checked_only_for_claims_that_were_checked(tmp_path, monkeypatch):
+    """opus4-phase8, cycle 6: "Receipts: claims not checked: ... (agent claims checked against the disk ...)"."""
+    import dataclasses
+
+    import elves.report as report_mod
+
+    real = report_mod.collect_report_data
+
+    def broken(disk, job):
+        data = real(disk, job)
+        unchecked = dataclasses.replace(data.receipts, claims=[], error="the git bundle could not be read")
+        return dataclasses.replace(data, receipts=unchecked)
+
+    monkeypatch.setattr(report_mod, "collect_report_data", broken)
+    console = Console(file=io.StringIO(), width=200, color_system=None, force_terminal=False, record=True)
+    path = snapshot_mod.find_bundled_snapshot("secret-santa")
+    run_demo(load_snapshot(path), console=console, replay=False, report_path=tmp_path / "r.html", open_browser=False)
+    line = next(line for line in console.export_text().splitlines() if line.startswith("Receipts:"))
+    assert line.rstrip() == "Receipts: claims not checked: the git bundle could not be read"

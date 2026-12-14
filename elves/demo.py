@@ -460,8 +460,13 @@ def run_demo(
 
     console.rule(f"[bold]3/3 Receipts and report[/bold] (elves receipts{sep}elves report)")
     report_data = collect_report_data(disk, job)
-    receipts_line = report_data.receipts.summary_line() if report_data.receipts is not None else "no receipts"
-    console.print(safe_text(f"Receipts: {receipts_line} (agent claims checked against the disk and the git bundle)"))
+    receipts = report_data.receipts
+    receipts_line = receipts.summary_line() if receipts is not None else "no receipts"
+    # Only claims that were checked get "checked against ..."; Santa's lines are written by the orchestrator, so
+    # these are the chat and board claims, not the agents' claims alone.
+    checked = receipts is not None and receipts.error_text() is None
+    suffix = " (chat and board claims checked against the disk and the git bundle)" if checked else ""
+    console.print(safe_text(f"Receipts: {receipts_line}{suffix}"))
     if rows := claim_sample_rows(report_data.receipts, arrow):
         console.print(_claim_sample_grid(rows))
     if report_data.receipts is not None and report_data.receipts.consistent:
