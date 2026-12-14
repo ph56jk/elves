@@ -60,6 +60,29 @@ class _FakeProc:
         return self.returncode
 
 
+def test_the_default_lookup_never_starts_a_platform_tool_from_the_current_folder(tmp_path, monkeypatch):
+    # `elves run` may be started inside a pulled agent tree; a '.' or empty PATH entry pointed into it.
+    tree, installed = tmp_path / "pulled-job", tmp_path / "usr-bin"
+    for folder in (tree, installed):
+        folder.mkdir()
+        for name in ("caffeinate", "caffeinate.exe", "systemd-inhibit", "systemd-inhibit.exe"):
+            (folder / name).write_bytes(b"")
+            (folder / name).chmod(0o755)
+    monkeypatch.chdir(tree)
+    monkeypatch.setenv("PATH", os.pathsep.join([".", "", str(installed)]))
+    started: list[str] = []
+
+    def spy(argv, **kwargs):
+        started.append(argv[0])
+        return _FakeProc()
+
+    for platform in ("darwin", "linux"):
+        with keep_awake(platform=platform, popen=spy, poll_delay=0) as status:
+            assert status.active, status
+    assert len(started) == 2
+    assert all(Path(program).resolve().parent == installed.resolve() for program in started), started
+
+
 def test_keep_awake_disabled_skips_platform_calls():
     called = False
 

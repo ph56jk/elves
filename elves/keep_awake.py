@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ctypes
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -12,6 +11,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
+
+from .brains.base import which_absolute
 
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001
@@ -114,7 +115,7 @@ def keep_awake(
     enabled: bool = True,
     on_warning: Callable[[str], None] | None = None,
     platform: str | None = None,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] = which_absolute,
     popen: Callable[..., Any] = subprocess.Popen,
     sleep: Callable[[float], None] = time.sleep,
     poll_delay: float = _POLL_DELAY_SECONDS,
@@ -125,7 +126,9 @@ def keep_awake(
     """Keep the host awake during ``run`` / ``hands`` on Linux, macOS, and Windows (best-effort).
 
     Never raises if the platform tool is unavailable or fails; invokes ``on_warning`` and yields
-    control anyway so long jobs are never blocked by power-management setup.
+    control anyway so long jobs are never blocked by power-management setup. ``which`` looks in absolute
+    ``PATH`` folders only: the run may start inside a pulled agent tree, and a '.' or empty entry would start
+    its ``./caffeinate``.
     """
     if not enabled:
         yield KeepAwakeStatus(active=False, backend="disabled")
