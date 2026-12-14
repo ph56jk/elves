@@ -891,7 +891,11 @@ app.command(name="hands", rich_help_panel="Tools")(hands_command)
 @app.command(name="export", rich_help_panel="Results")
 def export_job(
     job: str = typer.Argument(..., help="Job id (see `elves jobs`)."),
-    out: Optional[Path] = typer.Argument(None, help="Snapshot file to write (default: ./<job>.snapshot.json.gz)."),
+    out: Optional[str] = typer.Argument(
+        None,
+        help="Snapshot file to write, or a folder to put it in; a trailing / creates the folder "
+        "(default: ./<job>.snapshot.json.gz).",
+    ),
     note: str = typer.Option("", "--note", help="A short note stored in the snapshot and shown by `elves demo`."),
     env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
 ) -> None:
@@ -901,8 +905,9 @@ def export_job(
 
     try:
         settings = _checked_settings(env_file)
-        target = out if out is not None else Path(default_snapshot_name(job))
-        if target.is_dir():  # e.g. `elves export JOB elves/demo_data` writes <job>.snapshot.json.gz inside it
+        target = Path(out) if out else Path(default_snapshot_name(job))
+        # `elves export JOB elves/demo_data` writes <job>.snapshot.json.gz inside it; `exports/` creates the folder first
+        if target.is_dir() or (out or "").endswith(("/", "\\")):
             target = target / default_snapshot_name(job)
         recorded = export_job_snapshot(
             open_workshop_disk(settings), job, source={"region": settings.archil_region}, note=note

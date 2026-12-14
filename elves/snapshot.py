@@ -214,6 +214,11 @@ def dump_snapshot(snapshot: JobSnapshot) -> bytes:
 def write_snapshot(snapshot: JobSnapshot, path: Path) -> int:
     """Write ``snapshot`` to ``path`` atomically (temp file + replace); returns the number of bytes written."""
     data = dump_snapshot(snapshot)
+    if len(data) > MAX_SNAPSHOT_FILE_BYTES:  # export accepts more raw bytes than load: never write a file demo refuses
+        raise SnapshotError(
+            f"The snapshot would be {len(data)} bytes compressed, more than the {MAX_SNAPSHOT_FILE_BYTES} bytes that "
+            "`elves demo` loads; nothing was written."
+        )
     path = Path(path)
     parent = path.parent if str(path.parent) else Path(".")
     parent.mkdir(parents=True, exist_ok=True)

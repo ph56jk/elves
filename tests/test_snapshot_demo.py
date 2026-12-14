@@ -10,6 +10,7 @@ import base64
 import gzip
 import io
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -621,6 +622,20 @@ def test_cli_export_into_a_folder_writes_the_default_file_name(monkeypatch, tmp_
     res = runner.invoke(app, ["export", job, str(tmp_path)])
     assert res.exit_code == 0, res.output
     assert load_snapshot(tmp_path / f"{job}.snapshot.json.gz").job_id == job
+    for slash in {"/", os.sep}:  # a folder that does not exist yet: the trailing slash says "folder", not "file"
+        folder = tmp_path / f"new{ord(slash)}"
+        res = runner.invoke(app, ["export", job, f"{folder}{slash}"])
+        assert res.exit_code == 0, res.output
+        assert load_snapshot(folder / f"{job}.snapshot.json.gz").job_id == job
+
+
+def test_export_refuses_a_snapshot_too_big_for_demo_before_writing(monkeypatch, tmp_path):
+    recorded = JobSnapshot(job_id="20261210-1611Z-demo", objects={"export/repo.bundle": os.urandom(4096)},
+                           exported_at="2026-12-10T16:11:00Z")
+    monkeypatch.setattr(snapshot_mod, "MAX_SNAPSHOT_FILE_BYTES", 1024)
+    with pytest.raises(SnapshotError, match="that `elves demo` loads; nothing was written"):
+        write_snapshot(recorded, tmp_path / "big.snapshot.json.gz")
+    assert list(tmp_path.iterdir()) == [], "not even a temp file is left behind"
 
 
 @pytest.mark.parametrize("path", snapshot_mod.bundled_snapshots(), ids=lambda p: p.name)

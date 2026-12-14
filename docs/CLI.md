@@ -163,11 +163,11 @@ Imports the finished repository from the shared disk git bundle (`jobs/<job>/exp
 
 ## `elves export JOB [OUT]`
 
-Saves a finished job from the shared workshop disk to one gzip-compressed JSON snapshot that `elves demo` can replay anywhere without a key. It only reads the disk (`disk.list_objects` and `disk.get_object`): every object under `jobs/<job>/` is copied except the bare `repo.git/` internals (`export/repo.bundle` keeps the same history). Text objects pass through the same secret redaction as logs and reports; binaries such as the git bundle are copied verbatim. Each object is capped at 64 MiB and the file is written atomically.
+Saves a finished job from the shared workshop disk to one gzip-compressed JSON snapshot that `elves demo` can replay anywhere without a key. It only reads the disk (`disk.list_objects` and `disk.get_object`): every object under `jobs/<job>/` is copied except the bare `repo.git/` internals (`export/repo.bundle` keeps the same history). Text objects pass through the same secret redaction as logs and reports; binaries such as the git bundle are copied verbatim. Each object is capped at 64 MiB and the file is written atomically; a snapshot over the 64 MiB that `elves demo` loads is refused before anything is written.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `OUT` | `./<job>.snapshot.json.gz` | Snapshot file to write. |
+| `OUT` | `./<job>.snapshot.json.gz` | Snapshot file to write, or a folder to put `<job>.snapshot.json.gz` in: an existing folder, or a path ending in `/` (created). |
 | `--note TEXT` | empty | A short note stored in the snapshot and shown by `elves demo`. |
 | `--env-file PATH` | `.env` | The `.env` file. |
 
