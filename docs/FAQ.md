@@ -24,7 +24,7 @@ Honest answer: hackathon and individual developers typically already pay for Cla
 
 - Elves enforces subscription auth at preflight (`claude auth status` requiring `"authMethod": "claude.ai"`, never passing `--bare`; `codex login status` rejecting API-key auth with `billing_risk=True`).
 - `clean_claude_env()` and `filter_env()` build a minimal allowlist and **block** secret variables (`ANTHROPIC_*`, `OPENAI_*`, `ARCHIL_*`, `*_API_KEY`, `*_SECRET`, etc.) even if set inside allowed prefixes.
-- Users still bring their own valid `claude.ai` / ChatGPT subscription and `ARCHIL_API_KEY` (only read locally by the Python CLI/bridge via a `0600` `child.env` file, never injected into sandboxes).
+- Users still bring their own valid `claude.ai` subscription (required, because Santa always plans with Claude) and `ARCHIL_API_KEY` (only read locally by the Python CLI/bridge via a `0600` `child.env` file, never injected into sandboxes). A ChatGPT/Codex CLI login is optional and only needed for teams that include `codex`.
 
 ## What does a run cost on Archil?
 
@@ -40,7 +40,7 @@ Measured Archil compute estimates (`sandbox minutes * (vCPUs * $0.055/vCPU-h + G
 
 ## How does the security model work (`isolated` vs `contained`)?
 
-1. **Tool boundary (`isolated`):** Both `claude` and `codex` are empirically verified live via `elves doctor` (`0` local tool calls; `0` host files written):
+1. **Tool boundary (`isolated`):** Both `claude` and `codex` are empirically verified live via `elves doctor` (`0` local tool calls). The host-file evidence is specific: in historical contained runs Codex's empty `-C` working directories stayed empty (`contained_dir_clean=true`), while Claude's local shell/file tools are absent by construction:
    - **Claude Code (`isolated`):** `--tools ""`, `--strict-mcp-config`, `--allowedTools "mcp__elves__*"`.
    - **Codex CLI (`isolated`):** ephemeral stripped `-c model_catalog_json=...` (removing `apply_patch_tool_type`, `shell_type`, search, experimental tools, verified fail-closed in `check_auth`), 10 `--disable` flags, `--ignore-user-config`, `--ignore-rules`, `-s read-only`, and an empty `-C` directory.
    - **Contained fallback:** Disabled adapters (`devin`, `pi`, `agy`, `opencode`, `hermes`) stay blocked. Any future `contained` adapter requires `--allow-contained` and runs an automatic post-run empty-directory host check recorded in `summary.json` and reports.
@@ -56,7 +56,8 @@ Measured Archil compute estimates (`sandbox minutes * (vCPUs * $0.055/vCPU-h + G
 
 ## What was verified live vs offline?
 
-- **Verified live on Archil (`Dec 10, 2026`):** All **10/10** full runs (`Baseline` + `Phase 5 #1–#10`, including parallel cross-elf soft handoffs in `#8–#10`), live `sandbox.fork()` spike ([ARCHIL_NOTES.md](ARCHIL_NOTES.md)), and live `elves doctor --brains codex --json` (`isolated`, `0` local tool calls, ChatGPT auth without calling Claude).
+- **Verified live on Archil (`Dec 10, 2026`):** All **10/10 Phase 5 runs + 1 baseline** completed `done` (`Phase 5 #1–#10`, including parallel cross-elf soft handoffs in `#8–#10`, plus the earlier baseline), live `sandbox.fork()` spike ([ARCHIL_NOTES.md](ARCHIL_NOTES.md)), and live `elves doctor --brains codex --json` (`isolated`, `0` local tool calls, ChatGPT auth without calling Claude).
+
 - **Verified read-only against archived live disk & git bundles (`Dec 11, 2026`):** `PATCH_NOTES.md` generation ([demo-run/PATCH_NOTES.md](demo-run/PATCH_NOTES.md), [demo-run/north-pole-PATCH_NOTES.md](demo-run/north-pole-PATCH_NOTES.md)) and `Receipts` claim verification (`38/38` Run `#8`, `93/93` Run `#10`).
 - **Verified live on Archil with mock elves (`Dec 11, 2026`, `$0` Claude):** `elves say` human-in-the-loop chat in job `20261211-1037Z-live-elves-say-mock-demo` ([say-watch-mock.txt](demo-run/say-watch-mock.txt), both mock elves acknowledged `@you`, `0` remaining sandboxes).
 - **Verified offline (in-memory & sandbox fakes, zero live LLM calls):** `--no-keep-awake` ([elves/keep_awake.py](../elves/keep_awake.py)), `--notify` ([elves/notify.py](../elves/notify.py), mocked HTTP transports), `--review` cross-brain read-only branch review ([elves/review.py](../elves/review.py), off by default), `--repo` validation/shallow-clone/size-cap/stack inspection ([EXISTING_REPOS.md](EXISTING_REPOS.md)), `elves run --issue` ([elves/issue_loader.py](../elves/issue_loader.py)), `elves watch --replay` ([elves/watch.py](../elves/watch.py)), `scripts/make_video.py`, Windows/macOS portability hardening ([PLATFORMS.md](PLATFORMS.md)), and extended Hypothesis property/fuzz testing (`tests/test_fuzz_*.py`, including ~29.9 min randomized `max_examples=5000` sweeps).

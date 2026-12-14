@@ -164,9 +164,9 @@ Shared visual specification for **Elves** across the Video 2.0 renderer (`script
 
 All public artifacts must cite **exact** persisted metrics from [`docs/RESULTS.md`](RESULTS.md) and [`README.md`](../README.md):
 
-- **Run Reliability:** `10/10` real runs `done`, `0` merge conflicts, `0` repair rounds.
+- **Run Reliability:** `10/10 Phase 5 runs + 1 baseline done`, `0` merge conflicts, `0` repair rounds.
 - **Fork Speed:** `sandbox.fork()` clones Santa into 3–6 parallel elf sandboxes in **8.8 s**.
-- **Speedup (before soft handoffs -> Wave 1):** **3.04×** faster on Todo API (**#9** `238.2 s` vs **#6 before soft handoffs** `724.0 s`); **2.07×** on North Pole (**#10** `921.7 s` vs **#5 before soft handoffs** `1912.9 s`).
+- **Speedup context:** headline **3.04×** (Todo API **#9** `238.2 s` vs **#6** `724.0 s`) and **2.07×** (North Pole **#10** `921.7 s` vs **#5** `1912.9 s`) compare Wave 1 with the `#5`/`#6` runs before soft handoffs; those baselines also predate `2e45941` (the removal of a four-minute idle wait), so they are combined-effect comparisons. Always pair them with the cleaner like-for-like same-task/team comparison **#7 → #8 = 1.21× (n=1)**.
 - **Tests & HTTP Acceptance (Bench runs #8–#10):** `109/109` `node:test` passed (`30/0/0` + `28/0/0` + `51/0/0`), `51/51` HTTP acceptance checks (`11/11` + `16/16` + `24/24`).
 - **Archil Compute Estimates:** `~$0.054` (Run #8 Secret Santa, `300.7 s`), `~$0.041` (Run #9 Todo API), `~$0.312` (Run #10 6-elf North Pole).
-- **Replay & Mock Labels:** Historical replays show `"Replay of real run #N"`; live mock captures show `"Live Archil run · mock elves (no LLM)"`; isolation claims accurately note that Claude and Codex both verify `0 local tools` via `elves doctor` today, while `every Codex run: contained_dir_clean=true` (`0` host files written).
+- **Replay & Mock Labels:** Historical replays show `"Replay of real run #N"`; live mock captures show `"Live Archil run · mock elves (no LLM)"`. Isolation claims must say what was measured: Claude has no local shell/file tools by construction (`--tools ""`), while Codex's empty `-C` working directories stayed empty (`contained_dir_clean=true`) in historical contained runs and current Codex/Claude adapters verify `0` local tool calls via `elves doctor`.

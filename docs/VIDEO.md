@@ -32,7 +32,7 @@ These facts shape the script. Ignoring them would put a false claim in the video
 5. **QA elf.** In a real run (never with `--mock`, and not with `--no-qa`), a QA elf checks the public app URL after showtime and posts its findings in chat as `qa-elf`. The terminal shows `>> QA elf round 1/2: verifying https://…`. If it finds problems, Santa gets one repair round and the QA elf checks again.
    - This adds a minute or more before the summary box appears.
    - QA findings never fail a finished job, and the summary box does not show the QA result. Check the chat or the report's "QA findings & repairs" section before saying "QA passed".
-6. **Spawn is a fork.** Santa's sandbox is stopped once, forked into all elf sandboxes in parallel (`>> Forking Santa into 3 elf sandbox(es) in parallel`), then started again together with the live dashboard server. If the fork fails, a yellow `Fork spawn unavailable (…); falling back to fresh sandboxes.` line appears, and the run continues with `>> Spawning 3 elf sandbox(es) in parallel`. Neither path has been timed on a live run yet. `./demo.sh --mock` uses the same spawn code, so rehearse with it and quote the time from the chat line.
+6. **Spawn is a fork.** Santa's sandbox is stopped once, forked into all elf sandboxes in parallel (`>> Forking Santa into 3 elf sandbox(es) in parallel`), then started again together with the live dashboard server. If the fork fails, a yellow `Fork spawn unavailable (…); falling back to fresh sandboxes.` line appears, and the run continues with `>> Spawning 3 elf sandbox(es) in parallel`. In Runs `#8–#10` the `sandbox.fork()` call took `8.8 s` within a `9.3–10.0 s` total spawn phase; the fresh-sandbox fallback has not been timed on a live run. `./demo.sh --mock` uses the same spawn code, so rehearse with it and quote the time from the chat line.
 7. **The app URL lives about 10 minutes.** `demo.sh` passes `--keep-alive 10`. Film the phone and app shots as soon as the `Elves run summary` box appears (there is no separate `Done.` line). In an interactive terminal the box ends with a QR code for the app URL. The report link lasts 7 days and still works after the sandbox is gone.
 8. **Planning is the slow part.** In the verified run it took 287 s (4 min 47 s) of the whole job. Speed it up in the edit, and put the real time in a caption.
 9. **Merging is plain git.** The merge itself is done by the deterministic orchestrator, which runs `git merge --no-ff` in Santa's sandbox. Santa's Claude brain is used only for repair rounds. The script's wording reflects this.
@@ -87,10 +87,10 @@ At about 2.5 words per second, every voice-over line fits its time slot. "@menti
 [`examples/north-pole.md`](../examples/north-pole.md) is a larger task with eight work packages built around one shared data layer. Its coordination rules have the data-layer owner announce `READY` with an @mention, and have the packages that consume it confirm against the pushed code. This gives the chat real reasons for elves to talk to each other:
 
 ```bash
-uv run elves run --task-file examples/north-pole.md --elves 8 --keep-alive 10
+uv run elves run --task-file examples/north-pole.md --team claude:3,codex:3 --keep-alive 10
 ```
 
-This task has not been run live yet. It uses 9 sandboxes and will plan for longer than the Secret Santa demo. Its run will also be much longer. A task starts only after every task it depends on has finished and been merged, and the longest dependency chain here (store → sleigh → stats → server → qa) means at least five sequential waves. Narrate only the @mentions that actually appear.
+This task ran live as Phase 5 `#10` with `--team claude:3,codex:3` (Santa + 6 elves): `921.7 s` total, `3` waves, `22` pulled commits, `51/0/0` `node:test` passed, `24/24` HTTP acceptance checks, `0` merge conflicts and `0` repair rounds. A fresh recording will still plan for longer than the Secret Santa demo and run much longer. Its dependency chain is deeper, so narrate only the @mentions that actually appear.
 
 ## X posts
 
@@ -165,7 +165,7 @@ Verified run: Santa + 3 elves = 4 Archil sandboxes, 63 s of parallel elf work, 0
 
 Code: REPO_URL
 
-Try it (needs uv, Python 3.12+, an Archil API key, and Claude Code logged in with a claude.ai account):
+Try it (needs uv, Python 3.12+, an Archil API key, and Claude Code logged in with a claude.ai account; Codex CLI login is optional unless the team uses codex):
   uv sync
   cp .env.example .env        # set ARCHIL_API_KEY
   uv run elves init

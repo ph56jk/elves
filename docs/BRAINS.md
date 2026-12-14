@@ -10,7 +10,7 @@
 
 Further notes:
 - **Santa:** planning and repair always use `claude` (`--santa` accepts no other value).
-- **Codex:** runs with a stripped ephemeral `model_catalog_json` (generated from `codex debug models` via `load_isolated_model_catalog()` and removed on exit) so built-in `apply_patch` is absent from the model-visible schema. Historical live runs recorded before `model_catalog_json` isolation (`Phase 5 #2–#10`) ran Codex as `contained` (`contained_dir_clean=true`, 0 host files written); `elves/orchestrator.py` retains the empty-dir check and Contained Mode report banner for any future contained adapter (`requires_allow_contained=True`).
+- **Codex:** runs with a stripped ephemeral `model_catalog_json` (generated from `codex debug models` via `load_isolated_model_catalog()` and removed on exit) so built-in `apply_patch` is absent from the model-visible schema. Historical live runs recorded before `model_catalog_json` isolation (`Phase 5 #2–#10`) ran Codex as `contained`; the measured host-file check was that each empty `-C` working directory stayed empty (`contained_dir_clean=true`). `elves/orchestrator.py` retains the empty-dir check and Contained Mode report banner for any future contained adapter (`requires_allow_contained=True`).
 - **Details:** the policy table and the doctor results are at the end of this file ([Multi-Brain Enablement Policy](#multi-brain-enablement-policy)).
 
 Everything from here to that section is the **reconnaissance written before implementation**. Read it as background. Some of its open questions were answered later, for example the `authMethod` label in the [host re-verification addendum](#host-re-verification-addendum-clean_claude_env--codex-features-list).
