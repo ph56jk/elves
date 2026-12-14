@@ -76,6 +76,14 @@ def test_report_brain_summary_rows_group_mock_elves_under_mock():
     assert rows and {row["brain"] for row in rows} == {"mock"}
 
 
+def test_report_brain_summary_does_not_claim_the_local_mock_is_isolated():
+    rows = brain_summary_rows(_report_data("mock"))
+    assert rows[0]["isolation"] == "-"
+
+    real_rows = brain_summary_rows(_report_data("claude"))
+    assert real_rows[0]["isolation"] == "isolated"
+
+
 def test_report_markdown_labels_agents_with_mock_not_claude():
     md = render_report_markdown(_report_data("mock"))
     assert "| mock |" in md  # the Multi-model team table groups the elves under mock

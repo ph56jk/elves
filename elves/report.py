@@ -298,10 +298,17 @@ def brain_summary_rows(data: ReportData) -> list[dict[str, str]]:
             outcome = "passed"
         else:
             outcome = "unknown"
+        adapter = ADAPTERS.get(brain)
+        if brain in contained:
+            isolation = "contained"
+        elif adapter is not None:
+            isolation = adapter.isolation
+        else:
+            isolation = "-"  # no adapter/runner exists to isolate (notably the local mock elf)
         rows.append(
             {
                 "brain": brain,
-                "isolation": "contained" if brain in contained else "isolated",
+                "isolation": isolation,
                 "elves": ", ".join(agents),
                 "tool_calls": str(tool_calls) if saw_tool_calls else "-",
                 "time": f"{seconds:.0f}s" if saw_seconds else "-",
