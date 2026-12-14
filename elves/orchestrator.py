@@ -2249,19 +2249,26 @@ def _integrate(
     _sh(santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push main")
 
 
-def _wait_for_app(santa: Any, port: int) -> bool:
+def _wait_for_app(santa: Any, port: int) -> tuple[bool, int | None]:
+    """Probe ``/`` until it answers below 500: ``(up, the last 5xx status seen)``.
+
+    An app that answers a server error is listening, so its callers must not report it as not listening.
+    """
     probe = (
         "python3 -c \"import urllib.request,urllib.error\n"
         "try:\n print(urllib.request.urlopen('http://127.0.0.1:%d/',timeout=3).status)\n"
         "except urllib.error.HTTPError as e:\n print(e.code)\"" % port
     )
+    server_error = None
     for _ in range(25):
         probe_res = exec_with_retry(santa, probe, timeout_seconds=15)
         out = probe_res.stdout.strip()
         if probe_res.exit_code == 0 and out.isdigit() and int(out) < 500:
-            return True
+            return True, None
+        if probe_res.exit_code == 0 and out.isdigit():
+            server_error = int(out)
         time.sleep(1)
-    return False
+    return False, server_error
 
 
 def _run_live_qa(
@@ -2487,8 +2494,14 @@ def _run_qa_loop(
             except Exception:
                 pass
             app_proc = run.santa.run(plan.integration.start, cwd=WORK)
-            if not _wait_for_app(run.santa, port):
-                print_warning(console, "the app did not restart after the QA repair")
+            up, server_error = _wait_for_app(run.santa, port)
+            if not up:
+                print_warning(
+                    console,
+                    f"the app on port {port} answered GET / with HTTP {server_error} after the QA repair"
+                    if server_error
+                    else "the app did not restart after the QA repair",
+                )
                 break
             url = expose_port_url(run.santa, port)
             result.app_url = url
@@ -3007,8 +3020,13 @@ def run_job(
         run.stage("Starting the app")
         app_proc = run.santa.run(plan.integration.start, cwd=WORK)
         port = plan.integration.port
-        if not _wait_for_app(run.santa, port):
-            raise OrchestratorError("the app did not start listening on its port")
+        up, server_error = _wait_for_app(run.santa, port)
+        if not up:
+            raise OrchestratorError(
+                f"the app on port {port} answered GET / with HTTP {server_error}"
+                if server_error
+                else "the app did not start listening on its port"
+            )
         url = expose_port_url(run.santa, port)
         result.app_url = url
         meta.app_url = url
