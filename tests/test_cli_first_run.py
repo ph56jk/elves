@@ -53,6 +53,7 @@ def test_init_with_placeholder_key_fails_without_calling_archil(runner, tmp_path
     result = runner.invoke(app, ["init", "--env-file", str(env)])
     assert result.exit_code == 1
     assert "placeholder" in result.output
+    assert "What to do next:" in result.output
     assert "Traceback" not in result.output
 
 
@@ -64,6 +65,20 @@ def test_init_without_env_file_says_to_copy_the_example(runner, tmp_path):
     assert "cp .env.example .env" in out
 
 
+def test_init_without_a_key_prints_the_error_then_the_three_step_guide(runner, tmp_path):
+    result = runner.invoke(app, ["init"])
+    out = _one_line(result.output)
+    assert result.exit_code == 1
+    assert "ARCHIL_API_KEY is not set" in out
+    assert "What to do next:" in out
+    assert out.index("ARCHIL_API_KEY is not set") < out.index("What to do next:")
+    assert "0. No Archil key yet? elves demo" in out
+    assert "1. Set ARCHIL_API_KEY in .env" in out
+    assert "2. Create the shared workshop disk: elves init." in out
+    assert '3. Try scripted elves on Archil: elves run --mock "Build a tiny app".' in out
+    assert "Exit: 1" not in out
+
+
 def test_init_with_unknown_region_names_the_variable(runner, tmp_path):
     env = _env(tmp_path, f"ARCHIL_API_KEY={KEY}\nARCHIL_REGION=us-east-1\n")
     result = runner.invoke(app, ["init", "--env-file", str(env)])
@@ -71,6 +86,7 @@ def test_init_with_unknown_region_names_the_variable(runner, tmp_path):
     assert result.exit_code == 1
     assert "ARCHIL_REGION='us-east-1' is not an Archil region" in out
     assert "aws-us-east-1" in out
+    assert "What to do next:" not in out
 
 
 def test_init_reuses_an_existing_workshop_disk_instead_of_creating_another(runner, tmp_path, monkeypatch):

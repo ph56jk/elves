@@ -33,7 +33,7 @@ Start here when you have no Archil key yet: replays a recorded real run on your 
 
 ## `elves init`
 
-Creates the shared `elves-workshop` disk and writes its id to the `ELVES_DISK_ID=` line of the `.env` file. If `ELVES_DISK_ID` is already set, it only verifies that the disk can be opened.
+Creates the shared `elves-workshop` disk and writes its id to the `ELVES_DISK_ID=` line of the `.env` file. If `ELVES_DISK_ID` is already set, it only verifies that the disk can be opened. A successful init prints the three commands to try next; when the Archil key is missing or invalid, the error is followed by the three-step setup guide.
 
 | Option | Default | Meaning |
 |---|---|---|

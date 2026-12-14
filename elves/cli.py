@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
 
@@ -55,15 +56,19 @@ def _bundled_demo_available() -> bool:
 
 
 def _print_next_steps(
-    steps: tuple[str, str, str], *, leading_blank: bool = False, show_demo_step: bool = False
+    steps: tuple[str, str, str],
+    *,
+    leading_blank: bool = False,
+    show_demo_step: bool = False,
+    output: Console = console,
 ) -> None:
     if leading_blank:
-        console.print()
-    console.print(Text("What to do next:", style="bold"))
+        output.print()
+    output.print(Text("What to do next:", style="bold"))
     if show_demo_step:
-        console.print(safe_text("  0. No Archil key yet? elves demo"))
+        output.print(safe_text("  0. No Archil key yet? elves demo"))
     for number, step in enumerate(steps, start=1):
-        console.print(safe_text(f"  {number}. {step}"))
+        output.print(safe_text(f"  {number}. {step}"))
 
 
 def _version(value: bool) -> None:
@@ -83,8 +88,10 @@ def main(
         typer.echo(ctx.get_help())
 
 
-def _fail(message: str, *, soft_wrap: bool = False) -> None:
+def _fail(message: str, *, soft_wrap: bool = False, before_exit: Callable[[], None] | None = None) -> None:
     err.print(safe_text(message, style="red"), soft_wrap=soft_wrap)
+    if before_exit is not None:
+        before_exit()
     raise typer.Exit(1)
 
 
@@ -93,7 +100,9 @@ def _interactive() -> bool:
     return sys.stdin.isatty()
 
 
-def _fail_friendly(exc: BaseException, prefix: str | None = None) -> None:
+def _fail_friendly(
+    exc: BaseException, prefix: str | None = None, *, before_exit: Callable[[], None] | None = None
+) -> None:
     """Print a short secret-safe error (and any actionable hint) instead of a traceback."""
     from .errors import format_friendly_error
 
@@ -102,7 +111,7 @@ def _fail_friendly(exc: BaseException, prefix: str | None = None) -> None:
         message = f"{prefix}: {message}"
     if hint:
         message = f"{message} Hint: {hint}"
-    _fail(message, soft_wrap=True)
+    _fail(message, soft_wrap=True, before_exit=before_exit)
 
 
 def _parse_elves_option(value: str) -> int | str:
@@ -188,8 +197,15 @@ def init(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
     from . import preflight
     from .archil_client import create_workshop_disk, find_workshop_disks, open_workshop_disk
 
+    key_error = False
     try:
-        settings = _checked_settings(env_file)
+        settings = load_settings(env_file)
+        try:
+            preflight.check_archil_key(settings, env_file)
+        except ConfigError:
+            key_error = True
+            raise
+        preflight.check_region(settings)
         if settings.elves_disk_id:
             disk = preflight.open_disk_or_explain(settings, open_workshop_disk)
             console.print(f"Workshop disk ready: [bold]{disk.id}[/bold]")
@@ -208,7 +224,19 @@ def init(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
         console.print(f"Saved it as ELVES_DISK_ID in {env_file}.", soft_wrap=True)
         _print_next_steps(_AFTER_INIT_NEXT_STEPS, leading_blank=True)
     except ConfigError as exc:
-        _fail_friendly(exc)
+        _fail_friendly(
+            exc,
+            before_exit=(
+                lambda: _print_next_steps(
+                    _SETUP_NEXT_STEPS,
+                    leading_blank=True,
+                    show_demo_step=_bundled_demo_available(),
+                    output=err,
+                )
+                if key_error
+                else None
+            ),
+        )
     except Exception as exc:
         _fail_friendly(exc)
 
