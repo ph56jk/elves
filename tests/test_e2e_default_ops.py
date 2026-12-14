@@ -1,4 +1,5 @@
-"""A default `elves run` must drive Archil exactly as it did before wave 4 (baseline commit c3607a2).
+"""A default `elves run` must make exactly the sandbox API calls its golden records: those it made before wave 4
+(baseline commit c3607a2), plus the default-path bug fixes that the golden's ``rerecorded`` list names.
 
 Wave 4 added ``--notify``, ``--review``, ``elves say``, receipts, patch notes and keep-awake (on by default, laptop
 side). None of them may change what a run with no new flags does to its sandboxes. This module records every sandbox
@@ -21,9 +22,15 @@ What is recorded (by wrapping the fakes from the test; product code is never pat
 - the outcome (status, merged branches, conflicts, heal rounds, tests, commits, app URL...) and the fake world's
   isolation violations and harness errors (both empty; a brain started without its isolation flags is a violation).
 
-Laptop-side facts are deliberately not compared: prompts and other ``claude`` flags, the brain environment, disk
-writes, local processes, temp files and OS calls. Wave 4 changed some of them on purpose (an operator-priority rule
-in the elf prompt, the notify namespace in the brain env filter, PATCH_NOTES.md, local receipts, keep-awake).
+Not compared: laptop-side facts (prompts and other ``claude`` flags, the brain environment, local processes, temp
+files, OS calls) and, on the Archil side, the workshop disk API (a default run now writes
+``jobs/<JOB>/result/PATCH_NOTES.md``, a directory Santa's dashboard serves, and reads the bundle for receipts), the
+``elves bridge`` process start-up (the scripted brains build ``BridgeCore`` directly), calls to sandbox APIs the
+fake does not model, and connection-loss fault paths (no scenario loses a connection, so 4bca64b's exec retries are
+not pinned).
+Wave 4 changed some of these on purpose (an operator-priority rule in the elf prompt, the notify namespace in the
+brain env filter, PATCH_NOTES.md, local receipts, keep-awake). A default run must not make any HTTP request through
+httpx either: E2EHarness answers httpx offline (FakeNet), and the test fails if a default run sent it anything.
 
 Normalisation makes two runs of the same code produce the same text: the job id, run token and sandbox ids become
 ``<JOB>``, ``<RUN>`` and ``<sbx:elf-1>``; laptop temp dirs become ``<tmp>/...-<rand>``; a commit SHA (or a prefix of
@@ -41,32 +48,41 @@ fork; ``clean`` needs no repair; ``replan`` gets its first plan rejected; ``retr
 reset to the merged main and retried.
 
 The goldens are ``tests/snapshots/default_run_ops/<scenario>.json``: one operation per line with sorted keys, strings
-longer than 120 characters in a ``blobs`` table (keyed by sha256, stored as lines). They were recorded in the c3607a2
-tree, and branch opus4-e2e (every wave-4 feature plus the fixes it carries) matched them byte for byte.
+longer than 120 characters in a ``blobs`` table (keyed by sha256, stored as lines), and a mount with every field of
+``archil.SandboxMountSpec`` (a read-only workshop mount must show). The baseline is recorded in the c3607a2 tree;
+branch opus4-e2e (every wave-4 feature plus the fixes it carried) matched it byte for byte until it took
+opus4-core's 4e2fc2b, a default-path fix. Each re-record names its default-path bug fixes in the golden's
+``rerecorded`` list, and a failure message shows that provenance: the goldens are the baseline plus those re-records.
 
 If this test fails, the default path changed. A new feature or option must never be the cause: put its behaviour
 behind the option that needs it. The ONLY other legitimate cause is a deliberate fix of a proven bug on the default
-path (for example 4e2fc2b, whose ``_pushed_head`` no longer runs ``git rev-parse --short A B``, which real git
-rejects). Then re-record at HEAD with a reason that names the fix,
-``ELVES_RECORD_GOLDEN=<dir> ELVES_RECORD_GOLDEN_REASON="<commit>: <why the ops change>"``, check that the diff this
-test printed contains only that fix's operations, and commit the new goldens with that reason. Without a reason,
-record mode refuses a tree that has wave-4 modules. To re-record the c3607a2 baseline itself (Git Bash, from the
-repository root; it does not touch git state)::
+path (for example 2f2c0e4, opus4-core's 4e2fc2b, whose ``_pushed_head`` no longer runs ``git rev-parse --short A B``,
+which real git rejects). Then re-record at HEAD with a reason that names the fix,
+``ELVES_RECORD_GOLDEN=<dir> ELVES_RECORD_GOLDEN_REASON="<commit>: <why the ops change>"``, check that
+``<dir>/<scenario>.diff`` (what changed against the committed golden) contains only that fix's operations, and commit
+the new goldens: the reason is stored in them. Without a reason, record mode refuses a tree that has wave-4 modules,
+and it never runs in CI. To record the c3607a2 baseline itself with this module (Git Bash, from the repository root;
+it does not touch git state)::
 
     base="$(mktemp -d)/base" && mkdir -p "$base" && git archive c3607a2 | tar -x -C "$base"
     cp tests/test_e2e_default_ops.py tests/conftest.py "$base/tests/"   # HEAD's conftest also hides installed brain CLIs
     (cd "$base" && ELVES_RECORD_GOLDEN="$base/golden" uv run --python 3.13 pytest -q -p no:cacheprovider tests/test_e2e_default_ops.py)
-    cp "$base/golden/"*.json tests/snapshots/default_run_ops/
-    uv run --python 3.13 pytest -q -p no:cacheprovider tests/test_e2e_default_ops.py   # must pass here at HEAD
 
-Record mode (``ELVES_RECORD_GOLDEN=<dir>``) writes ``<dir>/<scenario>.json`` and skips the comparison. In a tree that
-contains wave-4 modules it also needs ``ELVES_RECORD_GOLDEN_REASON``.
+``$base/golden/<scenario>.json`` then differs from the committed golden only by the operations of the fixes its
+``rerecorded`` list names (none at all if that list is empty: then the goldens are that recording).
+
+Record mode (``ELVES_RECORD_GOLDEN=<dir>``, a path relative to the current directory or absolute) writes
+``<dir>/<scenario>.json`` (plus, when it differs from the committed golden, the whole ``<dir>/<scenario>.diff``) and
+skips the comparison. In a tree that contains wave-4 modules it also needs ``ELVES_RECORD_GOLDEN_REASON``. A golden
+that a merge left with conflict markers fails the comparison; record mode then records afresh, with a warning that
+the old ``rerecorded`` list (lost with the unreadable golden) must be merged back by hand.
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
+import dataclasses
 import difflib
 import functools
 import hashlib
@@ -78,6 +94,7 @@ import tempfile
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -87,7 +104,7 @@ from fakes import E2EHarness, WishListScenario
 
 BASELINE = "c3607a2"
 GOLDEN_DIR = Path(__file__).parent / "snapshots" / "default_run_ops"
-RECORD_DIR = os.environ.get("ELVES_RECORD_GOLDEN")
+RECORD_DIR = str(Path(os.environ["ELVES_RECORD_GOLDEN"]).resolve()) if os.environ.get("ELVES_RECORD_GOLDEN") else None
 # Why a golden is re-recorded after the baseline: the default-path bug fix that changes the ops (see the docstring).
 RECORD_REASON = os.environ.get("ELVES_RECORD_GOLDEN_REASON", "").strip()
 # Modules wave 4 added: without a RECORD_REASON, record mode refuses a tree that has any of them.
@@ -256,15 +273,21 @@ class Recorder:
         return self
 
 
-def _block_real_network(mp: pytest.MonkeyPatch) -> None:
+def _block_real_network(mp: pytest.MonkeyPatch) -> list[str]:
     """Archil's SDK, --notify and --issue speak httpx; urllib ends in http.client. The harness fakes urllib's
-    urlopen; anything that still reaches a real transport fails the test instead of leaving the machine."""
+    urlopen, and E2EHarness then answers httpx with its offline FakeNet (the test asserts a default run sent it
+    nothing). Anything that still reaches a real transport is refused instead of leaving the machine, and listed in
+    the returned attempts, which the test asserts empty: a product that swallows the refusal still fails it."""
+    attempts: list[str] = []
 
     def refuse(*args, **kwargs):
+        where = [str(getattr(a, "url", "") or getattr(a, "host", "")) for a in args]  # httpx request, http.client
+        attempts.append(next((w for w in where if w), "?"))
         raise AssertionError("an offline test tried to use the network")
 
     mp.setattr(httpx.HTTPTransport, "handle_request", refuse)
     mp.setattr(http.client.HTTPConnection, "connect", refuse)
+    return attempts
 
 
 # -------------------------------------------------------------------------------------------------- normalising
@@ -394,10 +417,16 @@ class Normaliser:
             return f"<sbx:{self.label(v)}>"
         if v is None or isinstance(v, (bool, int, float)):
             return v
-        if hasattr(v, "disk") and hasattr(v, "path"):  # archil.SandboxMountSpec
+        if hasattr(v, "disk") and hasattr(v, "path"):  # archil.SandboxMountSpec: every field, the disk by its id
             disk = v.disk
-            return {"mount": {"disk": getattr(disk, "id", repr(disk)), "path": self.value(v.path),
-                              "subdirectory": self.value(getattr(v, "subdirectory", None))}}
+            mount = {"disk": getattr(disk, "id", repr(disk)), "path": self.value(v.path),
+                     "subdirectory": self.value(getattr(v, "subdirectory", None))}
+            if dataclasses.is_dataclass(v) and not isinstance(v, type):
+                for f in dataclasses.fields(v):  # read_only, conditional, queue_ms...
+                    mount.setdefault(f.name, self.value(getattr(v, f.name)))
+            return {"mount": mount}
+        if dataclasses.is_dataclass(v) and not isinstance(v, type):  # any other argument object: all its fields
+            return {type(v).__name__: self.value({f.name: getattr(v, f.name) for f in dataclasses.fields(v)})}
         return f"<{type(v).__name__}>"
 
     def thread(self, name: str) -> str:
@@ -573,6 +602,7 @@ def render(record: dict) -> str:
     sections = [
         ("scenario", _line(record["scenario"])),
         ("baseline", _line(record["baseline"])),
+        ("rerecorded", items(record.get("rerecorded", []), " ", lambda v, _: _line(v))),
         ("result", mapping(dict(sorted(record["result"].items())), lambda v, _: _line(v))),
         ("violations", items(record["violations"], " ", lambda v, _: _line(v))),
         ("harness_errors", items(record["harness_errors"], " ", lambda v, _: _line(v))),
@@ -586,6 +616,7 @@ def render(record: dict) -> str:
 def load_golden(path: Path) -> dict:
     record = json.loads(path.read_text(encoding="utf-8"))
     record["blobs"] = {k: "\n".join(lines) for k, lines in record["blobs"].items()}
+    record.setdefault("rerecorded", [])
     return record
 
 
@@ -598,14 +629,14 @@ def _per_box(record: dict) -> list[str]:
     return [f"[{key}] {op}" for key in sorted(boxes) for op in boxes[key]]
 
 
-def _unified(a: list[str], b: list[str], title: str, limit: int = 8000) -> str:
+def _unified(a: list[str], b: list[str], title: str, limit: int | None = 8000) -> str:
     text = "\n".join(difflib.unified_diff(a, b, "golden", "now", n=2, lineterm=""))
-    if len(text) > limit:
+    if limit is not None and len(text) > limit:
         text = text[:limit] + f"\n... ({len(text) - limit} more characters)"
     return f"--- {title} ---\n{text}\n" if text else ""
 
 
-def _changed_blobs(golden: dict, now: dict) -> str:
+def _changed_blobs(golden: dict, now: dict, limit: int | None = 3000) -> str:
     """Line diffs of the long strings (commands, outputs, file contents) that took each other's place."""
     a = render(golden).split('\n "blobs"')[0].splitlines()
     b = render(now).split('\n "blobs"')[0].splitlines()
@@ -626,22 +657,27 @@ def _changed_blobs(golden: dict, now: dict) -> str:
         seen.add((k_old, k_new))
         old = golden["blobs"].get(k_old, "").split("\n") if k_old else []
         new = now["blobs"].get(k_new, "").split("\n")
-        out.append(_unified(old, new, f"blob {k_old or '(new)'} -> {k_new}", limit=3000))
+        out.append(_unified(old, new, f"blob {k_old or '(new)'} -> {k_new}", limit=limit))
     return "".join(out)
 
 
-def explain(golden: dict, now: dict, path: Path) -> str:
+def explain(golden: dict, now: dict, path: Path, *, whole: bool = False) -> str:
+    """Why the record differs from the golden; ``whole`` (record mode's .diff) leaves no diff cut short."""
     root = GOLDEN_DIR.parents[2]  # the repository
     shown = path.relative_to(root) if path.is_relative_to(root) else path
+    since = "; ".join(golden.get("rerecorded") or []) or "none"
     return (
-        f"The default run's sandbox operations differ from the {BASELINE} golden {shown.as_posix()}.\n"
-        "A default `elves run` (no new options) must drive Archil exactly as before: put the new behaviour behind the "
-        "option that needs it. Only a deliberate fix of a proven default-path bug may change these operations; then "
+        f"The default run's sandbox operations differ from the golden {shown.as_posix()} (baseline "
+        f"{golden.get('baseline', BASELINE)}; re-recorded since for: {since}).\n"
+        "A default `elves run` (no new options) must drive Archil exactly as its golden records: put the new "
+        "behaviour behind the option that needs it. Only a deliberate fix of a proven default-path bug may change "
+        "these operations; then "
         "re-record with ELVES_RECORD_GOLDEN and ELVES_RECORD_GOLDEN_REASON naming the fix (see this module's "
         "docstring).\n\n"
-        + _unified(_per_box(golden), _per_box(now), "ops per sandbox (- golden, + now)")
-        + _unified(render(golden).splitlines(), render(now).splitlines(), "the whole record, in run order")
-        + _changed_blobs(golden, now)
+        + _unified(_per_box(golden), _per_box(now), "ops per sandbox (- golden, + now)", None if whole else 8000)
+        + _unified(render(golden).splitlines(), render(now).splitlines(), "the whole record, in run order",
+                   None if whole else 8000)
+        + _changed_blobs(golden, now, None if whole else 3000)
     )
 
 
@@ -650,6 +686,27 @@ def _baseline_tree() -> bool:
 
     root = Path(elves.__file__).parent
     return not any((root / f"{name}.py").exists() for name in WAVE4_MODULES)
+
+
+def test_the_normaliser_records_every_mount_field_and_argument_object():
+    """A workshop mount that turns read-only (or changes any other SandboxMountSpec field) changes the record, and so
+    does any other dataclass argument: no dataclass an SDK call is given collapses to its bare type name."""
+    import archil
+
+    n = Normaliser(fakes.FakeArchil(), "job")
+    disk = SimpleNamespace(id="disk-e2e")
+    writable = n.value(archil.SandboxMountSpec(disk=disk, path="/mnt/workshop"))
+    read_only = n.value(archil.SandboxMountSpec(disk=disk, path="/mnt/workshop", read_only=True))
+    assert writable == {"mount": {"disk": "disk-e2e", "path": "/mnt/workshop", "subdirectory": None,
+                                  "read_only": False, "conditional": False, "queue_ms": None}}
+    assert read_only["mount"]["read_only"] is True and read_only != writable
+
+    @dataclasses.dataclass
+    class Limits:
+        cpus: int
+        mem_mib: int
+
+    assert n.value(Limits(2, 4096)) == {"Limits": {"cpus": 2, "mem_mib": 4096}}
 
 
 # -------------------------------------------------------------------------------------------------- scenarios
@@ -672,8 +729,9 @@ class _ShortWaitAfterPush(WishListScenario):
 
 
 def _harness(mp: pytest.MonkeyPatch, **kwargs) -> tuple[Recorder, E2EHarness]:
-    _block_real_network(mp)
+    refused = _block_real_network(mp)
     rec = Recorder().install(mp)  # before the harness, which binds urllib.request.urlopen to FakeArchil.urlopen
+    rec.refused_network = refused
     if "scenario" not in kwargs:
         kwargs.setdefault("chat_wait_seconds", CHAT_WAIT_SECONDS)
     return rec, E2EHarness(mp, **kwargs)
@@ -745,22 +803,45 @@ SCENARIOS = {
 
 @pytest.mark.parametrize("scenario", list(SCENARIOS))
 def test_default_run_drives_the_sandboxes_exactly_as_c3607a2(scenario, monkeypatch, tmp_path):
+    if RECORD_DIR and os.environ.get("CI"):
+        pytest.fail("ELVES_RECORD_GOLDEN is set in CI: goldens are only ever re-recorded by hand")
     if RECORD_DIR and not _baseline_tree() and not RECORD_REASON:
         pytest.fail(f"ELVES_RECORD_GOLDEN is set in a tree with wave-4 modules: re-record only for a default-path bug "
                     f"fix, named in ELVES_RECORD_GOLDEN_REASON (the goldens come from {BASELINE})")
     rec, h, outcome = SCENARIOS[scenario](monkeypatch, tmp_path)
     assert outcome["status"] == "done", h.explain()
     assert not h.world.violations and not h.world.harness_errors, h.explain()
+    net = getattr(h, "net", None)  # E2EHarness's offline httpx; the c3607a2 harness has none (_block_real_network)
+    assert net is None or not net.requests, f"a default run made HTTP requests: {[str(r.url) for r in net.requests]}"
+    assert not rec.refused_network, f"a default run tried to reach the network: {rec.refused_network}"
     record, warnings = normalise(rec, h.world, h.job_id, outcome, scenario)
     assert not warnings, f"the thread interleaving cannot be canonicalised: {warnings}"
-    text = render(record)
+    path = GOLDEN_DIR / f"{scenario}.json"
+    golden, unreadable = None, ""
+    if path.exists():
+        try:
+            golden = load_golden(path)
+        except ValueError as exc:  # not JSON: a merge left conflict markers in it, say
+            if not RECORD_DIR:
+                pytest.fail(f"the golden {path.name} is not valid JSON ({exc}): a merge conflict? Re-record it (see "
+                            "this module's docstring) and merge its rerecorded list by hand", pytrace=False)
+            unreadable = (f"; WARNING: the committed {path.name} is not valid JSON ({exc}), so its rerecorded list "
+                          "is lost: merge it back by hand")
+    record["rerecorded"] = list(golden["rerecorded"]) if golden else []  # provenance, not run output
     if RECORD_DIR:
+        if RECORD_REASON and not _baseline_tree():
+            record["rerecorded"].append(RECORD_REASON)
+        text = render(record)
         target = Path(RECORD_DIR) / f"{scenario}.json"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8", newline="\n")
-        pytest.skip(f"recorded {target}")
-    path = GOLDEN_DIR / f"{scenario}.json"
-    assert path.exists(), f"no golden {path}: record it in the {BASELINE} tree (see this module's docstring)"
-    golden = load_golden(path)
+        diff = target.with_suffix(".diff")
+        if golden is not None and render(golden) != text:  # what the re-record changes, to check before committing it
+            diff.write_text(explain(golden, record, path, whole=True), encoding="utf-8", newline="\n")
+        elif diff.exists():
+            diff.unlink()  # from an earlier recording
+        pytest.skip(f"recorded {target}{unreadable}")
+    text = render(record)
+    assert golden is not None, f"no golden {path}: record it in the {BASELINE} tree (see this module's docstring)"
     if render(golden) != text:
         pytest.fail(explain(golden, record, path), pytrace=False)

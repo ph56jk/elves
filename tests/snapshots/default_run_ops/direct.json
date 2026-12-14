@@ -1,6 +1,10 @@
 {
  "scenario": "direct",
  "baseline": "c3607a2",
+ "rerecorded": [
+  "coord/integ bb9a4b5: 2f1b3f5 (bridge writes scan for symlinks and keep file modes), d1f87b4 (grep checks that its path exists), 2f2c0e4 (_pushed_head without --short: real git rejects --short with two revisions)",
+  "integ 61801a1: f129eaf (bound exec output collection: every exec passes collect_output=False and an on_output callback)"
+ ],
  "result": {
   "app_url": "https://3000-<sbx:santa>.sandbox.fake-archil.dev",
   "commits_by_agent": {"elf-1": ["<C:5bcf3d9f/7> feat: wish store module"], "elf-2": ["<C:7a97be4d/7> feat: http api server"], "elf-3": ["<C:8f07d766/7> feat: web ui"], "santa": ["<C:56436bf5/7> Merge elf-1/store (store)", "<C:52f070f5/7> Merge elf-2/api (api)", "<C:eb7b97cd/7> Merge elf-3/ui (ui)"]},
@@ -20,7 +24,7 @@
  "timeline": [
   {"box": "<claude:cli>", "by": "orchestrator", "mcp": null, "op": "claude.run"},
   {"box": "<account>", "by": "orchestrator", "op": "sandboxes.list", "result": ["<sbx:bystander>"]},
-  {"box": "santa", "by": "orchestrator", "kw": {"base_image": "node:24-bookworm", "labels": {"agent": "santa", "app": "elves", "job": "<JOB>", "run": "<RUN>"}, "max_ttl_seconds": 5700, "mem_size_mib": 4096, "mounts": [{"mount": {"disk": "disk-e2e", "path": "/workshop", "subdirectory": "jobs/<JOB>"}}], "name": "elves-<JOB>-santa", "on_timeout": "delete", "vcpu_count": 2}, "op": "create"},
+  {"box": "santa", "by": "orchestrator", "kw": {"base_image": "node:24-bookworm", "labels": {"agent": "santa", "app": "elves", "job": "<JOB>", "run": "<RUN>"}, "max_ttl_seconds": 5700, "mem_size_mib": 4096, "mounts": [{"mount": {"conditional": false, "disk": "disk-e2e", "path": "/workshop", "queue_ms": null, "read_only": false, "subdirectory": "jobs/<JOB>"}}], "name": "elves-<JOB>-santa", "on_timeout": "delete", "vcpu_count": 2}, "op": "create"},
   {"box": "santa", "by": "orchestrator", "cmd": "<blob:f638da63b84d:211>", "kw": {"collect_output": false, "on_output": "<callback>", "timeout_seconds": 120}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
   {"box": "santa", "by": "orchestrator", "cmd": "python3 -m http.server 8080 --bind 0.0.0.0 --directory /workshop/result", "kw": {"cwd": "/workshop/result"}, "op": "run", "result": {"alive": true, "kind": "static", "port": 8080}},
   {"box": "santa", "by": "orchestrator", "op": "process.disconnect", "process": "python3 -m http.server 8080 --bind 0.0.0.0 --directory /workshop/result", "process_cwd": "/workshop/result"},
