@@ -187,7 +187,11 @@ def _checked_settings(env_file: Path) -> Settings:
 @app.command(rich_help_panel="Start")
 def demo(
     snapshot: Optional[Path] = typer.Argument(
-        None, help="A job snapshot from `elves export`, or a folder of them (default: the recorded live run bundled with Elves)."
+        None,
+        help=(
+            "A job snapshot from `elves export`, a folder of them, or part of a bundled recording's name: "
+            "`north-pole` is real Run #10 (6 elves, the default), `secret-santa` real Run #8 (3 elves)."
+        ),
     ),
     speed: Optional[float] = typer.Option(
         None, "--speed", help="Replay speed multiplier (default: play the whole run in about 30 seconds)."
@@ -203,7 +207,14 @@ def demo(
 ) -> None:
     """Start here: replay a recorded real run offline. No Archil key, no sandboxes, no LLM calls."""
     from .demo import DemoError, run_demo
-    from .snapshot import SnapshotError, bundled_snapshots, load_snapshot, resolve_snapshot_path
+    from .snapshot import (
+        SnapshotError,
+        bundled_snapshot_names,
+        bundled_snapshots,
+        find_bundled_snapshot,
+        load_snapshot,
+        resolve_snapshot_path,
+    )
 
     if speed is not None and (not math.isfinite(speed) or speed <= 0):
         _fail("--speed must be a positive number.", soft_wrap=True)
@@ -218,6 +229,18 @@ def demo(
             )
             return
         snapshot = bundled[0]
+        source_label = f"bundled recording {snapshot.name}"
+    elif not snapshot.exists() and snapshot.name == str(snapshot):  # a bare name such as `secret-santa`
+        try:
+            found = find_bundled_snapshot(str(snapshot))
+        except SnapshotError as exc:
+            _fail(str(exc), soft_wrap=True)
+            return
+        if found is None:
+            names = ", ".join(bundled_snapshot_names()) or "none"
+            _fail(f"{snapshot} is neither a file nor a folder, nor part of a bundled recording's name ({names}).", soft_wrap=True)
+            return
+        snapshot = found
         source_label = f"bundled recording {snapshot.name}"
     else:
         try:

@@ -27,7 +27,7 @@
 uvx --from git+https://github.com/ph56jk/elves elves demo
 ```
 
-In a clone it is `uv run elves demo`. To run Elves for real:
+In a clone it is `uv run elves demo`; `elves demo secret-santa` replays the shorter Run #8 (3 elves, 5 minutes). To run Elves for real:
 
 ```bash
 uv sync

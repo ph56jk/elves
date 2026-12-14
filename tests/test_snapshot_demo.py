@@ -787,3 +787,36 @@ def test_demo_pull_brings_the_elf_branches_and_a_used_folder_fails_before_the_re
             pull_dest=tmp_path / "code", sleep_fn=lambda s: pytest.fail("the replay started before the --pull check"),
         )
     assert again.export_text() == ""
+
+
+def test_cli_demo_plays_a_bundled_recording_by_part_of_its_name(monkeypatch, tmp_path):
+    """Replay judge, cycle 6: Run #8 was bundled but unreachable (`elves demo elves/demo_data` replays Run #10 again)."""
+    seen: dict = {}
+    monkeypatch.setattr("elves.demo.run_demo", lambda recorded, **kwargs: seen.update(kwargs, job_id=recorded.job_id))
+    monkeypatch.chdir(tmp_path)
+    for name, job in (("secret-santa", "20261210-1611Z-secret-santa-web-app-build-a-s"), ("NORTH-pole", "20261210-1622Z-north-pole-workshop-dashboard")):
+        res = runner.invoke(app, ["demo", name, "--no-open"])
+        assert res.exit_code == 0, res.output
+        assert seen["job_id"] == job and seen["source_label"] == f"bundled recording {job}.snapshot.json.gz"
+    res = runner.invoke(app, ["demo", "2026", "--no-open"])  # both recordings match: say so, do not pick one
+    assert res.exit_code == 1 and "matches several bundled recordings" in res.output and "1611Z" in res.output
+    res = runner.invoke(app, ["demo", "nosuch", "--no-open"])
+    assert res.exit_code == 1 and "nor part of a bundled recording's name" in res.output and "1622Z" in res.output
+    (tmp_path / "secret-santa").write_bytes(b"nope")  # a file of that name in the current folder still wins
+    res = runner.invoke(app, ["demo", "secret-santa", "--no-open"])
+    assert res.exit_code == 1 and "Not a gzip-compressed" in res.output
+
+
+def test_the_demo_help_and_readme_name_the_bundled_runs_by_their_recorded_notes():
+    import typer.main
+
+    command = typer.main.get_command(app).commands["demo"]
+    help_text = next(param.help for param in command.params if param.name == "snapshot")
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    assert snapshot_mod.find_bundled_snapshot("north-pole") == snapshot_mod.bundled_snapshots()[0]  # the default
+    for name, run in (("north-pole", "#10"), ("secret-santa", "#8")):
+        assert f"`{name}` is real Run {run}" in help_text or f"`{name}` real Run {run}" in help_text
+        note = load_snapshot(snapshot_mod.find_bundled_snapshot(name)).note
+        assert note.startswith(f"Live Run {run} on Archil")
+    assert "`elves demo secret-santa` replays the shorter Run #8 (3 elves, 5 minutes)" in readme
+    assert load_snapshot(snapshot_mod.find_bundled_snapshot("secret-santa")).note.endswith("5m 00s")

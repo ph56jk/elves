@@ -333,3 +333,22 @@ def bundled_snapshots() -> list[Path]:
     if not folder.is_dir():
         return []
     return sorted(folder.glob(f"*{SNAPSHOT_SUFFIX}"), reverse=True)
+
+
+def find_bundled_snapshot(name: str) -> Path | None:
+    """The bundled recording whose job id contains ``name`` (``secret-santa``, ``1611Z``), or None if none does.
+
+    Raises SnapshotError when several do, naming them: ``elves demo 2026`` should not pick one silently."""
+    wanted = name.strip().lower()
+    if not wanted:
+        return None
+    found = [path for path in bundled_snapshots() if wanted in path.name.removesuffix(SNAPSHOT_SUFFIX).lower()]
+    if len(found) > 1:
+        names = ", ".join(path.name.removesuffix(SNAPSHOT_SUFFIX) for path in found)
+        raise SnapshotError(f"{name!r} matches several bundled recordings: {names}. Give more of the name.")
+    return found[0] if found else None
+
+
+def bundled_snapshot_names() -> list[str]:
+    """Job ids of the bundled recordings, newest first: what `elves demo NAME` accepts."""
+    return [path.name.removesuffix(SNAPSHOT_SUFFIX) for path in bundled_snapshots()]
