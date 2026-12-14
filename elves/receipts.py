@@ -12,10 +12,11 @@ Every claim gets one of four verdicts:
 
 from __future__ import annotations
 
+import bisect
 import re
 import subprocess
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -153,12 +154,47 @@ _FILE_PATH_RE = re.compile(
     r"(?<![A-Za-z0-9_./:-])([A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+\.(?:js|mjs|cjs|ts|tsx|jsx|py|html|css|json|md|yml|yaml|txt)"
     r"|(?:package\.json|server\.js|index\.js|README\.md|app\.js))(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_/-])"
 )
-# A file named after a negation in its clause ("it never arrived, so tests that need src/store.js skip") is not
-# a delivery claim. Clauses end at a sentence end, a semicolon or a line break (a comma does not end one).
+# A file named after a negation is not a delivery claim ("I never pushed src/x.js", "it never arrived, so tests that
+# need src/store.js skip"), unless a delivery word follows the negation ("waited for elf-1/store, then pushed
+# src/api.js"). Clauses end at a sentence end, a semicolon or a line break; a comma only ends a chunk of one.
 _FILE_NEGATION_RE = re.compile(
     r"\b(?:did\s+not|didn['’]?t|never|not\s+yet|wait(?:ed|ing)\s+for|no\s+longer)\b", re.IGNORECASE
 )
 _CLAUSE_BREAK_RE = re.compile(r"[.!?](?=\s)|[;\n]")
+# A file named right after a dependency verb is one the elf waits for, not one it delivers.
+_DEPENDENCY_BEFORE_RE = re.compile(
+    r"\b(?:needs?|needed|requires?|required|depends?\s+on|wait(?:s|ed|ing)?\s+(?:for|on))\s+(?:the\s+)?\Z",
+    re.IGNORECASE,
+)
+
+
+def _undelivered_file_positions(text: str) -> Callable[[int], bool]:
+    """A test for file tokens of ``text``: is the token starting at ``pos`` named as not delivered?
+
+    The token is not delivered when a negation is in its own comma chunk of the clause, when a negation earlier in
+    the clause is not followed by a delivery word before the token, or when a dependency verb directly precedes it.
+    Positions are found once per message, so each token costs a few bisections, not a re-scan of the text before it.
+    """
+    clause_starts = [0] + [m.end() for m in _CLAUSE_BREAK_RE.finditer(text)]
+    commas = [m.start() for m in re.finditer(",", text)]
+    negations = [(m.start(), m.end()) for m in _FILE_NEGATION_RE.finditer(text)]
+    negation_starts = [start for start, _ in negations]
+    delivery_starts = [m.start() for m in _FILE_CONTEXT_RE.finditer(text)]
+
+    def undelivered(pos: int) -> bool:
+        clause_start = clause_starts[bisect.bisect_right(clause_starts, pos) - 1]
+        comma = bisect.bisect_left(commas, pos) - 1
+        chunk_start = max(clause_start, commas[comma] + 1) if comma >= 0 else clause_start
+        last = bisect.bisect_left(negation_starts, pos) - 1
+        if last >= 0 and negations[last][0] >= clause_start:
+            if negations[last][0] >= chunk_start:
+                return True
+            delivery = bisect.bisect_left(delivery_starts, negations[last][1])
+            if delivery == len(delivery_starts) or delivery_starts[delivery] >= pos:
+                return True
+        return bool(_DEPENDENCY_BEFORE_RE.search(text, max(chunk_start, pos - 80), pos))
+
+    return undelivered
 # Notices the orchestrator posts as "santa" (orchestrator.py): a retry or brain switch, a review result, an ownership
 # or post-run check, a repair round, a rejected plan. They report recorded events and quote other agents' words
 # (failure reasons, reviewer notes), so they are not Santa's claims. "Merged ...", "Tests PASSED" and "The app is
@@ -775,13 +811,14 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
         # 4. File delivery claims (elves only: a reviewer identity quotes the author's files)
         if agent not in {"santa", "qa-elf"} and not is_reviewer_identity(agent) and _FILE_CONTEXT_RE.search(text):
             seen_files: set[str] = set()
+            undelivered = _undelivered_file_positions(text)
             for m in _FILE_PATH_RE.finditer(text):
                 fpath = m.group(1)
                 if fpath == "CONTRACT.md" or fpath in seen_files:
                     continue
                 if _NEGATIVE_AFTER_RE.match(text[m.end() : m.end() + 28]):
                     continue
-                if _FILE_NEGATION_RE.search(_CLAUSE_BREAK_RE.split(text[: m.start()])[-1]):
+                if undelivered(m.start()):
                     continue
                 seen_files.add(fpath)
                 exact = fpath in known_files

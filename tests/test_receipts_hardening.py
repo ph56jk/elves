@@ -120,3 +120,57 @@ def test_a_command_redacted_after_the_cut_still_counts_as_cut_short():
     assert not _cut_short_in_log("echo waiting...")  # a short command that merely ends in dots is complete
     rep = _receipts("12 pass, 0 fail", summary=PASSED_20, logs=[_bash("elf-1", logged)])
     assert [c.verdict for c in rep.claims if c.kind == "tests"] == ["consistent"]
+
+
+# ----------------------------------------------------------------------------- file claims: negated clauses, and a linear scan
+
+
+def test_the_file_claim_scan_stays_linear_on_a_huge_message():
+    # One message naming 8000 files took 19 s (one per line) and 35 s (one comma list) when every file token
+    # re-split the whole text before it.
+    names = [f"src/f{k}.js" for k in range(8000)]
+    for message in ("pushed:\n" + "\n".join(names), "pushed " + ", ".join(names)):
+        seconds, rep = _seconds(lambda message=message: _receipts(message, facts=FILE_FACTS))
+        assert seconds < 5.0
+        assert len(_kind(rep, "file")) == 8000
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (
+            "@santa waited 4 times for elf-1/store; it never arrived, so I pushed src/api.js and server.js with the "
+            "store tests skipped.",
+            [("src/api.js", "verified"), ("server.js", "verified")],
+        ),
+        (
+            "@santa Waited for @elf-1 but store never landed, so elf-2/api has src/api.js and tests/api.test.js "
+            "(store tests skip).",
+            [("src/api.js", "verified"), ("tests/api.test.js", "verified")],
+        ),
+        ("@santa waited for elf-1/store, then pushed src/ghost.js", [("src/ghost.js", "contradicted")]),
+        ("Never mind the flaky run, I pushed src/ghost.js", [("src/ghost.js", "contradicted")]),
+        (
+            "Didn't need package.json changes, pushed src/ghost.js and src/api.js",
+            [("src/ghost.js", "contradicted"), ("src/api.js", "verified")],
+        ),
+        ("I did not touch src/a.js, but pushed src/api.js", [("src/api.js", "verified")]),
+    ],
+)
+def test_a_delivery_claim_after_a_negation_in_the_same_sentence_is_still_checked(message, expected):
+    assert _kind(_receipts(message, agent="elf-2", facts=FILE_FACTS), "file") == expected
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "@santa waited 4 times for elf-1/store to be pushed; it never arrived; tests that need src/store.js skip. "
+        "Pushed src/api.js",
+        "@santa waited 4 times for elf-1/store to be pushed. It never arrived. Tests that need src/store.js skip. "
+        "Pushed src/api.js",
+        "pushed src/api.js; still waiting on src/store.js",
+        "I never pushed src/store.js, but pushed src/api.js",
+    ],
+)
+def test_a_file_the_elf_waits_for_or_never_pushed_is_not_a_delivery_claim(message):
+    assert _kind(_receipts(message, agent="elf-2", facts=FILE_FACTS), "file") == [("src/api.js", "verified")]
