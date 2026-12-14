@@ -205,6 +205,9 @@ def default_auth_runner(command: list[str], *, env: dict[str, str], timeout: int
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
+        # The CLIs print UTF-8 whatever the locale (cp1252 on Windows would choke on bytes such as 0x90 in U+0110).
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
         env=env,
         check=False,
