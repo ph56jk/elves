@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import json
 import math
 import os
@@ -78,12 +79,30 @@ def _version(value: bool) -> None:
         raise typer.Exit()
 
 
+def _tolerate_unencodable_output() -> None:
+    """Print '?' for a character the output's code page cannot encode, instead of crashing mid-command.
+
+    On Windows a redirected or piped stdout (``> run.log``, ``| tee``, Git Bash/mintty, CI) is cp1252 with the
+    ``surrogateescape`` handler (``strict`` under PYTHONIOENCODING=cp1252), so a '→' or an emoji in an elf's commit
+    subject or in Santa's plan raised UnicodeEncodeError. The encoding is kept, so ``run_progress.can_draw`` still
+    picks the ASCII glyph fallbacks; a UTF-8 stream is left exactly as it is.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            encodes_everything = codecs.lookup(stream.encoding).name.startswith("utf")  # utf-8, utf-16, ...
+            if not encodes_everything and stream.errors in ("strict", "surrogateescape"):
+                stream.reconfigure(errors="replace")
+        except (AttributeError, LookupError, TypeError, ValueError, OSError):
+            pass  # no encoding or reconfigure() (a test double), or a closed stream: leave it as it is
+
+
 @app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
     version: bool = typer.Option(False, "--version", callback=_version, is_eager=True, help="Show version and exit."),
 ) -> None:
     """Santa's workshop for coding agents."""
+    _tolerate_unencodable_output()
     if os.name == "nt":
         # Windows looks for a bare program name (claude, codex, node, git) in the current directory before PATH, in
         # shutil.which and CreateProcess alike; this variable turns that off for the whole process and its children.
