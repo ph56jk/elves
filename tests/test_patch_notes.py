@@ -157,7 +157,7 @@ def test_render_patch_notes_is_deterministic_grouped_and_redacted():
     assert "@elf-2 POST /api/draw returned 500 on empty input" in first
     assert "key-topsecret999" not in first
     assert "sk-ant-supersecret123456" not in first
-    assert "[REDACTED]" in first
+    assert "REDACTED" in first
     assert "## PR description" not in first
 
 

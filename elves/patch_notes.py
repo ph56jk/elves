@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 from .pull import _is_missing_object
@@ -14,6 +15,8 @@ if TYPE_CHECKING:
 PATCH_NOTES_FILENAME = "PATCH_NOTES.md"
 _MAX_TITLE_CHARS = 100
 _MAX_ERROR_CHARS = 240
+_MAX_FILE_ITEMS = 100
+_BACKTICK_RUN = re.compile(r"`+")
 
 
 def patch_notes_key(job_id: str) -> str:
@@ -26,6 +29,34 @@ def _single_line(text: Any, limit: int | None = None) -> str:
     if limit is not None and len(cleaned) > limit:
         return cleaned[: limit - 3].rstrip() + "..."
     return cleaned
+
+
+def _md_text(text: Any, limit: int | None = None) -> str:
+    """Single-line untrusted text escaped with the same inline-Markdown convention as ``report.md``."""
+    from .report_md import _escape_inline
+
+    return _escape_inline(_single_line(text, limit))
+
+
+def _md_code(text: Any, limit: int | None = None) -> str:
+    """Inline-code span whose delimiter is longer than every backtick run in the untrusted text."""
+    cleaned = _single_line(text, limit)
+    longest = max((len(match.group(0)) for match in _BACKTICK_RUN.finditer(cleaned)), default=0)
+    ticks = "`" * max(1, longest + 1)
+    if cleaned.startswith("`") or cleaned.endswith("`"):
+        # The padding stops the content merging into either delimiter; Markdown does not render it as whitespace.
+        return f"{ticks} {cleaned} {ticks}"
+    return f"{ticks}{cleaned}{ticks}"
+
+
+def _file_list_text(paths: list[str]) -> str:
+    """Render at most ``_MAX_FILE_ITEMS`` inline-code paths while preserving the true total in the caller."""
+    shown = paths[:_MAX_FILE_ITEMS]
+    text = ", ".join(_md_code(path) for path in shown)
+    omitted = len(paths) - len(shown)
+    if omitted:
+        text += f"; {omitted} more not shown"
+    return text
 
 
 def _string_items(value: Any) -> list[str]:
@@ -113,20 +144,22 @@ def render_patch_notes(data: ReportData) -> str:
         key=agent_sort_key,
     )
 
-    lines: list[str] = [f"# Patch Notes: {_short_heading(data)}", ""]
-    meta_bits = [f"Job `{_single_line(data.job_id)}`", f"Status: `{status}`"]
+    lines: list[str] = [f"# Patch Notes: {_md_text(_short_heading(data))}", ""]
+    meta_bits = [f"Job {_md_code(data.job_id)}", f"Status: {_md_code(status)}"]
     if mode:
-        meta_bits.append(f"Mode: `{mode}`")
+        meta_bits.append(f"Mode: {_md_code(mode)}")
     if brains:
-        team_desc = ", ".join(f"{agent} ({brains[agent]})" for agent in sorted(brains, key=agent_sort_key))
+        team_desc = ", ".join(
+            f"{_md_text(agent)} ({_md_text(brains[agent])})" for agent in sorted(brains, key=agent_sort_key)
+        )
         meta_bits.append(f"Brains: {team_desc}")
     lines.append(" · ".join(meta_bits))
     if repo_info:
         repo_bits: list[str] = []
         if repo_info.get("url"):
-            repo_bits.append(f"Repo: `{_single_line(repo_info['url'])}`")
+            repo_bits.append(f"Repo: {_md_code(repo_info['url'])}")
         if repo_info.get("default_branch"):
-            repo_bits.append(f"Base branch: `{_single_line(repo_info['default_branch'])}`")
+            repo_bits.append(f"Base branch: {_md_code(repo_info['default_branch'])}")
         if repo_bits:
             lines.append(" · ".join(repo_bits))
     lines.append("")
@@ -147,44 +180,42 @@ def render_patch_notes(data: ReportData) -> str:
         if not (agent_commits or agent_touched or agent_planned or board_entry):
             continue
         any_change_section = True
-        heading = _single_line(agent)
+        heading = _md_text(agent)
         if agent in brains:
-            heading += f" [{_single_line(brains[agent])}]"
+            heading += f" [{_md_text(brains[agent])}]"
         if titles:
-            heading += f" — {', '.join(titles)}"
+            heading += f" — {', '.join(_md_text(title) for title in titles)}"
         lines.extend([f"### {heading}", ""])
         if board_entry:
             b_status = _single_line(board_entry.status)
             b_summary = _single_line(board_entry.summary)
             if b_summary:
-                lines.append(f"- Board: `{b_status}` — {b_summary}")
+                lines.append(f"- Board: {_md_code(b_status)} — {_md_text(b_summary)}")
             else:
-                lines.append(f"- Board: `{b_status}`")
+                lines.append(f"- Board: {_md_code(b_status)}")
         if agent_commits:
             lines.append("- Commits:")
             for commit in agent_commits:
-                lines.append(f"  - `{_single_line(commit)}`")
+                lines.append(f"  - {_md_code(commit)}")
         if agent_touched:
-            files_text = ", ".join(f"`{_single_line(p)}`" for p in agent_touched)
-            lines.append(f"- Files changed ({len(agent_touched)}): {files_text}")
+            lines.append(f"- Files changed ({len(agent_touched)}): {_file_list_text(agent_touched)}")
         elif agent_planned:
-            files_text = ", ".join(f"`{_single_line(p)}`" for p in agent_planned)
-            lines.append(f"- Files planned ({len(agent_planned)}): {files_text}")
+            lines.append(f"- Files planned ({len(agent_planned)}): {_file_list_text(agent_planned)}")
         agent_viol = violations_by_agent.get(agent, [])
         if agent_viol:
-            lines.append("- Ownership guard violations: " + ", ".join(f"`{_single_line(v)}`" for v in agent_viol))
+            lines.append("- Ownership guard violations: " + _file_list_text(agent_viol))
         lines.append("")
 
         desc = ", ".join(titles) if titles else (board_entry.summary if board_entry and board_entry.summary else agent)
         file_note = f" ({len(agent_touched)} files)" if agent_touched else ""
-        pr_bullets.append(f"- **{agent}**: {_single_line(desc)}{file_note}")
+        pr_bullets.append(f"- **{_md_text(agent)}**: {_md_text(desc)}{file_note}")
 
     santa_commits = commits_by_agent.get("santa", [])
     if santa_commits:
         any_change_section = True
         lines.extend(["### santa (integration)", ""])
         for commit in santa_commits:
-            lines.append(f"- `{_single_line(commit)}`")
+            lines.append(f"- {_md_code(commit)}")
         lines.append("")
 
     if not any_change_section:
@@ -199,7 +230,7 @@ def render_patch_notes(data: ReportData) -> str:
     lines.extend(["## Tests", ""])
     lines.append(f"- Result: **{verdict_line}**")
     if plan and plan.integration.test:
-        lines.append(f"- Command: `{_single_line(plan.integration.test)}`")
+        lines.append(f"- Command: {_md_code(plan.integration.test)}")
     raw_conflicts = summary.get("merge_conflicts")
     conflict_count = len(raw_conflicts) if isinstance(raw_conflicts, (list, tuple, set, dict)) else 0
     heal_rounds = safe_int(summary.get("heal_rounds", 0))
@@ -218,15 +249,17 @@ def render_patch_notes(data: ReportData) -> str:
     for qa in qa_rounds:
         if qa["findings"]:
             for finding in qa["findings"]:
-                mention = f"{finding['mention']} " if finding.get("mention") else ""
-                text = _single_line(finding.get("text"))
-                repair = _single_line(finding.get("repair") or qa.get("status"))
-                issue_lines.append(f"- QA round {qa['round']}: {mention}{text} ({repair})")
+                mention = f"{_md_text(finding['mention'])} " if finding.get("mention") else ""
+                text = _md_text(finding.get("text"))
+                repair = _md_text(finding.get("repair") or qa.get("status"))
+                issue_lines.append(f"- QA round {_md_text(qa['round'])}: {mention}{text} ({repair})")
     for agent, viol in sorted(violations_by_agent.items(), key=lambda kv: agent_sort_key(kv[0])):
         if viol:
-            issue_lines.append(f"- Ownership guard ({agent}): outside planned files: {', '.join(_single_line(v) for v in viol)}")
+            issue_lines.append(
+                f"- Ownership guard ({_md_text(agent)}): outside planned files: {_file_list_text(viol)}"
+            )
     if error_text:
-        issue_lines.append(f"- Run error: {error_text}")
+        issue_lines.append(f"- Run error: {_md_text(error_text)}")
 
     if issue_lines:
         lines.extend(issue_lines)
@@ -243,7 +276,7 @@ def render_patch_notes(data: ReportData) -> str:
         else:
             checks_n = len(last_qa.get("checks") or [])
             checks_note = f", {checks_n} check category/categories" if checks_n else ""
-        lines.append(f"- No open QA findings (QA round {last_qa['round']} passed{checks_note}).")
+        lines.append(f"- No open QA findings (QA round {_md_text(last_qa['round'])} passed{checks_note}).")
     else:
         lines.append("- None recorded.")
     lines.append("")
@@ -252,17 +285,18 @@ def render_patch_notes(data: ReportData) -> str:
     if repo_info:
         lines.extend(["## PR description", ""])
         lines.extend(["### Summary", ""])
-        lines.append(f"- Task: {_short_heading(data)}")
+        lines.append(f"- Task: {_md_text(_short_heading(data))}")
         if repo_info.get("default_branch"):
-            lines.append(f"- Base branch: `{_single_line(repo_info['default_branch'])}`")
+            lines.append(f"- Base branch: {_md_code(repo_info['default_branch'])}")
         lines.extend(["", "### What changed", ""])
         lines.extend(pr_bullets or ["- See commits listed above."])
         lines.extend(["", "### Testing", ""])
-        cmd_suffix = f" via `{_single_line(plan.integration.test)}`" if plan and plan.integration.test else ""
+        cmd_suffix = f" via {_md_code(plan.integration.test)}" if plan and plan.integration.test else ""
         lines.append(f"- Integration tests: **{verdict_line}**{cmd_suffix}")
         if qa_rounds:
             qa_summary = "; ".join(
-                f"round {qa['round']}: {qa['status']} ({len(qa['findings'])} finding(s))" for qa in qa_rounds
+                f"round {_md_text(qa['round'])}: {_md_text(qa['status'])} ({len(qa['findings'])} finding(s))"
+                for qa in qa_rounds
             )
             lines.append(f"- Live app QA: {qa_summary}")
         lines.extend(
@@ -270,7 +304,8 @@ def render_patch_notes(data: ReportData) -> str:
                 "",
                 "### Notes",
                 "",
-                f"- Generated deterministically from job `{_single_line(data.job_id)}` (`elves pull {_single_line(data.job_id)}`).",
+                f"- Generated deterministically from job {_md_code(data.job_id)} "
+                f"({_md_code(f'elves pull {data.job_id}')}).",
                 "",
             ]
         )

@@ -10,6 +10,7 @@ from __future__ import annotations
 import html
 import math
 import re
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any
 
@@ -18,6 +19,8 @@ from .archil_client import redact_secrets
 # --------------------------------------------------------------------------- shared text helpers
 
 _URL_USERINFO = re.compile(r"(https?://)[^/@\s]+@")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
+_UNSAFE_CATEGORIES = {"Cc", "Cf", "Cs"}  # control, invisible formatting (bidi/zero-width), surrogate
 
 
 def redact_url_userinfo(text: str) -> str:
@@ -26,8 +29,17 @@ def redact_url_userinfo(text: str) -> str:
 
 
 def public_text(text: str) -> str:
-    """Text safe to publish in a report: known token shapes and URL userinfo are redacted."""
-    return redact_secrets(redact_url_userinfo(text))
+    """Text safe to publish: control/format characters are removed and token shapes redacted.
+
+    Newline and tab stay because several report sections render multi-line text; every other C0/C1 control,
+    ANSI escape sequence, Unicode format character (zero-width and bidi controls) and surrogate is removed.
+    Ordinary Unicode text and emoji stay intact.
+    """
+    without_ansi = _ANSI_RE.sub("", str(text))
+    cleaned = "".join(
+        char for char in without_ansi if char in "\n\t" or unicodedata.category(char) not in _UNSAFE_CATEGORIES
+    )
+    return redact_secrets(redact_url_userinfo(cleaned))
 
 
 def safe_int(value: Any, default: int = 0) -> int:
@@ -110,8 +122,6 @@ def agent_hue(agent: str, agents: list[str]) -> int:
 
 
 # --------------------------------------------------------------------------- test counts
-
-_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 
 # node --test (TAP "# pass 3" and the spec reporter's "ℹ pass 3"), and tape/TAP summaries.
 _NODE_LINE = re.compile(
