@@ -521,19 +521,20 @@ class BridgeCore:
             f"branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || printf %s {shlex.quote(self.agent)}); "
             f'[ -n "$branch" ] && [ "$branch" != HEAD ] || branch={shlex.quote(self.agent)}; '
             'printf "branch=%s\\n" "$branch"; '
-            'git rev-parse --short HEAD "refs/remotes/origin/$branch"'
+            # Full ids: `--short` implies `--verify`, which takes one revision only ("Needed a single revision").
+            'git rev-parse HEAD "refs/remotes/origin/$branch"'
         )
         res = exec_with_retry(self.sandbox, cmd, cwd=self.cwd, timeout_seconds=60)
         tokens = res.stdout.split()
         branch = self.agent
         if tokens and tokens[0].startswith("branch="):
             branch = tokens.pop(0).split("=", 1)[1] or self.agent
-        ids = tokens
-        if res.exit_code != 0 or len(ids) != 2:
+        if res.exit_code != 0 or len(tokens) != 2:
             raise ValueError(f"origin/{branch} not found: commit and push before using attach_commit")
-        if ids[0] != ids[1]:
-            raise ValueError(f"HEAD {ids[0]} is not pushed (origin/{branch} is at {ids[1]}): push first")
-        return f"{self.agent}@{ids[0]}"
+        head, pushed = tokens
+        if head != pushed:
+            raise ValueError(f"HEAD {head[:7]} is not pushed (origin/{branch} is at {pushed[:7]}): push first")
+        return f"{self.agent}@{head[:7]}"
 
     def chat_say(self, message: str, attach_commit: bool = False) -> str:
         """Post a message to the team chat. Use @name to mention a teammate. With ``attach_commit`` the bridge appends
