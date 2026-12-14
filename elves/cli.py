@@ -479,6 +479,9 @@ def run(
         if repo is None:
             console.print(safe_text(f"Tip: pass --repo {loaded_issue.repo_url} to start from that repository.", style="dim"), soft_wrap=True)
 
+    from .archil_client import redact_secrets
+    from .run_summary import print_run_summary
+
     try:
         from .keep_awake import keep_awake
 
@@ -505,30 +508,28 @@ def run(
                 source_issue=source_issue,
                 enable_review=review,
             )
+            # Still inside the keep-awake block: an idle laptop must not sleep before the summary is printed and
+            # the alert (the one network call a walk-away user is waiting for) has gone out.
+            print_run_summary(console, result, show_qr=_interactive())
+            if notify_target is not None:
+                try:
+                    notify_mod.send_notification(notify_target, result, env_file=env_file)
+                except Exception as exc:
+                    err.print(
+                        safe_text(
+                            f"Warning: could not send {notify_target.display} notification ({redact_secrets(str(exc))}).",
+                            style="yellow",
+                        ),
+                        soft_wrap=True,
+                    )
+                else:
+                    console.print(safe_text(f"Sent completion alert via {notify_target.display}.", style="dim"))
     except (ConfigError, OrchestratorError) as exc:
         _fail_friendly(exc)
         return
     except Exception as exc:
         _fail_friendly(exc)
         return
-    from .run_summary import print_run_summary
-
-    print_run_summary(console, result, show_qr=_interactive())
-    if notify_target is not None:
-        from .archil_client import redact_secrets
-
-        try:
-            notify_mod.send_notification(notify_target, result, env_file=env_file)
-        except Exception as exc:
-            err.print(
-                safe_text(
-                    f"Warning: could not send {notify_target.display} notification ({redact_secrets(str(exc))}).",
-                    style="yellow",
-                ),
-                soft_wrap=True,
-            )
-        else:
-            console.print(safe_text(f"Sent completion alert via {notify_target.display}.", style="dim"))
     if result.status != "done":
         raise typer.Exit(1)
 

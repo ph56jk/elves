@@ -417,3 +417,28 @@ def test_the_issue_is_fetched_once_the_local_checks_pass(monkeypatch, tmp_path):
     assert out.exit_code == 1, out.output
     assert "offline test: GitHub is not reachable" in out.stderr, out.stderr
     assert fetched == [ISSUE_URL] and not http.requests and not http.blocked
+
+
+# ========================================== the summary and the alert go out while sleep is still inhibited
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_the_summary_and_the_alert_go_out_before_keep_awake_is_released(monkeypatch, tmp_path, platform):
+    """--notify is for runs nobody watches: sleep must still be inhibited when the summary is printed and the alert
+    is POSTed, or an idle laptop may suspend before the one network call the user is waiting for."""
+    import elves.run_summary
+
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    ka = KeepAwakeSpy(monkeypatch, platform)
+    moments: list[tuple[str, bool]] = []
+    real_print_run_summary = elves.run_summary.print_run_summary
+
+    def print_run_summary(*args, **kwargs):
+        moments.append(("summary", ka.held))
+        return real_print_run_summary(*args, **kwargs)
+
+    monkeypatch.setattr(elves.run_summary, "print_run_summary", print_run_summary)  # imported at call time
+    http = FakeNotifyHTTP(monkeypatch, on_request=lambda request: moments.append(("alert", ka.held)))
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    assert out.exit_code == 0, out.output
+    h.assert_clean_exit("done")
+    assert moments == [("summary", True), ("alert", True)], f"(step, keep-awake held): {moments}"
+    assert len(http.requests) == 1 and not ka.held  # released once both are out
