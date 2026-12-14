@@ -9,11 +9,11 @@ laptop, where the security boundary is "zero agent code executes here":
 - objects are fsck-checked on the way in, and the tree is inspected before a single file is written: paths that
   collide on case-insensitive file systems (Windows, macOS) and ``.git`` look-alikes are refused;
 - a folder that git would take for a repository of its own (``HEAD`` with ``objects`` and ``refs``, or ``HEAD`` with
-  ``commondir``) is refused, in HEAD's tree and at every imported branch and tag: git honours such a folder's config the
-  moment anyone runs git inside it, and ``core.fsmonitor`` there runs a command on a plain ``git status`` (a shell
-  prompt or an editor runs that on its own);
+  ``commondir``) is refused, in HEAD's tree and in the tree of every other imported ref: git honours such a folder's
+  config the moment anyone runs git inside it, and ``core.fsmonitor`` there runs a command on a plain ``git status``
+  (a shell prompt or an editor runs that on its own);
 - a bundle without a HEAD commit (``elves hands --repo`` of an empty repository writes one: the snapshot branch, HEAD
-  unborn) is imported refs-only, with nothing checked out, and its branches are inspected like every other tip;
+  unborn) is imported refs-only, with nothing checked out, and the tree of every ref is inspected;
 - symlinks are checked out as plain files (they can never point outside the destination) and submodules are never
   fetched;
 - if anything fails, the destination is left exactly as it was found.
@@ -163,8 +163,9 @@ class _Git:
         self.env = _git_env(home)
         self.config = [arg for item in (*_HARDENING, f"core.hooksPath={hooks}") for arg in ("-c", item)]
 
-    def run(self, *args: str, repo: Path | None = None) -> subprocess.CompletedProcess[str]:
+    def run(self, *args: str, repo: Path | None = None, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         where = ["-C", str(repo)] if repo is not None else []
+        feed: dict[str, Any] = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}
         return subprocess.run(
             [self.executable, *self.config, *where, *args],
             capture_output=True,
@@ -172,18 +173,18 @@ class _Git:
             encoding="utf-8",
             errors="replace",
             env=self.env,
-            stdin=subprocess.DEVNULL,
             timeout=self.timeout,
             check=False,
+            **feed,
         )
 
     def output(self, repo: Path, *args: str) -> str:
         res = self.run(*args, repo=repo)
         return res.stdout.strip() if res.returncode == 0 else ""
 
-    def must(self, repo: Path | None, *args: str, what: str) -> str:
+    def must(self, repo: Path | None, *args: str, what: str, stdin: str | None = None) -> str:
         try:
-            res = self.run(*args, repo=repo)
+            res = self.run(*args, repo=repo, stdin=stdin)
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError(f"{what} timed out after {int(self.timeout)}s") from exc
         if res.returncode != 0:
@@ -222,15 +223,16 @@ def embedded_git_dirs(paths: Iterable[str]) -> list[str]:
     shown: dict[str, str] = {}
     for path in paths:
         parts = path.split("/")
+        folded = _fold(path).split("/")  # the same parts: _fold works part by part and never drops a "/"
         for depth in range(1, len(parts)):
-            folder = _fold("/".join(parts[:depth]))
+            folder = "/".join(folded[:depth])
             shown.setdefault(folder, "/".join(parts[:depth]))
-            children.setdefault(folder, set()).add(_fold(parts[depth]))
-    return sorted(
-        shown[folder]
-        for folder, names in children.items()
-        if "head" in names and ({"objects", "refs"} <= names or "commondir" in names)
-    )
+            children.setdefault(folder, set()).add(folded[depth])
+    return sorted(shown[folder] for folder, names in children.items() if _holds_a_git_dir(names))
+
+
+def _holds_a_git_dir(folded_names: set[str]) -> bool:
+    return "head" in folded_names and ({"objects", "refs"} <= folded_names or "commondir" in folded_names)
 
 
 def _embedded_git_dir_problem(folder: str, where: str = "") -> str:
@@ -240,30 +242,99 @@ def _embedded_git_dir_problem(folder: str, where: str = "") -> str:
     )
 
 
-def _ref_tip_problems(git: _Git, repo: Path) -> list[str]:
-    """Embedded git repositories at the tip of every imported branch and tag but HEAD (whose tree is inspected whole);
-    every tip when there is no HEAD commit.
+_HEX_OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_MAX_TREE_DEPTH = 2048  # git's own core.maxTreeDepth default
 
-    The elves' branches arrive with the code (and a clone brings the tags), so a later ``git switch`` to one must not
-    plant a repository either. A tag that names no commit cannot be checked out, so it is skipped.
-    """
-    head = git.output(repo, "rev-parse", "--verify", "-q", "HEAD^{commit}")
-    listing = git.must(repo, "for-each-ref", "--format=%(refname)%00%(refname:short)", what="git for-each-ref")
-    tips: dict[str, str] = {}
-    for line in listing.split("\n"):
-        ref, sep, name = line.partition("\0")
-        if not sep:
+
+def _read_trees(git: _Git, repo: Path, oids: list[str]) -> dict[str, list[tuple[str, str, str]]]:
+    """``tree -> [(mode, name, object)]`` for every tree in ``oids``, read by a single ``git cat-file --batch``."""
+    try:
+        res = subprocess.run(
+            [git.executable, *git.config, "-C", str(repo), "cat-file", "--batch"],
+            input="".join(f"{oid}\n" for oid in oids).encode("ascii"),
+            capture_output=True,
+            env=git.env,
+            timeout=git.timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"git cat-file timed out after {int(git.timeout)}s") from exc
+    if res.returncode != 0:
+        raise RuntimeError(f"git cat-file failed: {res.stderr.decode('utf-8', 'replace').strip()[-600:]}")
+    out, pos, trees = res.stdout, 0, {}
+    while pos < len(out):
+        end = out.index(b"\n", pos)
+        header, pos = out[pos:end].split(b" "), end + 1
+        if len(header) != 3:  # "<object> missing"
             continue
-        commit = git.output(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
-        if commit and commit != head:
-            tips.setdefault(commit, f"{'tag' if ref.startswith('refs/tags/') else 'branch'} {name}")
-    problems = []
-    for commit, where in tips.items():
-        raw = git.must(repo, "ls-tree", "-r", "-z", "--full-tree", "--name-only", commit, what="git ls-tree")
-        problems += [
-            _embedded_git_dir_problem(folder, f" in {where}")
-            for folder in embedded_git_dirs(path for path in raw.split("\0") if path)
-        ]
+        oid, kind, size = header[0].decode("ascii"), header[1], int(header[2])
+        body, pos = out[pos : pos + size], pos + size + 1
+        if kind != b"tree":
+            continue
+        width, entries, at = len(oid) // 2, [], 0
+        while at < len(body):
+            space = body.index(b" ", at)
+            nul = body.index(b"\0", space)
+            name = body[space + 1 : nul].decode("utf-8", "replace")  # as _tree_entries decodes HEAD's names
+            entries.append((body[at:space].decode("ascii"), name, body[nul + 1 : nul + 1 + width].hex()))
+            at = nul + 1 + width
+        trees[oid] = entries
+    return trees
+
+
+def _ref_tree_problems(git: _Git, repo: Path) -> list[str]:
+    """Embedded git repositories in the tree of every imported ref but HEAD's (``inspect_tree`` reads that one whole).
+
+    The elves' branches arrive with the code and a clone brings the tags: a later ``git switch`` to any of them, or a
+    ``git checkout REF -- .`` of a ref that names a tree, must not plant a repository either. Refs are peeled to their
+    trees by one ``git cat-file --batch-check`` (by object id: a ref's name need not be UTF-8), and each tree is read
+    once, however many refs share it, by one ``git cat-file --batch`` per folder depth. Older commits of a branch are not
+    read. A tree nested deeper than git itself will walk (``core.maxTreeDepth``) is refused, so the walk stays bounded.
+    """
+    listing = git.must(
+        repo, "for-each-ref", "--format=%(objectname) %(refname)%00%(refname:short)", what="git for-each-ref"
+    )
+    refs = []
+    for line in listing.split("\n"):
+        head, sep, name = line.partition("\0")
+        oid, _space, ref = head.partition(" ")  # a refname holds no space
+        if sep and _HEX_OID.fullmatch(oid):
+            refs.append((oid, f"{'tag' if ref.startswith('refs/tags/') else 'branch'} {name}"))
+    if not refs:
+        return []
+    peeled = git.must(
+        repo, "cat-file", "--batch-check=%(objectname)", what="git cat-file",
+        stdin="".join(f"{oid}^{{tree}}\n" for oid, _where in refs) + "HEAD^{tree}\n",
+    ).split("\n")
+    head_tree = peeled[len(refs)].strip() if len(peeled) > len(refs) else ""
+    roots: dict[str, str] = {}
+    for (_oid, where), line in zip(refs, peeled):
+        tree = line.strip()  # "<object>^{tree} missing" for a ref that names a blob
+        if _HEX_OID.fullmatch(tree) and tree != head_tree:
+            roots.setdefault(tree, where)
+    problems: list[str] = []
+    trees: dict[str, list[tuple[str, str, str]]] = {}
+    seen: set[str] = set()
+    level = [(tree, "", where) for tree, where in roots.items()]
+    for _depth in range(_MAX_TREE_DEPTH + 1):
+        if not level:
+            break
+        unread = sorted({tree for tree, _path, _where in level if tree not in trees})
+        if unread:
+            trees.update(_read_trees(git, repo, unread))
+        deeper = []
+        for tree, path, where in level:
+            entries = trees.get(tree, [])
+            if path and _holds_a_git_dir({_fold(name) for _mode, name, _oid in entries}):
+                problems.append(_embedded_git_dir_problem(path, f" in {where}"))
+            for mode, name, child in entries:
+                if mode == "40000" and child not in seen:
+                    seen.add(child)
+                    deeper.append((child, f"{path}/{name}" if path else name, where))
+        level = deeper
+    if level:
+        _tree, path, where = level[0]
+        problems.append(f"{path}/ in {where} is nested deeper than {_MAX_TREE_DEPTH} folders (git refuses to walk it)")
     return problems
 
 
@@ -403,7 +474,8 @@ def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
             symlinks: list[tuple[str, str]] = []
             if has_head:
                 problems, warnings, symlinks = inspect_tree(_tree_entries(git, target))
-            problems += _ref_tip_problems(git, target)
+            if not problems:  # every other ref, or every ref when there is no HEAD commit
+                problems = _ref_tree_problems(git, target)
             if problems:
                 raise UnsafeBundleError(
                     f"Refusing to check out job {job_id}: " + "; ".join(problems[:10]) + ". Nothing was written."
