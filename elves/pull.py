@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .workshop import ObjectTooLarge, job_prefix, read_object
+from .workshop import ObjectTooLarge, _is_missing_object, job_prefix, read_object
 
 BUNDLE_FILENAME = "repo.bundle"
 # Any sandbox of the job can replace the bundle file, and get_object buffers it in memory: refuse anything bigger.
@@ -90,15 +90,6 @@ def validate_job_id(job_id: str) -> str:
     if not isinstance(job_id, str) or not _JOB_ID_RE.fullmatch(job_id) or ".." in job_id:
         raise ValueError(f"Invalid job id {job_id!r}: use the id printed by `elves run` or `elves jobs`.")
     return job_id
-
-
-def _is_missing_object(exc: BaseException) -> bool:
-    """True for "no such object" (SDK: ArchilS3Error 404 / NoSuchKey; test fakes: KeyError), not for network errors."""
-    return (
-        isinstance(exc, (KeyError, FileNotFoundError))
-        or getattr(exc, "status", None) == 404
-        or getattr(exc, "code", None) == "NoSuchKey"
-    )
 
 
 def _download_bundle(disk: Any, job_id: str) -> bytes:

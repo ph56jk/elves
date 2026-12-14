@@ -5,10 +5,9 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
-from .pull import _is_missing_object
 from .receipts import qa_round_passed
 from .report_visuals import agent_sort_key, format_test_counts, public_text, safe_int
-from .workshop import MAX_DOC_BYTES, job_prefix, read_object
+from .workshop import MAX_DOC_BYTES, _is_missing_object, job_prefix, read_object
 
 if TYPE_CHECKING:
     from .report import ReportData

@@ -44,6 +44,15 @@ class ObjectTooLarge(ValueError):
     """An object on the workshop disk is larger than the laptop is willing to download."""
 
 
+def _is_missing_object(exc: BaseException) -> bool:
+    """True for "no such object" (SDK: ArchilS3Error 404 / NoSuchKey; test fakes: KeyError), not for network errors."""
+    return (
+        isinstance(exc, (KeyError, FileNotFoundError))
+        or getattr(exc, "status", None) == 404
+        or getattr(exc, "code", None) == "NoSuchKey"
+    )
+
+
 def listed_size(obj: Any) -> int | None:
     """The size a listing (or ``head_object``) reported for an object, if it reported one."""
     size = getattr(obj, "size", None)
@@ -116,8 +125,15 @@ def _put_json(disk: Any, key: str, obj: Any) -> None:
 
 def _get_json(disk: Any, key: str, max_bytes: int = MAX_DOC_BYTES, *, size: int | None = None) -> Any | None:
     try:
-        return json.loads(read_object(disk, key, max_bytes, size=size).decode("utf-8"))
-    except Exception:
+        raw = read_object(disk, key, max_bytes, size=size)
+    except Exception as exc:
+        if _is_missing_object(exc) or isinstance(exc, ObjectTooLarge):
+            return None
+        raise
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        # Bad UTF-8, malformed JSON, integer-depth limits and hostile nesting are damaged content, not disk failures.
         return None
 
 
