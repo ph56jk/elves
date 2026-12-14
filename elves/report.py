@@ -53,6 +53,8 @@ from .workshop import (
 _MENTION = re.compile(r"@([a-zA-Z0-9_-]+)")
 _NOTABLE = {"bash", "write_file", "edit_file", "read_file", "grep", "list_files", "chat_say", "board_update", "chat_read"}
 SHARE_SECONDS = 604800
+# Share a copy outside jobs/<job_id>/: every sandbox of the job can overwrite objects inside its mounted prefix.
+SHARED_REPORTS_PREFIX = "shared-reports"
 LONG_CHAT_CHARS = 700  # longer chat messages show a preview and fold the full text into a <details>
 CHAT_PREVIEW_CHARS = 360
 MAX_TOOL_ROWS = 120
@@ -986,8 +988,11 @@ def publish_report(disk: Any, job_id: str) -> str:
     data = collect_report_data(disk, job_id)
     write_patch_notes(disk, job_id, data)
     key = f"{job_prefix(job_id)}/result/report.html"
-    disk.put_object(key, render_report_html(data), "text/html; charset=utf-8")
-    url = disk.share(key, expires_in=SHARE_SECONDS).url
+    share_key = f"{SHARED_REPORTS_PREFIX}/{job_id}/report.html"
+    page = render_report_html(data)
+    disk.put_object(key, page, "text/html; charset=utf-8")
+    disk.put_object(share_key, page, "text/html; charset=utf-8")
+    url = disk.share(share_key, expires_in=SHARE_SECONDS).url
     if data.meta:
         data.meta.report_url = url
         write_job_meta(disk, data.meta)
