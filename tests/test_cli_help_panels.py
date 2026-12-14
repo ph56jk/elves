@@ -79,3 +79,21 @@ def test_bridge_is_registered_but_hidden_from_root_help():
     help_text = _root_help()
     assert "Run the MCP stdio bridge" not in help_text
     assert not re.search(r"^│ bridge\s", help_text, re.M)
+
+
+def _help(*args: str) -> str:
+    result = CliRunner().invoke(app, [*args, "--help"], env={"COLUMNS": "160", "NO_COLOR": "1"})
+    assert result.exit_code == 0, result.output
+    return _ANSI.sub("", result.output)
+
+
+def test_flags_show_no_bool_type_but_options_with_a_value_keep_theirs() -> None:
+    """Typer 0.29 labels every on/off flag `<bool>` (`--no-open <bool>`), as if it took a value; a judge then tries
+    `elves demo --no-replay true` and gets "Snapshot file true does not exist"."""
+    for command in ([], *([name] for name in sorted(_KNOWN_COMMANDS))):
+        text = _help(*command)
+        assert "<bool>" not in text, f"elves {' '.join(command)} --help still labels a flag <bool>"
+    demo = _help("demo")
+    no_replay = next(line for line in demo.splitlines() if "--no-replay" in line)
+    assert re.search(r"--no-replay\s+Skip the animated replay", no_replay), no_replay
+    assert re.search(r"--speed\s+<float>", demo) and re.search(r"--report\s+<path>", demo)

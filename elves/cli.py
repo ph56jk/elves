@@ -28,6 +28,27 @@ from .config import (
 from .hands import hands_command
 from .term import safe_text, terminal_safe
 
+
+def _hide_flag_type_labels() -> None:
+    """Typer 0.29 prints ``<bool>`` after every on/off flag in --help (``--no-open <bool>``), as if it took a value.
+
+    Flags take no value, so show no type for them; options with a value keep theirs (``<path>``, ``<float>``).
+    Older Typer versions have no ``display_type_rich`` and need nothing.
+    """
+    option = getattr(getattr(typer, "core", None), "TyperOption", None)
+    show = getattr(option, "display_type_rich", None)
+    if show is None or getattr(show, "_elves_flags_hidden", False):
+        return
+
+    def display_type_rich(self, ctx):
+        return None if getattr(self, "is_bool_flag", False) else show(self, ctx)
+
+    display_type_rich._elves_flags_hidden = True
+    option.display_type_rich = display_type_rich
+
+
+_hide_flag_type_labels()
+
 app = typer.Typer(name="elves", no_args_is_help=False, help="Santa's workshop for coding agents.")
 console = Console()
 err = Console(stderr=True)
