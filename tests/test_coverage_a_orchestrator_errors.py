@@ -322,6 +322,7 @@ def review_run() -> SimpleNamespace:
         job_id="j",
         console=quiet_console(),
         santa=SimpleNamespace(id="sbx-santa"),
+        usage={},  # no sandbox usage recorded: the review phase has no TTL to extend
     )
 
 

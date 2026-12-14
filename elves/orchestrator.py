@@ -1650,6 +1650,12 @@ def _run_wave_reviews(
             return ""
         return res.stdout.strip() if res.exit_code == 0 else ""
 
+    # The reviews (and any revision) run after the wave, one branch at a time, on the authors' sandboxes, but the
+    # TTLs raised before the wave covered only its brains: keep every elf sandbox and Santa alive for the whole
+    # review phase. _extend_wave_ttls budgets two runs of its brain timeout per batch, so it gets half the phase.
+    review_phase_s = len(wave_completed) * (max(0, review_timeout) + max(0, brain_timeout))
+    _extend_wave_ttls(run, list(run.elves), 1, (review_phase_s + 1) // 2)
+
     for slot, branch, task_id in wave_completed:
         if run.cancel.is_set():
             raise KeyboardInterrupt()

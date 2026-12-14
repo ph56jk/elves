@@ -481,3 +481,30 @@ def test_a_reviewer_is_refused_every_write_and_the_authors_branch_is_unchanged(m
         assert [block["content"] for block in results] == [f"Unknown tool: {tool}" for tool in WRITE_TOOLS]
     assert [stable(e) for e in summary["reviews"]] == [review_entry(a, r) for a, r in CLAUDE_REVIEWERS.items()]
     assert summary["merged_branches"] == list(BRANCHES.values()) and summary["tests_passed"] is True
+
+
+def test_the_review_phase_keeps_every_elf_sandbox_and_santa_alive(monkeypatch):
+    """The reviews (and any revision) run after the wave, one branch at a time, on the authors' sandboxes. The TTLs
+    raised before the wave covered only its brains, so a long review phase outlived the sandboxes (Archil deletes an
+    expired sandbox mid-review, and the next wave lands on a dead slot)."""
+    from elves.orchestrator import INSTALL_TEST_BUDGET_S, MAX_HEAL_ROUNDS, REPAIR_BRAIN_S, SLACK_S, WAVE_SLACK_S
+
+    scenario = ReviewScenario()
+    ttls_when_reviews_start: list[dict] = []
+    review = scenario.reviewer
+
+    def reviewer(s: ReviewSession) -> int:
+        boxes = [b for b in s.box.world.boxes if not b.deleted and not getattr(b, "bystander", False)]
+        ttls_when_reviews_start.append({b.agent: b.timeouts[-1] if b.timeouts else b.kwargs.get("max_ttl_seconds")
+                                        for b in boxes})
+        return review(s)
+
+    scenario.reviewer = reviewer
+    h = run_review(monkeypatch, scenario, review_timeout=900)
+    h.assert_clean_exit("done")
+
+    phase_s = len(BRANCHES) * (900 + 300)  # each review, plus room for one revision brain (the harness's --timeout)
+    after_work_s = INSTALL_TEST_BUDGET_S + MAX_HEAL_ROUNDS * (REPAIR_BRAIN_S + INSTALL_TEST_BUDGET_S) + SLACK_S
+    first = ttls_when_reviews_start[0]
+    assert {agent: first[agent] >= phase_s + WAVE_SLACK_S for agent in BRANCHES} == dict.fromkeys(BRANCHES, True), first
+    assert first["santa"] >= phase_s + after_work_s, first
