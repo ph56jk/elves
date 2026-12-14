@@ -140,7 +140,10 @@ def test_discard_unlinks_files_and_symlinks_without_following_them(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "keep.txt").write_text("precious")
-    (target / "link-out").symlink_to(outside, target_is_directory=True)
+    try:
+        (target / "link-out").symlink_to(outside, target_is_directory=True)
+    except OSError as exc:  # Windows without Developer Mode or admin rights: WinError 1314
+        pytest.skip(f"this account cannot create symlinks: {exc}")
 
     _discard(target, created=False)  # the empty pre-existing directory itself stays
 

@@ -41,17 +41,18 @@ def _commands_by_panel(help_text: str) -> dict[str, list[str]]:
     panels: dict[str, list[str]] = {}
     current_panel: str | None = None
     for line in help_text.splitlines():
-        panel_match = re.match(r"^╭─ (Start|Watch|Results|Tools|Commands)\s", line)
+        # Rounded corners, or square ones when Rich writes to a Windows console without VT (such as a pipe).
+        panel_match = re.match(r"^[╭┌+][─-] (Start|Watch|Results|Tools|Commands)\s", line)
         if panel_match:
             current_panel = panel_match.group(1)
             panels.setdefault(current_panel, [])
             continue
-        if line.startswith("╰"):
+        if line.startswith(("╰", "└", "+")):
             current_panel = None
             continue
-        if current_panel is None or not line.startswith("│"):
+        if current_panel is None or not line.startswith(("│", "|")):
             continue
-        command_match = re.match(r"^│ ([a-z][a-z0-9-]*)\s", line)
+        command_match = re.match(r"^[│|] ([a-z][a-z0-9-]*)\s", line)
         if command_match and command_match.group(1) in _KNOWN_COMMANDS:
             panels[current_panel].append(command_match.group(1))
     return panels

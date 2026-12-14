@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CLI_MD = ROOT / "docs" / "CLI.md"
 
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-_OPTIONS_HEADING = re.compile(r"^[╭+][─\- ]*\bOptions\b")
+# Panel corners: rounded, square (Rich on a Windows console without VT, such as a pipe) or ASCII.
+_OPTIONS_HEADING = re.compile(r"^[╭┌+][─\- ]*\bOptions\b")
 _HELP_OPTION_ROW = re.compile(r"^[│|] {1,4}(?:\*\s+)?(--[A-Za-z0-9][A-Za-z0-9-]*)\b")
 _SHOWN_DEFAULT = re.compile(r"\[default: ([^\]]+)\]")
 # The reference sometimes describes what an omitted None-valued option means ("a fresh repository",
@@ -63,7 +64,7 @@ def _help_options(command_name: str) -> dict[str, HelpOption]:
     result = CliRunner().invoke(
         app,
         [command_name, "--help"],
-        # A wide, colorless terminal makes the rich table stable without depending on the caller's tty.
+        # A wide, colorless terminal keeps the rich table stable; only the corner style still follows the console.
         env={"COLUMNS": "200", "NO_COLOR": "1"},
     )
     assert result.exit_code == 0, result.output
@@ -75,7 +76,7 @@ def _help_options(command_name: str) -> dict[str, HelpOption]:
         if not in_options:
             in_options = bool(_OPTIONS_HEADING.match(line))
             continue
-        if line.startswith(("╰", "+")):
+        if line.startswith(("╰", "└", "+")):
             break
         match = _HELP_OPTION_ROW.match(line)
         if match:
