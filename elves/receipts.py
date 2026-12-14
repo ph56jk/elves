@@ -38,9 +38,11 @@ _SHA_PATTERNS = (
 _LEADING_SHA_RE = re.compile(r"^([0-9a-f]{7,40})\b")
 _GRAPH_SHA_RE = re.compile(r"^[\s*|/\\-]+\s*([0-9a-f]{7,40})\b")
 _BRANCH_RE = re.compile(r"(?:origin/|@)?(elf-\d+[/-][a-z0-9][a-z0-9._/-]*)")
-_BARE_BRANCH_RE = re.compile(
-    r"\b(?:branch|pushed|merged(?:\s+to)?|done\s+on|ready\s+on)\s+(?:origin/)?(elf-\d+)\b(?![/-])",
-    re.IGNORECASE,
+_BARE_BRANCH_PATTERNS = (
+    re.compile(r"\borigin/(elf-\d+)\b(?![/-])", re.IGNORECASE),
+    re.compile(r"\bbranch\s+(?:origin/)?`?(elf-\d+)`?\b(?![/-])", re.IGNORECASE),
+    re.compile(r"`(elf-\d+)`(?![/-])"),
+    re.compile(r"\bpushed\s+(?:origin/)?(elf-\d+)@[0-9a-f]{7,40}\b"),
 )
 _BRANCH_CONTEXT_RE = re.compile(
     r"\b(?:pushed|merge[sd]?|branch|ready|done|on|at|to|from)\b", re.IGNORECASE
@@ -495,7 +497,11 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
             seen_branches: set[str] = set()
             branch_matches = [
                 (m.start(), m.end(), m.group(1)) for m in _BRANCH_RE.finditer(text)
-            ] + [(m.start(), m.end(), m.group(1)) for m in _BARE_BRANCH_RE.finditer(text)]
+            ] + [
+                (m.start(), m.end(), m.group(1))
+                for pattern in _BARE_BRANCH_PATTERNS
+                for m in pattern.finditer(text)
+            ]
             for _start, end, raw_branch in sorted(branch_matches):
                 branch = raw_branch.lower().rstrip(".")  # dots cannot end a ref; they are usually sentence punctuation
                 if branch in seen_branches:

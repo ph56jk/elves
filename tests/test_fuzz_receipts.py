@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("hypothesis")
@@ -10,7 +12,8 @@ from hypothesis import HealthCheck, assume, example, given, settings, strategies
 
 from elves.models import BoardEntry, ChatMessage, LogEvent
 from elves.receipts import BundleFacts, _extract_test_claims, verify_job_receipts
-from elves.report import ReportData
+from elves.report import ReportData, collect_report_data
+from elves.snapshot import load_snapshot
 from fuzz_strategies import hostile_text, run_within
 
 _HEX = "0123456789abcdef"
@@ -361,9 +364,13 @@ def test_ambiguous_short_sha_prefix_is_unverifiable_not_verified(prefix: str, su
 @given(branch=branch_names())
 def test_exact_branch_claim_is_not_truncated_before_verification(branch: str) -> None:
     facts = BundleFacts(available=True, branches=frozenset({branch}))
+    if branch_owner(branch) == branch:
+        message = f"branch `{branch}`."
+    else:
+        message = f"pushed {branch}."
     data = ReportData(
         job_id="job-fuzz-branch",
-        chat=[ChatMessage(ts_ms=1, agent="elf-1", message=f"pushed {branch}.")],
+        chat=[ChatMessage(ts_ms=1, agent="elf-1", message=message)],
     )
 
     report = verify_job_receipts(data, bundle_facts=facts)
@@ -373,6 +380,89 @@ def test_exact_branch_claim_is_not_truncated_before_verification(branch: str) ->
     assert branches[0].claim == f"branch {branch}"
     assert branches[0].verdict == "verified"
     assert branches[0].evidence.strip()
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "merged origin/elf-1.",
+        "branch elf-1.",
+        "branch `elf-1`.",
+        "`elf-1` ready.",
+        "work ready [pushed elf-1@abcdefa]",
+    ],
+)
+def test_bare_branch_is_extracted_only_from_explicit_ref_contexts(message: str) -> None:
+    facts = BundleFacts(
+        available=True,
+        commit_shas=frozenset({"abcdefa" + "0" * 33}),
+        branches=frozenset({"elf-1"}),
+    )
+    data = ReportData(
+        job_id="job-fuzz-explicit-bare-ref",
+        chat=[ChatMessage(ts_ms=1, agent="elf-1", message=message)],
+    )
+
+    report = verify_job_receipts(data, bundle_facts=facts)
+
+    branches = [(item.claim, item.verdict) for item in report.claims if item.kind == "branch"]
+    assert branches == [("branch elf-1", "verified")]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "the merged elf-1 store.",
+        "merged elf-1.",
+        "pushed elf-1.",
+        "done on elf-1.",
+    ],
+)
+def test_bare_agent_prose_is_not_a_branch_claim(message: str) -> None:
+    facts = BundleFacts(available=True, branches=frozenset({"elf-1"}))
+    data = ReportData(
+        job_id="job-fuzz-ambiguous-bare-prose",
+        chat=[ChatMessage(ts_ms=1, agent="elf-1", message=message)],
+    )
+
+    report = verify_job_receipts(data, bundle_facts=facts)
+
+    assert not [item for item in report.claims if item.kind == "branch"]
+
+
+def test_merged_agent_prose_is_not_a_bare_branch_claim() -> None:
+    exact_run10_message = (
+        "@santa origin/elf-4/sleigh at 1a39160 contains planSleigh, GET /api/sleigh, the sleigh tests, "
+        "and the merged elf-1 store. The combined sleigh and store run passed 17 tests with 0 failures and 0 skips."
+    )
+    facts = BundleFacts(
+        available=True,
+        commit_shas=frozenset({"1a39160" + "0" * 33}),
+        branches=frozenset({"elf-4/sleigh"}),
+    )
+    data = ReportData(
+        job_id="job-fuzz-bare-branch-prose",
+        chat=[ChatMessage(ts_ms=1, agent="elf-4", message=exact_run10_message)],
+    )
+
+    report = verify_job_receipts(data, bundle_facts=facts)
+
+    branches = [(item.claim, item.verdict) for item in report.claims if item.kind == "branch"]
+    assert branches == [("branch elf-4/sleigh", "verified")]
+
+
+def test_bundled_real_recordings_keep_published_receipt_counts() -> None:
+    root = Path(__file__).resolve().parents[1]
+    expectations = {
+        "20261210-1622Z-north-pole-workshop-dashboard.snapshot.json.gz": (93, 93, 0, 0),
+        "20261210-1611Z-secret-santa-web-app-build-a-s.snapshot.json.gz": (38, 38, 0, 0),
+    }
+    for filename, expected in expectations.items():
+        snapshot = load_snapshot(root / "elves" / "demo_data" / filename)
+        data = collect_report_data(snapshot.disk(), snapshot.job_id)
+        receipts = data.receipts
+        actual = (receipts.total, receipts.verified, receipts.contradicted, receipts.unverifiable)
+        assert actual == expected, f"{filename}: {receipts.summary_line()}"
 
 
 @given(branch=branch_names())
