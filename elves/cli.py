@@ -28,7 +28,7 @@ from .config import (
     require_disk_id,
 )
 from .hands import hands_command
-from .term import safe_text, terminal_safe
+from .term import FontSafeConsole, safe_text, terminal_safe
 
 
 def _hide_flag_type_labels() -> None:
@@ -52,8 +52,8 @@ def _hide_flag_type_labels() -> None:
 _hide_flag_type_labels()
 
 app = typer.Typer(name="elves", no_args_is_help=False, help="Santa's workshop for coding agents.")
-console = Console()
-err = Console(stderr=True)
+console = FontSafeConsole()  # a classic Windows console window gets square boxes its fonts draw (term.py)
+err = FontSafeConsole(stderr=True)
 
 # {elves} is how to type `elves` here: `uv run elves` in a clone, where it is not on PATH (preflight.elves_command).
 _SETUP_NEXT_STEPS = (

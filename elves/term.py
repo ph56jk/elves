@@ -13,6 +13,7 @@ import re
 import sys
 from typing import Any
 
+from rich.console import Console, ConsoleOptions
 from rich.text import Text
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
@@ -46,6 +47,25 @@ def classic_windows_console(console: Any) -> bool:
     if sys.platform != "win32" or any(os.environ.get(name) for name in MODERN_TERMINAL_MARKERS):
         return False
     return _is_console_handle(getattr(console, "file", None))
+
+
+class FontSafeConsole(Console):
+    """A Rich ``Console`` that draws, in a classic Windows console window, only box pieces its fonts have.
+
+    `powershell` started from Win+R on Windows 10 draws in Lucida Console (the Default user profile sets it for
+    powershell.exe), which has no heavy or rounded box pieces: the doctor table's ┏━┳┓ and the demo panel's ╭╮╰╯
+    were boxes there. Rich already swaps those for square ones (┌─┬┐, in Consolas and Lucida Console alike), plain
+    progress bars and tree guides when ``ConsoleOptions.legacy_windows`` is set, but sets it only before Windows 10.
+    Only that render option is set here, never ``Console.legacy_windows``: output still goes through VT, colours
+    and all. Anywhere else (Windows Terminal, VS Code, macOS, Linux, a pipe, a test buffer) nothing changes.
+    """
+
+    @property
+    def options(self) -> ConsoleOptions:
+        options = super().options
+        if classic_windows_console(self):
+            options.legacy_windows = True
+        return options
 
 
 def terminal_safe(value: Any) -> str:
