@@ -3,8 +3,8 @@
 The second half of this module is the offline end-to-end harness used by ``tests/test_e2e_*.py``: ``FakeArchil``
 (stateful sandboxes with a small POSIX shell, an in-memory git, fork, background processes, ``expose_port`` and a
 shared disk with share links) and ``FakeClaude`` (the ``claude`` CLI, answering planning and QA calls and running
-scripted brains that drive the real MCP bridge tools). Nothing there touches the network, the laptop's shell or a
-real model.
+scripted brains that drive the real MCP bridge tools). Upstream repositories for ``--repo`` live in
+``tests/fakes_repo.py``. Nothing there touches the network, the laptop's shell or a real model.
 """
 
 from __future__ import annotations
@@ -245,6 +245,10 @@ class ShellSyntaxError(ValueError):
     """The fake shell met syntax it does not model; the sandbox records it as a harness violation."""
 
 
+class ShellRejected(ShellSyntaxError):
+    """A command every real shell (bash, dash, sh) rejects as a syntax error, such as ``--format=%(refname)``."""
+
+
 class _ShellExit(Exception):
     def __init__(self, code: int) -> None:
         super().__init__(code)
@@ -372,6 +376,10 @@ def _tokenize(src: str) -> list[_Tok]:
             end_word()
             toks.append(_Tok("op", op=src[i : i + 2]))
             i += 2
+        elif c == "(" and (buf or parts) and (parts or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=?", "".join(buf))):
+            # An unquoted `(` glued to a word (other than `name()` or a bash `name=(` array): bash, dash and sh all
+            # stop with a syntax error (exit 2) before running anything.
+            raise ShellRejected("syntax error near unexpected token `('")
         elif c in ";|&()":
             end_word()
             toks.append(_Tok("op", op=c))
@@ -776,6 +784,9 @@ class MiniShell:
 # Offline end-to-end harness, part 2: an in-memory git
 # =====================================================================================================================
 
+# The first line after the header of a fake bundle made from shallow history (`git clone` of the real one fails).
+SHALLOW_BUNDLE_MARK = "# fake: shallow history, git clone of this bundle fails"
+
 
 @dataclass
 class Commit:
@@ -797,6 +808,10 @@ class BareRepo:
     def __init__(self, head: str = "main") -> None:
         self.head = head
         self.refs: dict[str, str] = {}
+        self.detached: str | None = None  # the commit HEAD points at when it is detached (``head`` is then unused)
+        self.shallow = False  # a ``--depth`` clone that cut the history (see tests/fakes_repo.py)
+        self.origin_url: str | None = None  # ``remote.origin.url`` of a ``git clone --bare`` of an upstream
+        self.size_kb = 64  # what ``du -sk`` reports
 
 
 class WorkTree:
@@ -813,6 +828,7 @@ class WorkTree:
         self.merge_head: str | None = None
         self.merge_msg = ""
         self.unmerged: set[str] = set()
+        self.shallow = False  # cloned from a shallow repository (``git rev-parse --is-shallow-repository``)
 
 
 def _conflict_text(ours: bytes | None, theirs: bytes | None, label: str) -> bytes:
@@ -918,13 +934,16 @@ class FakeGit:
             for line in work.get(".gitignore", b"").decode("utf-8", "replace").splitlines()
             if line.strip() and not line.startswith("#")
         ]
-        for pattern in patterns:
+        ignored = False
+        for pattern in patterns:  # like git, the last matching pattern wins and `!pattern` re-includes
+            negate = pattern.startswith("!")
+            pattern = pattern[1:] if negate else pattern
             if pattern.endswith("/"):
                 if rel.startswith(pattern) or f"/{pattern}" in f"/{rel}":
-                    return True
+                    ignored = not negate
             elif fnmatch.fnmatch(posixpath.basename(rel), pattern) or fnmatch.fnmatch(rel, pattern):
-                return True
-        return False
+                ignored = not negate
+        return ignored
 
     def set_branch(self, wt: WorkTree, name: str, sha: str) -> bool:
         """Create or move a branch; like git, ``a/b`` cannot coexist with a branch ``a`` (ref directory clash)."""
@@ -1042,8 +1061,12 @@ class FakeGit:
         return 0
 
     def git_clone(self, a: list[str]) -> int:
-        if "--bare" in a or "--mirror" in a:
+        import fakes_repo
+
+        if "--mirror" in a:
             return self.unsupported()
+        if "--bare" in a:  # `elves run --repo URL`: Santa's clone of an upstream (FakeArchil.upstreams)
+            return fakes_repo.bare_clone(self, a)
         pos = [x for x in a if not x.startswith("-")]
         source, dest = _resolve_path(self.cwd, pos[0]), _resolve_path(self.cwd, pos[1])
         repo = self.world.repo_at(self.box, source)
@@ -1053,20 +1076,27 @@ class FakeGit:
         if dest in self.box.worktrees or self.box.files_under(dest):
             self.err(f"fatal: destination path '{pos[1]}' already exists and is not an empty directory.\n")
             return 128
-        wt = WorkTree(dest, repo.head)
+        branch, sha = fakes_repo.checkout_target(repo)
+        wt = WorkTree(dest, branch)
+        wt.detached = None if branch else sha  # like git: a detached HEAD in the source gives a detached checkout
         wt.origin = source
         wt.remote_refs = dict(repo.refs)
+        wt.shallow = repo.shallow
         self.box.worktrees[dest] = wt
         self.box.mkdir(dest)
-        if repo.head in repo.refs:
-            wt.branches[repo.head] = repo.refs[repo.head]
-            for path, data in self.tree(repo.refs[repo.head]).items():
+        if sha:
+            if branch:
+                wt.branches[branch] = sha
+            for path, data in self.tree(sha).items():
                 self.box.write(f"{dest}/{path}", data)
-            wt.index = self.tree(repo.refs[repo.head])
+            wt.index = self.tree(sha)
         return 0
 
     def git_remote(self, a: list[str]) -> int:
         if self.git_dir and a[:1] == ["set-url"]:
+            repo = self.repo()
+            if repo is not None and a[1:2] == ["origin"] and len(a) == 3:
+                repo.origin_url = a[2]
             return 0
         wt = self.wt()
         if wt is None:
@@ -1089,8 +1119,12 @@ class FakeGit:
             wt.index = {p: d for p, d in work.items() if p in wt.index or not self.ignored(wt, p, work)}
             wt.unmerged.clear()
             return 0
+        force, refused = "-f" in a or "--force" in a, []
         for raw in paths:
             rel = posixpath.relpath(_resolve_path(self.cwd, raw), wt.root)
+            if rel in work and rel not in wt.index and not force and self.ignored(wt, rel, work):
+                refused.append(rel)  # like git: an untracked ignored path is only added with -f
+                continue
             if rel in work:
                 wt.index[rel] = work[rel]
             elif rel in wt.index:
@@ -1099,6 +1133,10 @@ class FakeGit:
                 self.err(f"fatal: pathspec '{raw}' did not match any files\n")
                 return 128
             wt.unmerged.discard(rel)
+        if refused:
+            self.err("The following paths are ignored by one of your .gitignore files:\n" + "\n".join(refused)
+                     + "\nhint: Use -f if you really want to add them.\n")
+            return 1
         return 0
 
     def git_commit(self, a: list[str]) -> int:
@@ -1216,6 +1254,12 @@ class FakeGit:
         return 0
 
     def git_rev_parse(self, a: list[str]) -> int:
+        if a == ["--is-shallow-repository"]:
+            target = self.repo() if self.git_dir else self.wt()
+            if target is None:
+                return 128
+            self.out("true\n" if target.shallow else "false\n")
+            return 0
         verify, quiet, short = "--verify" in a, "--quiet" in a or "-q" in a, "--short" in a
         abbrev = "--abbrev-ref" in a
         outs = []
@@ -1246,6 +1290,10 @@ class FakeGit:
 
     def git_fetch(self, a: list[str]) -> int:
         wt = self.wt()
+        if wt is not None and "--unshallow" in a:
+            import fakes_repo
+
+            return fakes_repo.unshallow(self, wt, a)
         repo = self.origin(wt) if wt else None
         if repo is None:
             return 128
@@ -1605,10 +1653,18 @@ class FakeGit:
 
     def git_symbolic_ref(self, a: list[str]) -> int:
         repo = self.repo()
-        if repo is not None and "HEAD" in a:
+        if repo is not None and "HEAD" in a and repo.detached:
+            self.err("fatal: ref HEAD is not a symbolic ref\n")
+            return 128
+        if repo is not None and "HEAD" in a:  # like git, also when HEAD names a branch that does not exist
             self.out(f"{repo.head if '--short' in a else 'refs/heads/' + repo.head}\n")
             return 0
         return self.unsupported()
+
+    def git_for_each_ref(self, a: list[str]) -> int:
+        import fakes_repo
+
+        return fakes_repo.for_each_ref(self, a)
 
     def git_ls_files(self, a: list[str]) -> int:
         wt = self.wt()
@@ -1651,7 +1707,9 @@ class FakeGit:
         path = _resolve_path(self.cwd, [x for x in a[1:] if not x.startswith("-")][0])
         refs = {**{f"refs/heads/{b}": s for b, s in wt.branches.items()},
                 **{f"refs/remotes/origin/{b}": s for b, s in wt.remote_refs.items()}}
-        body = "# v2 git bundle\n" + "".join(f"{s} {r}\n" for r, s in sorted(refs.items())) + "\n"
+        # A real bundle of shallow history names parents it lacks: `git clone` of it (elves pull, receipts) fails.
+        shallow = f"{SHALLOW_BUNDLE_MARK}\n" if wt.shallow else ""
+        body = "# v2 git bundle\n" + shallow + "".join(f"{s} {r}\n" for r, s in sorted(refs.items())) + "\n"
         self.box.write(path, body.encode())
         return 0
 
@@ -1792,6 +1850,9 @@ class ArchilSandbox:
             self.commands.append(command)
             try:
                 code, out, err = self.shell.run(command, cwd=cwd or "/", env=env)
+            except ShellRejected as exc:
+                self.world.violation(f"{self.label}: a real shell rejects this command ({exc}): {command[:200]}")
+                code, out, err = 2, "", f"sh: -c: line 1: {exc}\n"
             except ShellSyntaxError as exc:
                 self.world.violation(f"{self.label}: shell syntax not modelled by the fake ({exc}): {command[:200]}")
                 code, out, err = 2, "", f"sh: syntax error: {exc}\n"
@@ -1979,6 +2040,7 @@ class ArchilSandbox:
             "ls": self._ls,
             "rm": self._rm,
             "touch": self._touch,
+            "du": self._du,
         }.get(argv[0])
         if handler is None:
             return self._unsupported(argv, out)
@@ -2042,8 +2104,13 @@ class ArchilSandbox:
         out.out.append("\n".join(lines) + "\n")
         return 1 if failed else 0
 
+    def _du(self, argv, ctx, out) -> int:
+        import fakes_repo
+
+        return fakes_repo.disk_usage(self, argv, ctx, out)
+
     def _python(self, argv, ctx, out) -> int:
-        from elves import bridge
+        from elves import bridge, orchestrator
 
         if argv[1:2] != ["-c"] or len(argv) < 3:
             return self._unsupported(argv, out)
@@ -2051,6 +2118,10 @@ class ArchilSandbox:
         if script == bridge._LINK_SCAN_SCRIPT:
             out.out.append("[]\n")  # the fake filesystem has no symlinks
             return 0
+        if script == orchestrator._MANIFEST_READ_SCRIPT:  # --repo: the stack detection reads package.json & co.
+            import fakes_repo
+
+            return fakes_repo.read_manifests(self, ctx, out)
         if script == bridge._READ_SCRIPT:
             path, limit = env["ELVES_PATH"], int(env["ELVES_LIMIT"])
             data = self.read(path)
@@ -2302,6 +2373,7 @@ class FakeArchil:
         self.boxes: list[ArchilSandbox] = []
         self.created = self.boxes
         self.repos: dict[str, BareRepo] = {}
+        self.upstreams: dict[str, BareRepo] = {}  # clone URL -> repository (`--repo`; see fakes_repo.seed_upstream)
         self.commits: dict[str, Commit] = {}
         self.hosts: dict[str, tuple[ArchilSandbox, int]] = {}
         self.disk_dirs: set[str] = set()
@@ -3251,12 +3323,90 @@ class WishListScenario:
 # =====================================================================================================================
 
 
+class FakeNet:
+    """The internet as ``httpx`` sees it during an E2E test (``httpx.get``, ``httpx.Client``, async clients).
+
+    Nothing leaves the machine: ``api.github.com`` (``elves run --issue``) answers from ``routes`` and with
+    ``404 Not Found`` otherwise, like GitHub for a missing or private issue; ``ntfy.sh`` and ``api.telegram.org``
+    (``--notify``) accept every request and record it in ``posts``; any other host raises ``httpx.ConnectError``.
+
+    ``routes`` maps a full URL (query included) to the answer: a dict or list (``200`` with that JSON), an
+    ``httpx.Response``, an exception to raise (``httpx.ReadTimeout(...)``) or a callable ``request -> answer``.
+    ``add_issue`` fills the routes of one issue. Every request is recorded in ``requests``.
+    """
+
+    GITHUB_API_HOST = "api.github.com"
+    NOTIFY_HOSTS = ("ntfy.sh", "api.telegram.org")
+
+    def __init__(self) -> None:
+        self.routes: dict[str, object] = {}
+        self.requests: list = []  # httpx.Request
+        self.posts: list[dict] = []  # notifications: {"url", "headers", "body"}
+        self._lock = threading.Lock()
+
+    def add_issue(self, issue_url: str, payload: object, comments: object = None) -> str:
+        """Serve ``https://github.com/<owner>/<repo>/issues/<n>`` (and its comments); returns the API URL."""
+        owner, repo, _, number = urllib.parse.urlsplit(issue_url).path.strip("/").split("/")
+        api = f"https://{self.GITHUB_API_HOST}/repos/{owner}/{repo}/issues/{number}"
+        self.routes[api] = payload
+        if comments is not None:
+            self.routes[api + "/comments?per_page=5"] = comments
+        return api
+
+    def github_calls(self) -> list[str]:
+        return [str(r.url) for r in self.requests if r.url.host == self.GITHUB_API_HOST]
+
+    def handle(self, request):
+        import httpx
+
+        url, host = str(request.url), request.url.host
+        with self._lock:
+            self.requests.append(request)
+            if host in self.NOTIFY_HOSTS:
+                self.posts.append({"url": url, "headers": dict(request.headers), "body": request.read()})
+        if url in self.routes:
+            answer = self.routes[url]
+        elif host == self.GITHUB_API_HOST:
+            answer = httpx.Response(404, json={"message": "Not Found"})
+        elif host in self.NOTIFY_HOSTS:
+            answer = {"ok": True, "id": f"fake-{len(self.posts)}"}
+        else:
+            raise httpx.ConnectError(f"the E2E harness blocks network access to {host}", request=request)
+        if callable(answer) and not isinstance(answer, httpx.Response):
+            answer = answer(request)
+        if isinstance(answer, BaseException):
+            raise answer
+        if isinstance(answer, httpx.Response):  # a fresh copy: one Response object serves one request
+            return httpx.Response(answer.status_code, headers=answer.headers, content=answer.content)
+        if isinstance(answer, str):
+            return httpx.Response(200, text=answer)
+        return httpx.Response(200, json=answer)
+
+    def install(self, monkeypatch) -> FakeNet:
+        import httpx
+
+        net = self
+
+        def handle_request(transport, request):
+            return net.handle(request)
+
+        async def handle_async_request(transport, request):
+            return net.handle(request)
+
+        monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle_request)
+        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle_async_request)
+        return self
+
+
 class E2EHarness:
     """Runs the real ``run_job`` (what ``elves run`` calls) on ``FakeArchil`` with ``FakeClaude`` brains.
 
     ``assert_clean_exit`` then checks the contract of every run, whatever went wrong: the right status, zero leaked
     sandboxes, a summary, metadata and report that agree, restored signal handlers, no temp files, no threads or
     brain processes left, and no isolation violations.
+
+    ``net`` (a ``FakeNet``) stands in for everything ``httpx`` would reach; ``--repo`` URLs are cloned from
+    ``world.upstreams`` (``tests/fakes_repo.py``: ``seed_upstream``).
     """
 
     TASK = "Build a holiday wish list app"
@@ -3278,6 +3428,8 @@ class E2EHarness:
                 return world.urlopen(url, data=data, timeout=timeout)
 
         monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: _FakeOpener())
+        # httpx (`--issue` fetches GitHub, `--notify` posts alerts) never reaches the network either.
+        self.net = FakeNet().install(monkeypatch)
         # Secrets in the user's shell must never reach a brain: FakeClaude flags any that do.
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-e2e-must-not-leak-00000000")
         monkeypatch.setenv("ARCHIL_API_KEY", "key-e2e-must-not-leak-00000000")
@@ -3346,8 +3498,12 @@ class E2EHarness:
     def console_text(self) -> str:
         return self.console_file.getvalue()
 
-    def main_tree(self) -> dict[str, str]:
-        return self.world.tree(self.job_id)
+    def main_tree(self, branch: str | None = None) -> dict[str, str]:
+        """The files of ``branch``: by default the job's main branch (``main``, or a ``--repo``'s default branch)."""
+        if branch is None:
+            info = getattr(self.result, "repo_info", None) or {}
+            branch = info.get("default_branch") or "main"
+        return self.world.tree(self.job_id, branch)
 
     def elf_sessions(self, agent: str) -> list[BrainSession]:
         return [s for s in self.claude.sessions if s.agent == agent]
