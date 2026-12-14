@@ -45,6 +45,9 @@ def _isolate_git_configuration(monkeypatch: pytest.MonkeyPatch, tmp_path_factory
     empty_config = tmp_path_factory.getbasetemp() / "empty.gitconfig"
     empty_config.write_text("", encoding="utf-8")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty_config))
+    # Tests compare git's own messages: keep them in English on machines whose locale is not (e.g. vi_VN).
+    monkeypatch.setenv("LANGUAGE", "en_US:en")
+    monkeypatch.setenv("LC_MESSAGES", "C")
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 
