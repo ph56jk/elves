@@ -3075,9 +3075,16 @@ def run_job(
             status, body = http_check(url)
             if status is None:
                 raise OrchestratorError(f"public URL {url} not reachable: {body}")
-        post_chat(disk, job_id, "santa", f"The app is live at {url}")
+        # The app is verified live: a failed disk write of these announcements must not fail the job and delete it.
+        try:
+            post_chat(disk, job_id, "santa", f"The app is live at {url}")
+        except Exception:
+            pass  # an announcement only
         print_detail(console, f"app is live: {url}", style=OK_STYLE)
-        update_board(disk, job_id, "santa", "done", f"app live at {url}")
+        try:
+            update_board(disk, job_id, "santa", "done", f"app live at {url}")
+        except Exception:
+            pass  # an announcement only
         if enable_qa and verify_url and result.app_url and (not mock or qa_runner is not None):
             app_proc = _run_qa_loop(
                 run,
