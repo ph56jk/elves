@@ -1,5 +1,5 @@
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 
 from elves.models import BoardEntry, ChatMessage, IntegrationConfig, JobMetadata, LogEvent, SandboxUsage, TaskSpec, WorkshopPlan
 from elves.report import ReportData
@@ -113,8 +113,8 @@ def test_full_job_renders_stats_timings_board_chat_agents_plan_and_contract():
     assert "| elf-1 | done | api done | server.js |" in md
     assert "| elf-2 | blocked | waiting | public/ |" in md
 
-    first_stamp = datetime.fromtimestamp(1_700_000_000_000 / 1000).strftime("%H:%M:%S")
-    second_stamp = datetime.fromtimestamp(1_700_000_001_000 / 1000).strftime("%H:%M:%S")
+    first_stamp = datetime.fromtimestamp(1_700_000_000_000 / 1000, tz=timezone.utc).strftime("%H:%M:%S")
+    second_stamp = datetime.fromtimestamp(1_700_000_001_000 / 1000, tz=timezone.utc).strftime("%H:%M:%S")
     assert f"| {first_stamp} | santa | @elf-1 takes api; @elf-2 takes ui |" in md
     assert f"| {second_stamp} | elf-1 | @elf-2 the list is ready |" in md
 
@@ -346,7 +346,7 @@ def test_markdown_renders_multi_model_contained_notice_brain_labels_and_qa_findi
 
     assert "> **Contained mode: codex.** These brain kinds ran in contained mode rather than strict MCP-only isolation." in md
     assert "## Multi-model team" in md
-    assert "| Brain | Isolation | Elves | Tool calls | Time | Commits | Result |" in md
+    assert "| Brain | Isolation | Elves | Tool calls | Elf time (sum) | Commits | Result |" in md
     assert "| claude | isolated | elf-1 | 7 | 12s | 1 | passed |" in md
     assert "| codex | contained | elf-2 | 3 | 8s | 2 | failed |" in md
     assert "| elf-1 \\[claude\\] | done | api done | server.js |" in md
@@ -435,3 +435,18 @@ def test_markdown_sorts_archil_sandboxes_table_by_agent_order():
         if line.startswith("| ") and not line.startswith("| Agent ") and not line.startswith("| ---")
     ]
     assert agents_in_order == ["santa", "elf-1", "elf-2", "elf-10"]
+
+
+def test_markdown_chat_times_are_utc_like_the_html_report_and_the_replay():
+    """Numbers judge, cycle 6: the Markdown report printed the job start in UTC but every chat row in the recording
+    laptop's clock (UTC+7), so Santa's plan seemed to arrive 7 hours after the job started."""
+    import elves.snapshot as snapshot_mod
+    from elves.report import collect_report_data
+
+    snap = snapshot_mod.load_snapshot(snapshot_mod.find_bundled_snapshot("north-pole"))
+    data = collect_report_data(snap.disk(), snap.job_id)
+    md = render_report_markdown(data)
+    first = data.chat[0]
+    stamp = datetime.fromtimestamp(first.ts_ms / 1000, tz=timezone.utc).strftime("%H:%M:%S")
+    assert stamp == "16:23:32" and "| Time (UTC) | Agent | Message |" in md
+    assert f"| {stamp} | santa | Plan ready:" in md

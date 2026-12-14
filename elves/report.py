@@ -802,7 +802,7 @@ def render_report_html(
     if brain_rows:
         out.append(
             "<h2>Multi-model team</h2><table><tr><th>Brain</th><th>Isolation</th><th>Elves</th>"
-            "<th>Tool calls</th><th>Time</th><th>Commits</th><th>Result</th></tr>"
+            "<th>Tool calls</th><th>Elf time (sum)</th><th>Commits</th><th>Result</th></tr>"
         )
         for row in brain_rows:
             out.append(
@@ -872,7 +872,7 @@ def render_report_html(
                 verdict = f'<span class="fail">out-of-scope: {_esc(", ".join(violations))}</span>'
             out.append(
                 f"<tr><td class=\"nowrap\">{badge(str(row.get('agent', 'elf')))}</td>"
-                f"<td><code>{_esc(row.get('branch', ''))}</code></td>"
+                f"<td class=\"nowrap\"><code>{_esc(row.get('branch', ''))}</code></td>"
                 f"<td><code>{_esc(', '.join(touched) if touched else '-')}</code></td>"
                 f"<td><code>{_esc(', '.join(owned) if owned else '-')}</code></td>"
                 f"<td>{verdict}</td></tr>"

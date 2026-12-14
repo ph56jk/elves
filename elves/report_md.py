@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import timezone
 from typing import Any
 
 from .cost import RATES_NOTE, describe_cost
@@ -217,7 +218,7 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
         lines.extend(["## Multi-model team", ""])
         lines.extend(
             _table(
-                ["Brain", "Isolation", "Elves", "Tool calls", "Time", "Commits", "Result"],
+                ["Brain", "Isolation", "Elves", "Tool calls", "Elf time (sum)", "Commits", "Result"],
                 [
                     [row["brain"], row["isolation"], row["elves"], row["tool_calls"], row["time"], row["commits"], row["result"]]
                     for row in brain_rows
@@ -296,10 +297,10 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
     if data.chat:
         lines.extend(
             _table(
-                ["Time", "Agent", "Message"],
+                ["Time (UTC)", "Agent", "Message"],
                 [
                     [
-                        safe_time_hms(message.ts_ms),
+                        safe_time_hms(message.ts_ms, timezone.utc),
                         _agent_label(message.agent, brains),
                         message.message,
                     ]

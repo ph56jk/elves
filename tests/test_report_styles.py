@@ -134,3 +134,17 @@ def test_enhanced_css_is_a_drop_in_replacement(monkeypatch):
     assert "@media (prefers-color-scheme: dark)" in rendered
     assert "@media print" in rendered
     assert '<div class="wrap">' in rendered
+
+
+def test_the_task_box_scrolls_on_screen_and_prints_whole_and_table_chips_do_not_split():
+    """Replay and first-10 judges, cycle 6: the 12 KB task file pushed the timeline ~4,500 px down, and Receipts
+    chips broke mid-word ('commi|t', 'chat#1' + '0')."""
+    block = ENHANCED_CSS[ENHANCED_CSS.index(".full-task {"):]
+    block = block[: block.index("}")]
+    assert "max-height: 22rem;" in block and "overflow: auto;" in block
+    printed, pos = "", 0
+    while (pos := ENHANCED_CSS.find("@media print", pos)) != -1:  # every print block, not only the first
+        printed += media_block(ENHANCED_CSS[pos:], "@media print")
+        pos += 1
+    assert ".full-task { max-height: none; overflow: visible; }" in printed
+    assert "td.nowrap code { white-space: nowrap; overflow-wrap: normal; }" in ENHANCED_CSS

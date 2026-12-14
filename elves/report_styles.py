@@ -195,6 +195,9 @@ a:focus-visible, summary:focus-visible {
   box-shadow: var(--shadow-soft);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  /* A 12 KB task file pushed the timeline, board and receipts ~4,500 px down: show its start, scroll the rest. */
+  max-height: 22rem;
+  overflow: auto;
 }
 
 .workshop-mark {
@@ -843,6 +846,7 @@ main { display: block; }
 
 td { overflow-wrap: anywhere; }
 td.nowrap, th.nowrap { white-space: nowrap; overflow-wrap: normal; }
+td.nowrap code { white-space: nowrap; overflow-wrap: normal; } /* 'chat#10', not 'chat#1' + '0' */
 td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; overflow-wrap: normal; }
 tr.total td { background: var(--card-soft); border-top: 1px solid var(--line); }
 
@@ -925,6 +929,7 @@ details.msg-more[open] > summary { margin-bottom: 0.35rem; background: transpare
 
 @media print {
   .cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .full-task { max-height: none; overflow: visible; }
   .swimlane, pre.merge-graph { overflow: visible; box-shadow: none; }
   .swimlane { break-inside: avoid; page-break-inside: avoid; }
   .swimlane-svg { min-width: 0; }

@@ -314,7 +314,7 @@ def test_report_renders_brain_tags_multi_model_table_contained_notice_and_qa_rou
     assert "strict MCP-only isolation" in html
 
     assert "<h2>Multi-model team</h2>" in html
-    assert "<th>Brain</th><th>Isolation</th><th>Elves</th><th>Tool calls</th><th>Time</th><th>Commits</th><th>Result</th>" in html
+    assert "<th>Brain</th><th>Isolation</th><th>Elves</th><th>Tool calls</th><th>Elf time (sum)</th><th>Commits</th><th>Result</th>" in html
     assert "<td>isolated</td><td>elf-1</td><td>7</td><td>12s</td><td>1</td><td>passed</td>" in html
     assert "<td>contained</td><td>elf-2</td><td>3</td><td>8s</td><td>2</td><td>failed</td>" in html
 
@@ -444,3 +444,12 @@ def test_repair_rounds_split_and_no_duplicate_plan_card():
         )
     )
     assert "QA" in rows and "round 1: passed (4 checks)" in rows["QA"]
+
+
+def test_ownership_guard_branch_chips_do_not_split_mid_name():
+    """Replay judge, cycle 6: 'elf-|2/children-|api' in the Ownership guard of Run #10's report."""
+    import elves.snapshot as snapshot_mod
+
+    snap = snapshot_mod.load_snapshot(snapshot_mod.find_bundled_snapshot("north-pole"))
+    html = render_report_html(collect_report_data(snap.disk(), snap.job_id))
+    assert '<td class="nowrap"><code>elf-2/children-api</code></td>' in html

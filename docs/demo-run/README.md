@@ -11,6 +11,8 @@ Permanent, offline-readable copies of what live Archil runs produced. Numbers an
 | [north-pole-report.md](north-pole-report.md) · [north-pole-PATCH_NOTES.md](north-pole-PATCH_NOTES.md) | Phase 5 #10 | `20261210-1622Z-north-pole-workshop-dashboard` | Markdown report and patch notes |
 | [say-watch-mock.txt](say-watch-mock.txt) | `elves say` live check (mock elves) | `20261211-1037Z-live-elves-say-mock-demo` | `elves watch` capture |
 
+The two Markdown reports were rendered on 2026-12-10 by the Elves of that day: their chat times are the recording laptop's local clock (UTC+7), so Santa's plan at 16:23:32 UTC reads 23:23:32 in north-pole-report.md. Reports rendered today print chat times in UTC.
+
 ## Provenance of the HTML reports
 
 The three HTML files are byte-for-byte copies of the seven-day `disk.share()` report links in [docs/RESULTS.md](../RESULTS.md), downloaded on 2026-12-14, before those links expire on 2026-12-17. Nothing in them was edited. They were rendered by the Elves version of 2026-12-10, so they predate the Receipts and Patch notes report sections, and the app, live-dashboard and share links inside them have expired. `tests/test_demo_run_archive.py` pins these hashes:
