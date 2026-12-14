@@ -45,7 +45,7 @@ Pass `--env-file /path/to/.env` when invoking `elves` outside a directory with `
 Elves separates the part that thinks from the part that executes. Agent brains (`claude` and `codex`, verified `isolated` with `0` local tools via `elves doctor`) stay on your laptop; every shell command, package install, test run, git commit, and HTTP server executes inside ephemeral per-agent Archil sandboxes.
 
 1. **Plan (`Santa`)** — Runs locally with built-in tools disabled (`--tools ""`, `--strict-mcp-config`) to emit a shared `CONTRACT.md`, disjoint file ownership, and a dependency DAG (`depends_on` / `provides`).
-2. **Fork & Build (`Elves`)** — `sandbox.fork()` clones Santa into `K` isolated elf sandboxes in `8.8 s`. Each elf connects only to `elves bridge` over MCP stdio (`bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, `board_update`), coordinating cross-elf handoffs on the shared disk.
+2. **Fork & Build (`Elves`)** — `sandbox.fork()` clones Santa into `K` isolated elf sandboxes in `8.8 s` (`9.3–10.0 s` full spawn phase in Runs `#8–#10`). Each elf connects only to `elves bridge` over MCP stdio (`bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, `board_update`), coordinating cross-elf handoffs on the shared disk.
 3. **Merge, Verify & Ship (`Orchestrator`)** — Deterministic Python code merges completed branches, runs `npm test` with up to 2 Santa repair rounds, exposes the live app and live dashboard, runs live-URL QA (`--no-qa` skips), publishes self-contained HTML/Markdown reports with a 7-day `disk.share()` link, and cleans up.
 
 ![Elves architecture](docs/img/architecture.svg)
@@ -122,7 +122,7 @@ In the initial baseline run (`20261210-0844Z-build-a-tiny-secret-santa-web`, San
 | **Phase 5 #10** | `20261210-1622Z-north-pole-workshop-dashboard` | [examples/north-pole.md](examples/north-pole.md) | `claude:3,codex:3` (`fork` 8.8s) | done | `921.7s / 57.7s / 700.5s` | `0 / 0` | `51/0/0` · **`24/24` HTTP** | `138/138` | `8/8` clean; `contained_dir_clean=true` | **`~$0.312`** (`98.5` min) | 2.07× faster & 2.2× cheaper than #5 (3 waves, 22 commits); [Markdown report](docs/demo-run/north-pole-report.md) · [Patch notes](docs/demo-run/north-pole-PATCH_NOTES.md) |
 
 - Full machine-generated bench telemetry lives in [docs/RESULTS.md](docs/RESULTS.md) and [docs/RESULTS.json](docs/RESULTS.json); permanent offline-readable report and deterministic patch-note copies are in [docs/demo-run/report.md](docs/demo-run/report.md), [docs/demo-run/north-pole-report.md](docs/demo-run/north-pole-report.md), [docs/demo-run/PATCH_NOTES.md](docs/demo-run/PATCH_NOTES.md), and [docs/demo-run/north-pole-PATCH_NOTES.md](docs/demo-run/north-pole-PATCH_NOTES.md); fork/MCP latency measurements are in [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md).
-- Post-Run-#10 additions (`--repo` hardening, `--issue`, Windows/macOS portability, and Hypothesis fuzz fixes) are **verified offline** with fakes. `PATCH_NOTES.md` and `Receipts` (`elves/receipts.py`) were verified offline and run read-only against the stored real Run `#8` (`38` claims: `38` verified, `0` contradicted, `0` unverifiable) and Run `#10` (`93` claims: `93` verified, `0` contradicted, `0` unverifiable) disk and git bundle artifacts. `elves say` was verified offline and in one live Archil run with **mock elves** (`20261211-1037Z-live-elves-say-mock-demo`, [watch capture](docs/demo-run/say-watch-mock.txt)); `--review` cross-brain review (`elves/review.py`) is verified offline only and new Phase 8 features have not yet been run live with Claude.
+- Post-Run-#10 additions (`--repo` hardening, `--issue`, Windows/macOS portability, and Hypothesis fuzz fixes) are **verified offline** with fakes. `PATCH_NOTES.md` and `Receipts` (`elves/receipts.py`) were verified offline and run read-only against the stored real Run `#8` (`38` claims: `38` verified, `0` contradicted, `0` unverifiable) and Run `#10` (`93` claims: `93` verified, `0` contradicted, `0` unverifiable) disk and git bundle artifacts. `elves say` was verified offline and in one live Archil run with **mock elves** (`20261211-1037Z-live-elves-say-mock-demo`, [watch capture](docs/demo-run/say-watch-mock.txt)); `--no-keep-awake` (`elves/keep_awake.py`), `--notify` (`elves/notify.py`, mocked HTTP transports), and `--review` cross-brain review (`elves/review.py`, off by default) are verified offline only and have not yet been run live with Claude.
 - The opt-in live Archil check `tests/test_live_mock.py` exercises the same end-to-end pipeline with mock elves, real sandboxes, the real disk, HTTP verification, and cleanup against `SandboxMountSpec(disk=..., path="/workshop", subdirectory=f"jobs/{job_id}")`.
 
 </details>
@@ -205,7 +205,7 @@ Elves protects the laptop from agent execution; it is not a multi-user authoriza
 - **`elves cleanup`:** `--job JOB`, `--yes` (`-y`), `--env-file PATH`.
 - **`elves doctor`:** `--brains LIST`, `--offline`, `--json`, `--env-file PATH`.
 - **`elves ps`:** `--job JOB`, `--env-file PATH`.
-- **`elves bridge`:** `--job JOB`, `--agent NAME`, `--sandbox ID`, `--cwd PATH` (default `/work`), `--team NAMES`, `--env-file PATH`.
+- **`elves bridge`:** `--job JOB`, `--agent NAME`, `--sandbox ID`, `--cwd PATH` (default `/work`), `--team NAMES`, `--read-only`, `--env-file PATH`.
 - **`elves bench` / `elves hands` / `elves pull` / `elves disk` / `elves jobs` / `elves init`:** see [docs/CLI.md](docs/CLI.md).
 
 Example `elves run` summary output (from live Run `#8`; interactive terminals also print a QR code of the app URL):
@@ -270,9 +270,10 @@ Example `elves run` summary output (from live Run `#8`; interactive terminals al
 
 ### Development
 
-Offline tests and linting (no Archil or Claude calls):
+Offline checks and linting (no `.env`, Archil, or Claude calls required):
 
 ```bash
+uv run elves doctor --offline
 uv run pytest -q
 uvx ruff@0.9.0 check .
 bash scripts/verify_quickstart.sh
