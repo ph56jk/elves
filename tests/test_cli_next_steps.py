@@ -57,7 +57,8 @@ def _assert_post_init_guide(output: str) -> None:
     assert "elves pull" in plain
 
 
-def test_bare_elves_prints_three_setup_steps_before_the_command_help(runner):
+def test_bare_elves_prints_three_setup_steps_before_the_command_help(runner, monkeypatch):
+    _pretend_bundled_snapshots(monkeypatch, [])  # no recording shipped -> no step 0
     result = runner.invoke(app, [])
 
     plain = _plain(result.output)
@@ -77,6 +78,12 @@ def _pretend_bundled_snapshots(monkeypatch, snapshots: list[object]) -> None:
     module = ModuleType("elves.snapshot")
     module.bundled_snapshots = lambda: snapshots
     monkeypatch.setitem(sys.modules, "elves.snapshot", module)
+
+
+def test_the_shipped_package_bundles_a_demo_recording_so_step_zero_is_real():
+    from elves.snapshot import bundled_snapshots
+
+    assert bundled_snapshots(), "elves/demo_data must ship at least one recorded run for `elves demo`"
 
 
 def test_bare_elves_adds_step_zero_when_a_demo_recording_is_bundled(runner, monkeypatch):
