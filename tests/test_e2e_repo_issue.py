@@ -9,13 +9,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shutil
 import signal
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from typer.testing import CliRunner
 
-from fakes import FakeArchil, E2EHarness, WishListScenario
+from fakes import FakeArchil, E2EHarness, FakeResult, WishListScenario
 from fakes_repo import seed_upstream
 
 REPO_URL = "https://github.com/octo/legacy.git"
@@ -324,6 +329,61 @@ def test_repo_info_survives_a_later_planning_failure(monkeypatch):
     assert "<h2>Repository</h2>" in h.report_html()
 
 
+# ------------------------------------------------------------------------------- --repo: which branch to build on
+def test_repo_with_a_detached_head_builds_on_master(monkeypatch):
+    """The upstream HEAD is detached at master~1, where no branch points. Santa lists the branches with a command
+    a real shell accepts (an unquoted `--format=%(refname:short)` is a syntax error), picks master and checks it
+    out: the elves build on master's tip and the result is pushed to master."""
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    up = seed_upstream(h.world, REPO_URL, JS_FILES, head="master", history=3, detached=True)
+    h.run(repo_url=REPO_URL)
+    summary = h.assert_clean_exit("done")
+    assert summary["repo_info"]["default_branch"] == "master" and summary["repo_info"]["file_count"] == 4
+    [contract] = contract_commits(h)
+    assert contract.parents == (up.tip,)  # master's tip, not the detached commit
+    repo = h.world.job_repo(h.job_id)
+    assert "main" not in repo.refs and h.world.is_ancestor(contract.sha, repo.refs["master"])
+    assert "git checkout -q master" in santa(h).commands
+    assert {"src/legacy.js", "src/store.js", "src/api.js"} <= set(h.main_tree())
+
+
+class AnsweringSandbox:
+    """Answers each command with the first ``answers`` entry whose key it contains; anything else succeeds."""
+
+    def __init__(self, answers: dict[str, tuple[int, str, str]]) -> None:
+        self.answers, self.commands = answers, []
+
+    def exec(self, command, **kwargs):
+        self.commands.append(command)
+        for needle, (code, out, err) in self.answers.items():
+            if needle in command:
+                return FakeResult(exit_code=code, stdout=out, stderr=err)
+        return FakeResult(stdout="")
+
+
+NOT_A_SYMREF = (128, "", "fatal: ref HEAD is not a symbolic ref\n")
+
+
+def test_repo_branch_listing_failure_is_not_mistaken_for_no_branches():
+    from elves.orchestrator import OrchestratorError, _clone_and_inspect_repo
+
+    box = AnsweringSandbox({"symbolic-ref": NOT_A_SYMREF, "for-each-ref": (128, "", "fatal: bad object HEAD\n")})
+    with pytest.raises(OrchestratorError, match=r"list --repo branches failed \(exit 128\): fatal: bad object"):
+        _clone_and_inspect_repo(box, "/workshop/repo.git", REPO_URL)
+
+
+def test_repo_checkout_failure_names_the_branch():
+    from elves.orchestrator import OrchestratorError, _clone_and_inspect_repo
+
+    box = AnsweringSandbox({
+        "symbolic-ref": NOT_A_SYMREF,
+        "for-each-ref": (0, "refs/heads/master\n", ""),
+        "git checkout": (1, "", "error: pathspec 'master' did not match any file(s) known to git\n"),
+    })
+    with pytest.raises(OrchestratorError, match=r"check out --repo branch master failed \(exit 1\): error: pathspec"):
+        _clone_and_inspect_repo(box, "/workshop/repo.git", REPO_URL)
+
+
 # ============================================================================================ --issue (CLI)
 def test_cli_issue_with_repo_end_to_end(monkeypatch, tmp_path):
     from elves.report import collect_report_data
@@ -444,3 +504,93 @@ def test_cli_unsafe_repo_is_rejected_before_any_sandbox(monkeypatch, tmp_path):
     assert out.exit_code == 1, out.output
     assert "Traceback" not in out.output and "--repo" in out.output
     assert_no_job_started(h)
+
+
+# ============================================================================================ real git and sh
+# The product's --repo functions through `sh -c` with real git on local upstreams in tmp_path (what an Archil
+# sandbox does with them): no network, no Archil. They pin down what the fakes above model.
+SH, GIT = shutil.which("sh"), shutil.which("git")
+needs_git = pytest.mark.skipif(not (SH and GIT), reason="needs sh and git")
+
+
+def _git_env(home: Path) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", HOME=str(home), GIT_TERMINAL_PROMPT="0",
+               GIT_AUTHOR_NAME="santa", GIT_AUTHOR_EMAIL="santa@elves.local",
+               GIT_COMMITTER_NAME="santa", GIT_COMMITTER_EMAIL="santa@elves.local")
+    return env
+
+
+class LocalShellSandbox:
+    """``exec`` is ``sh -c`` on this machine. A relative ``cwd`` resolves against ``base``: the product interpolates
+    ``WORK`` unquoted, so its stand-in is the space-free relative path ``work`` (tmp_path may contain spaces)."""
+
+    def __init__(self, base: Path) -> None:
+        self.base, self.home = base, base / "home"
+        self.home.mkdir()
+        self.commands: list[tuple[str, int, str]] = []  # (command, exit code, end of stderr)
+
+    def exec(self, command, *, cwd=None, env=None, timeout_seconds=None, **_):
+        done = subprocess.run([SH, "-c", command], cwd=self.base / cwd if cwd else self.base,
+                              env={**_git_env(self.home), **(env or {})}, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout_seconds or 120)
+        self.commands.append((command, done.returncode, done.stderr[-300:]))
+        return FakeResult(exit_code=done.returncode, status="completed", stdout=done.stdout, stderr=done.stderr)
+
+
+def posix(path: Path) -> str:
+    return str(path).replace("\\", "/")
+
+
+@pytest.fixture
+def real(tmp_path, monkeypatch):
+    from elves import orchestrator
+
+    mount = tmp_path / "workshop"  # stands in for the /workshop mount
+    mount.mkdir()
+    monkeypatch.setattr(orchestrator, "WORK", "work")
+    monkeypatch.setattr(orchestrator, "MOUNT", posix(mount))
+    box = LocalShellSandbox(tmp_path)
+    return SimpleNamespace(sb=box, tmp=tmp_path, home=box.home, work=tmp_path / "work", mount=mount,
+                           repo=posix(mount / "repo.git"))
+
+
+def git(real, *args: str, cwd: Path | None = None) -> str:
+    done = subprocess.run([GIT, *args], cwd=cwd or real.tmp, env=_git_env(real.home), capture_output=True,
+                          text=True, encoding="utf-8", check=True)
+    return done.stdout
+
+
+def make_upstream(real, *, branch: str = "main", commits: int = 1, files: dict[str, str] | None = None,
+                  head: str | None = None) -> str:
+    """A bare upstream with ``commits`` linear commits on ``branch`` (one `git fast-import`) and HEAD naming
+    ``head`` (default: ``branch``); returns its ``file://`` URL."""
+    bare = real.tmp / "upstream.git"
+    git(real, "init", "-q", "--bare", "-b", head or branch, str(bare))
+    files = files if files is not None else {"package.json": UPSTREAM_PKG, "README.md": "# legacy\n"}
+    stream = []
+    for n in range(1, commits + 1):
+        message = f"upstream commit {n}"
+        stream.append(f"commit refs/heads/{branch}\nmark :{n}\n"
+                      f"committer Upstream Dev <dev@example.com> {1700000000 + n} +0000\n"
+                      f"data {len(message)}\n{message}\n" + (f"from :{n - 1}\n" if n > 1 else ""))
+        for path, text in ({**files, "history.txt": "1\n"} if n == 1 else {"history.txt": f"{n}\n"}).items():
+            stream.append(f"M 100644 inline {path}\ndata {len(text.encode())}\n{text}\n")
+    subprocess.run([GIT, "fast-import", "--quiet"], input="".join(stream).encode(), cwd=bare,
+                   env=_git_env(real.home), check=True, capture_output=True)
+    return "file://" + posix(bare)
+
+
+@needs_git
+def test_real_git_detached_upstream_head_falls_back_to_master(real):
+    from elves.orchestrator import _clone_and_inspect_repo
+
+    url = make_upstream(real, branch="master", commits=3)
+    upstream = url.removeprefix("file://")
+    git(real, "--git-dir", upstream, "update-ref", "--no-deref", "HEAD", "master~1")
+    tip = git(real, "--git-dir", upstream, "rev-parse", "master").strip()
+    main_branch, _tree, info = _clone_and_inspect_repo(real.sb, real.repo, url)
+    assert (main_branch, info["default_branch"], info["file_count"]) == ("master", "master", 3), real.sb.commands
+    assert [c for c in real.sb.commands if c[1] == 2] == [], "a shell syntax error"
+    assert git(real, "symbolic-ref", "--short", "HEAD", cwd=real.work).strip() == "master"
+    assert git(real, "rev-parse", "HEAD", cwd=real.work).strip() == tip  # the branch tip, not the detached commit

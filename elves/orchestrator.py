@@ -1116,13 +1116,16 @@ def _clone_and_inspect_repo(
 
     sym = exec_with_retry(sandbox, f"git --git-dir={shlex.quote(repo)} symbolic-ref --short HEAD", timeout_seconds=30)
     main_branch = sym.stdout.strip() if sym.exit_code == 0 else ""
-    if not main_branch or main_branch == "HEAD":
-        refs = exec_with_retry(
+    detached = not main_branch or main_branch == "HEAD"
+    if detached:
+        # The format is quoted: an unquoted `%(...)` is a shell syntax error, which used to read as "no branches".
+        refs = _sh(
             sandbox,
-            f"git --git-dir={shlex.quote(repo)} for-each-ref --format=%(refname:short) refs/heads/",
-            timeout_seconds=30,
+            f"git --git-dir={shlex.quote(repo)} for-each-ref {shlex.quote('--format=%(refname)')} refs/heads/",
+            timeout=30,
+            what="list --repo branches",
         )
-        branches = [line.strip() for line in (refs.stdout or "").splitlines() if line.strip()]
+        branches = [line.strip().removeprefix("refs/heads/") for line in refs.splitlines() if line.strip()]
         if "main" in branches:
             main_branch = "main"
         elif "master" in branches:
@@ -1133,8 +1136,14 @@ def _clone_and_inspect_repo(
             main_branch = "main"
 
     _sh(sandbox, f"git clone -q {shlex.quote(repo)} {WORK}", timeout=300, what="santa: clone", rerun_safe=False)
-    if sym.exit_code != 0 or not sym.stdout.strip():
-        exec_with_retry(sandbox, f"git checkout -q {shlex.quote(main_branch)}", cwd=WORK, timeout_seconds=60)
+    if detached:  # the clone checked out the detached commit: build on the branch instead
+        _sh(
+            sandbox,
+            f"git checkout -q {shlex.quote(main_branch)}",
+            cwd=WORK,
+            timeout=60,
+            what=f"santa: check out --repo branch {main_branch}",
+        )
 
     files_raw = _sh(sandbox, "git ls-files", cwd=WORK, what="list repo files").strip()
     files = [line for line in files_raw.splitlines() if line.strip()]
