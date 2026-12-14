@@ -17,7 +17,7 @@ Give Santa (the planner) one task. Santa writes a strict contract, forks its san
 
 **Video:** `VIDEO_URL_HERE` · [Replay of real Run #10's team chat](https://ph56jk.github.io/elves/#replay) · [Live page](https://ph56jk.github.io/elves/) · [Benchmark results](docs/RESULTS.md) · [FAQ](docs/FAQ.md) · [Submission](SUBMISSION.md)
 
-**No Archil key yet? Start here.** Replay the recorded live Run #10 (Santa + 3 Claude and 3 Codex elves on Archil) on your laptop: dashboard, claim receipts and HTML report, with no key, no sandboxes and no LLM calls.
+**No Archil key yet? Start here.** Replay the recorded live Run #10 (Santa + 3 Claude and 3 Codex elves on Archil) on your laptop: dashboard, claim receipts and HTML report, with no key, no sandboxes and no LLM calls. It needs [uv](https://docs.astral.sh/uv/) and git.
 
 ```bash
 uvx --from git+https://github.com/ph56jk/elves elves demo
@@ -35,9 +35,10 @@ In a clone it is `uv run elves demo`; `elves demo secret-santa` replays the shor
 
 *Phase 5* is the series of 10 live Archil runs recorded on 2026-12-10 (`#1`–`#10`; the baseline ran earlier that day). *Wave 1 soft handoffs* (`cdb253d`): a task that needs another elf's code no longer waits for a later wave; it starts in the same wave, writes against `CONTRACT.md` and merges the teammate's branch once its READY message arrives. A *combined effect* compares runs from before and after two changes, Wave 1 and `2e45941` (which removed a four-minute idle wait). All three pairs (#6 → #9, #5 → #10, #7 → #8) also span `41d6a97`, which added 16, 24 and 11 acceptance checks to the Todo API, North Pole and Secret Santa task files: the later run of each pair had a longer task file and passed checks over HTTP that the earlier one never ran.
 
-**To run Elves for real:**
+**To run Elves for real** (an Archil API key and `claude` logged in; see [Prerequisites](#prerequisites--configuration-env)):
 
 ```bash
+git clone https://github.com/ph56jk/elves && cd elves
 uv sync
 cp .env.example .env               # add ARCHIL_API_KEY
 uv run elves init
@@ -55,7 +56,9 @@ uvx --from . elves --help
 
 Pass `--env-file /path/to/.env` when invoking `elves` outside a directory with `.env`.
 
-![Elves demo preview](docs/img/demo.gif)
+![The HTML report elves demo writes for real Run #10](docs/img/report.png)
+
+*The top of the HTML report `elves demo` writes for real Run #10, 1400 px wide; `uv run --python 3.13 python scripts/make_report_png.py` regenerates it from the bundled recording. Below this part come the board, the Archil sandboxes, the git merge graph, the team chat, Receipts, QA findings and the patch notes.*
 
 ---
 
@@ -158,7 +161,7 @@ In the initial baseline run (`20261210-0844Z-build-a-tiny-secret-santa-web`, San
 
 - Full machine-generated bench telemetry lives in [docs/RESULTS.md](docs/RESULTS.md) and [docs/RESULTS.json](docs/RESULTS.json); permanent offline-readable report and deterministic patch-note copies are in [docs/demo-run/report.md](docs/demo-run/report.md), [docs/demo-run/north-pole-report.md](docs/demo-run/north-pole-report.md), [docs/demo-run/PATCH_NOTES.md](docs/demo-run/PATCH_NOTES.md), and [docs/demo-run/north-pole-PATCH_NOTES.md](docs/demo-run/north-pole-PATCH_NOTES.md); fork/MCP latency measurements are in [docs/ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md).
 - The recorded runs predate `2f2c0e4`: in Runs `#8` and `#10` every `chat_say(attach_commit=true)` call was refused (6/6 and 15/15, a `git rev-parse --short` bug), so the elves confirmed pushes with `git ls-remote` and typed the commit ids, which Receipts checked against the bundle. The refusals show in the replayed chat and in the report's Timeline.
-- Post-Run-#10 additions (`--repo` hardening, `--issue`, Windows/macOS portability, and Hypothesis fuzz fixes) are **verified offline** with fakes. `PATCH_NOTES.md` and `Receipts` (`elves/receipts.py`) were verified offline and run read-only against the stored real Run `#8` (`38` claims: `33` verified, `5` consistent, `0` contradicted, `0` unverifiable) and Run `#10` (`93` claims: `76` verified, `17` consistent, `0` contradicted, `0` unverifiable) disk and git bundle artifacts. `elves say` was verified offline and in one live Archil run with **mock elves** (`20261211-1037Z-live-elves-say-mock-demo`, [watch capture](docs/demo-run/say-watch-mock.txt)); `--no-keep-awake` (`elves/keep_awake.py`), `--notify` (`elves/notify.py`, mocked HTTP transports), and `--review` cross-brain review (`elves/review.py`, off by default) are verified offline only and have not yet been run live with Claude.
+- Post-Run-#10 additions (`--repo` hardening, `--issue`, Windows/macOS portability, and Hypothesis fuzz fixes) are **verified offline** with fakes. `PATCH_NOTES.md` and `Receipts` (`elves/receipts.py`) were verified offline and run read-only against the stored real Run `#8` (`38` claims: `33` verified, `5` consistent, `0` contradicted, `0` unverifiable) and Run `#10` (`93` claims: `76` verified, `17` consistent, `0` contradicted, `0` unverifiable) disk and git bundle artifacts. `elves say` was verified offline and in one live Archil run with **mock elves** (`20261211-1037Z-live-elves-say-mock-demo`, [watch capture](docs/demo-run/say-watch-mock.txt)); `--no-keep-awake` (`elves/keep_awake.py`), `--notify` (`elves/notify.py`, mocked HTTP transports), and `--review` cross-brain review (`elves/review.py`, off by default) are verified offline only and have not yet been run live with Claude. `elves hands` (`elves/hands.py`) has no live Archil run yet either: its tests use fakes and real local git ([docs/SAFE_HANDS.md](docs/SAFE_HANDS.md#tests)).
 - The opt-in live Archil check `tests/test_live_mock.py` exercises the same end-to-end pipeline with mock elves, real sandboxes, the real disk, HTTP verification, and cleanup against `SandboxMountSpec(disk=..., path="/workshop", subdirectory=f"jobs/{job_id}")`.
 
 </details>
@@ -280,15 +283,6 @@ Example `elves run` summary output (from live Run `#8`; interactive terminals al
 | ``Claude Code (`claude`) is not installed`` | Install Claude Code (`curl -fsSL https://claude.ai/install.sh \| bash`), or use `--mock` |
 | `Claude Code is not logged in with a claude.ai account` | Run `claude`, type `/login` with your `claude.ai` subscription (`ANTHROPIC_*` env keys are ignored) |
 | `Could not reach Archil` / `Timed out talking to Archil` | Check network/proxy settings and run `uv run elves cleanup --job JOB_ID` |
-
-</details>
-
-<details>
-<summary>Screenshot: the HTML report</summary>
-
-![The HTML report elves demo writes for real Run #10](docs/img/report.png)
-
-*The top of the HTML report `elves demo` writes for real Run #10, 1400 px wide; `uv run --python 3.13 python scripts/make_report_png.py` regenerates it from the bundled recording.*
 
 </details>
 

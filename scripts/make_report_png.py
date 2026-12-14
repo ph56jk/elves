@@ -51,7 +51,8 @@ def write_demo_report(folder: Path) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--height", type=int, default=2200, help="pixels of the report to keep (default 2200)")
+    parser.add_argument("--height", type=int, default=1885,
+                        help="pixels of the report to keep (default 1885: down to the end of the Timeline)")
     parser.add_argument("--chrome", help="path to Chrome, Chromium or Edge")
     parser.add_argument("--out", type=Path, default=ROOT / "docs" / "img" / "report.png")
     args = parser.parse_args()
