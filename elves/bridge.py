@@ -283,6 +283,23 @@ else:
 """
 
 
+def _helper_failure(res: Any, timed_out: str) -> str | None:
+    """Why a helper script's exec failed (``timed_out`` if it hit its time limit), or None if it succeeded.
+
+    The SDK returns a process killed at its ``timeout_seconds`` with status "timed_out", often without an exit code,
+    instead of raising. Its stdout is data cut short (grep's first matches), never the reason.
+    """
+    status = getattr(res, "status", None) or "completed"
+    if status == "timed_out":
+        return timed_out
+    if status == "completed" and res.exit_code == 0:
+        return None
+    reason = (res.stderr or "").strip() or getattr(res, "exit_reason", None)
+    if reason:
+        return reason
+    return f"exit {res.exit_code}" if status == "completed" else f"{status} (exit {res.exit_code})"
+
+
 class BridgeCore:
     """The nine tools an elf can use. Instantiated once per MCP server process."""
 
@@ -353,9 +370,9 @@ class BridgeCore:
             env={"ELVES_SCRIPT": _READ_SCRIPT, "ELVES_PATH": remote, "ELVES_LIMIT": str(MAX_FILE_BYTES)},
             timeout_seconds=60,
         )
-        if res.exit_code != 0:
-            detail = (res.stderr or res.stdout or "").strip() or f"exit {res.exit_code}"
-            raise (FileNotFoundError if res.exit_code == 2 else ValueError)(detail)
+        failure = _helper_failure(res, "timed out after 60s")
+        if failure is not None:
+            raise (FileNotFoundError if res.exit_code == 2 else ValueError)(failure)
         try:
             return base64.b64decode((res.stdout or "").strip(), validate=True)
         except (binascii.Error, ValueError) as exc:
@@ -377,9 +394,9 @@ class BridgeCore:
             env={"ELVES_SCRIPT": _LINK_SCAN_SCRIPT, "ELVES_PATH": remote, "ELVES_DEPTH": str(depth)},
             timeout_seconds=30,
         )
-        if res.exit_code != 0:
-            detail = (res.stderr or res.stdout or "").strip()
-            raise ValueError(f"cannot inspect {remote}: {detail or f'exit {res.exit_code}'}")
+        failure = _helper_failure(res, "timed out after 30s")
+        if failure is not None:
+            raise ValueError(f"cannot inspect {remote}: {failure}")
         try:
             links = json.loads(res.stdout.strip().splitlines()[0])
         except (ValueError, IndexError) as exc:
@@ -499,8 +516,9 @@ class BridgeCore:
                 env={"ELVES_SCRIPT": _LIST_SCRIPT, "ELVES_PATH": target, "ELVES_SKIP": ",".join(_SKIP_DIRS)},
                 timeout_seconds=60,
             )
-            if res.exit_code != 0:
-                raise RuntimeError((res.stderr or res.stdout).strip() or f"exit {res.exit_code}")
+            failure = _helper_failure(res, "list_files timed out after 60s; list a smaller directory")
+            if failure is not None:
+                raise RuntimeError(failure)
             return truncate_output(res.stdout.strip() or "(no files)")
 
         return self._run("list_files", {"path": path}, go)
@@ -522,8 +540,9 @@ class BridgeCore:
                 },
                 timeout_seconds=60,
             )
-            if res.exit_code != 0:
-                raise RuntimeError((res.stderr or res.stdout).strip() or f"exit {res.exit_code}")
+            failure = _helper_failure(res, "grep timed out after 60s; narrow the path or simplify the pattern")
+            if failure is not None:
+                raise RuntimeError(failure)
             return truncate_output(res.stdout.strip() or "(no matches)")
 
         return self._run("grep", {"pattern": pattern, "path": path}, go)
