@@ -34,6 +34,21 @@ _BRAIN_CLIS = frozenset({"claude", "codex", "devin", "pi"})  # every adapter's b
 
 
 @pytest.fixture(autouse=True)
+def _isolate_git_configuration(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Keep a developer's global or system git configuration out of test repositories.
+
+    A real ``~/.gitconfig`` can enable signing, hooks, aliases or identity-dependent behavior and make the same
+    offline suite fail on one machine and pass on another. Git still honors test-local config files and explicit
+    ``git -c`` options; only machine-wide configuration is hidden. The empty file lives beside, not inside, each
+    test's ``tmp_path``: several cleanup tests rightly assert that directory contains no extra files.
+    """
+    empty_config = tmp_path_factory.getbasetemp() / "empty.gitconfig"
+    empty_config.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty_config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+@pytest.fixture(autouse=True)
 def _hide_installed_brain_clis(monkeypatch: pytest.MonkeyPatch) -> None:
     """Never let a test find a real brain CLI installed on the developer's machine.
 
