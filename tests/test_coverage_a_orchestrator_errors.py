@@ -22,7 +22,7 @@ from elves.models import JobMetadata, RunResult, TaskSpec, WorkshopPlan
 from elves.orchestrator import OrchestratorError, SantaRestartError
 from elves.qa import QAFinding, QAReport
 from elves.review import ReviewFinding, ReviewResult
-from fakes import FakeResult, MemDisk
+from fakes import FakeResult, MemDisk, ScriptedClient
 
 
 def quiet_console() -> Console:
@@ -82,6 +82,29 @@ def test_http_check_reports_the_last_network_error_after_retries(monkeypatch):
     assert body == "TimeoutError: connection stalled"
 
 
+def test_http_check_treats_an_unexpected_body_as_a_retryable_failure(monkeypatch):
+    class UnexpectedBody:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _limit):
+            return b"maintenance mode"
+
+    class UnexpectedBodyOpener:
+        def open(self, _url, timeout):
+            return UnexpectedBody()
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *_handlers: UnexpectedBodyOpener())
+    status, body = orchestrator.http_check("http://app.invalid/", tries=2, delay=0, expect="ready")
+    assert status is None
+    assert body == "unexpected body: maintenance mode"
+
+
 # ----------------------------------------------------------------------------- validation and preflight errors
 
 
@@ -138,6 +161,22 @@ def test_brain_preflight_refuses_billing_risk_before_starting_paid_work(monkeypa
         orchestrator._preflight_brains(["codex"], allow_contained=True, mock=False)
 
 
+def test_brain_preflight_rejects_disabled_brains_before_auth_checks(monkeypatch):
+    def auth_must_not_run():
+        raise AssertionError("disabled brains must fail before auth checks")
+
+    adapter = SimpleNamespace(
+        name="codex",
+        enabled=False,
+        disabled_reason="disabled by policy",
+        requires_allow_contained=False,
+        check_auth=auth_must_not_run,
+    )
+    monkeypatch.setattr(orchestrator, "get_adapter", lambda _name: adapter)
+    with pytest.raises(OrchestratorError, match="Brain 'codex' is disabled"):
+        orchestrator._preflight_brains(["codex"], allow_contained=True, mock=False)
+
+
 # ----------------------------------------------------------------------------- best-effort cleanup and reporting
 
 
@@ -182,6 +221,43 @@ def test_export_bundle_exec_failure_warns_but_never_fails_the_job(monkeypatch):
     assert result.bundle_key is None
     assert "Could not export the git bundle" in console.file.getvalue()
     assert "bundle backend exploded" in console.file.getvalue()
+
+
+def test_export_bundle_reports_git_errors_without_failing_the_job(monkeypatch):
+    console = quiet_console()
+    run = SimpleNamespace(santa=object(), console=console, repo_url=None)  # a fresh run, not --repo
+    result = RunResult(job_id="j", status="done")
+    monkeypatch.setattr(
+        orchestrator,
+        "exec_with_retry",
+        lambda *a, **kw: FakeResult(exit_code=128, stderr="fatal: bad object HEAD"),
+    )
+
+    orchestrator._export_bundle(run, result)
+
+    assert result.bundle_key is None
+    assert "fatal: bad object HEAD" in console.file.getvalue()
+
+
+def test_dashboard_disconnect_failures_do_not_stop_the_dashboard_server():
+    class Proc:
+        def __init__(self):
+            self.disconnect_attempted = False
+
+        def disconnect(self):
+            self.disconnect_attempted = True
+            raise RuntimeError("detach unsupported")
+
+    class Santa:
+        def __init__(self):
+            self.proc = Proc()
+
+        def run(self, *_args, **_kwargs):
+            return self.proc
+
+    santa = Santa()
+    orchestrator._start_dashboard_server(SimpleNamespace(santa=santa, job_id="j"))
+    assert santa.proc.disconnect_attempted is True
 
 
 def test_failure_bundle_export_errors_are_best_effort(monkeypatch):
@@ -641,7 +717,90 @@ def test_qa_app_restart_failures_are_warnings_not_job_failures(tmp_path, monkeyp
     assert "the app did not restart after the QA repair" in console.file.getvalue()
 
 
-# ----------------------------------------------------------------------------- run_job input validation
+def test_qa_repair_warns_when_the_repaired_url_never_answers(tmp_path, monkeypatch):
+    _run, console, _santa, result, invoke = qa_harness(tmp_path)
+    monkeypatch.setattr(
+        orchestrator,
+        "_call_heal_with_santa",
+        lambda **_kw: BrainRunResult(agent="santa", exit_code=0),
+    )
+    monkeypatch.setattr(orchestrator, "exec_with_retry", lambda *a, **kw: FakeResult())
+    monkeypatch.setattr(orchestrator, "_export_bundle", lambda *a, **kw: None)
+    monkeypatch.setattr(orchestrator, "_wait_for_app", lambda *_args: (True, None))
+    monkeypatch.setattr(orchestrator, "expose_port_url", lambda *_args: "http://repaired.invalid")
+    monkeypatch.setattr(orchestrator, "http_check", lambda *_args, **_kw: (None, "connection refused"))
+
+    rounds, _returned = invoke(verify_url=True)
+
+    assert len(rounds) == 2  # the unverified repair is retried by the second and final QA round
+    assert result.app_url == "http://repaired.invalid"
+    assert "repaired app URL is not reachable: connection refused" in console.file.getvalue()
+
+
+# ----------------------------------------------------------------------------- run_job validation failures
+
+
+def planned_job(monkeypatch, plan: WorkshopPlan, **overrides):
+    """Run far enough to hit post-plan validation, with every paid brain seam disabled."""
+
+    def brains_must_not_start(*_args, **_kwargs):
+        raise AssertionError("validation must fail before any elf brain starts")
+
+    monkeypatch.setattr(orchestrator, "claude_login_method", lambda: "claude.ai")
+    monkeypatch.setattr(orchestrator, "plan_with_santa", lambda *_args, **_kwargs: plan)
+    monkeypatch.setattr(orchestrator, "run_brains_parallel", brains_must_not_start)
+    monkeypatch.setattr(orchestrator, "heal_with_santa", brains_must_not_start)
+    client = ScriptedClient({})
+    options = dict(
+        elves="auto",
+        mock=False,
+        client=client,
+        disk=MemDisk(),
+        console=quiet_console(),
+        verify_url=False,
+        keep_alive_minutes=0,
+    )
+    options.update(overrides)
+    return orchestrator.run_job(Settings(), "Build a tiny app", **options), client
+
+
+def plan_for_agents(*agents: str) -> WorkshopPlan:
+    return WorkshopPlan(
+        summary="planner validation",
+        contract="contract",
+        tasks=[
+            TaskSpec(id=f"task-{index}", agent=agent, title=f"Task {index}", instructions="build it", owns=[])
+            for index, agent in enumerate(agents, start=1)
+        ],
+    )
+
+
+def test_run_job_fails_cleanly_when_the_planner_chooses_too_many_elves(monkeypatch):
+    agents = [f"elf-{index}" for index in range(1, 21)]
+    result, client = planned_job(monkeypatch, plan_for_agents(*agents))
+
+    assert result.status == "failed"
+    assert "Santa planned 20 elves; use 1..19" in result.error
+    assert len(client.created) == 1  # only Santa was created before validation failed
+    assert all(box.deleted for box in client.created)
+
+
+def test_run_job_rechecks_capacity_after_creating_santa(monkeypatch):
+    result, client = planned_job(monkeypatch, plan_for_agents("elf-1", "elf-2"), sandbox_limit=2)
+
+    assert result.status == "failed"
+    assert "Sandbox capacity is insufficient after creating Santa" in result.error
+    assert len(client.created) == 1
+    assert all(box.deleted for box in client.created)
+
+
+def test_run_job_rejects_plans_outside_the_configured_team(monkeypatch):
+    result, client = planned_job(monkeypatch, plan_for_agents("elf-2"), elves=1)
+
+    assert result.status == "failed"
+    assert "plan uses elf slots outside the configured team: elf-2" in result.error
+    assert len(client.created) == 1
+    assert all(box.deleted for box in client.created)
 
 
 def test_run_job_rejects_an_invalid_repo_url_before_touching_archil():
