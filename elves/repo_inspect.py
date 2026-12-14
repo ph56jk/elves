@@ -7,6 +7,7 @@ import posixpath
 import re
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlparse
 
 from .archil_client import redact_secrets
 from .report_visuals import redact_url_userinfo
@@ -34,8 +35,12 @@ _TEST_FILE_RE = re.compile(
 )
 
 
+_SCP_GIT_URL_RE = re.compile(r"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s/][^\s]*$")
+_ALLOWED_REPO_SCHEMES = frozenset({"https", "http", "ssh", "git"})
+
+
 def validate_repo_url(url: str) -> str:
-    """Validate and clean a ``--repo`` URL, blocking empty inputs, leading dashes, whitespace, ext::, and control chars."""
+    """Validate and clean a ``--repo`` URL, blocking empty inputs, leading dashes, whitespace, ext::, control chars, and non-repo URLs."""
     cleaned = str(url).strip()
     if not cleaned:
         raise ValueError("--repo URL must not be empty.")
@@ -47,6 +52,18 @@ def validate_repo_url(url: str) -> str:
         raise ValueError("--repo URL must not contain whitespace.")
     if cleaned.lower().startswith("ext::"):
         raise ValueError("--repo URL must not use git ext:: remote helper transport.")
+    if not _SCP_GIT_URL_RE.fullmatch(cleaned):
+        try:
+            parsed = urlparse(cleaned)
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid --repo URL {cleaned!r}: use a git URL such as https://github.com/owner/repo.git or git@github.com:owner/repo.git."
+            ) from exc
+        path = parsed.path or ""
+        if parsed.scheme.lower() not in _ALLOWED_REPO_SCHEMES or not parsed.hostname or not path.strip("/"):
+            raise ValueError(
+                f"Invalid --repo URL {cleaned!r}: use a git URL such as https://github.com/owner/repo.git or git@github.com:owner/repo.git."
+            )
     return cleaned
 
 

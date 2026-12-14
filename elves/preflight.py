@@ -20,7 +20,19 @@ from .config import ConfigError, Settings, require_disk_id, update_env_disk_id
 
 WORKSHOP_DISK_NAME = "elves-workshop"
 DEFAULT_REGION = Settings().archil_region
-PLACEHOLDER_KEYS = frozenset({"key-...", "..."})
+PLACEHOLDER_KEYS = frozenset(
+    {
+        "key-...",
+        "...",
+        "key-",
+        "your-archil-api-key",
+        "your_archil_api_key",
+        "your-api-key",
+        "your_api_key",
+        "changeme",
+        "replace-me",
+    }
+)
 CLAUDE_INSTALL_COMMAND = "curl -fsSL https://claude.ai/install.sh | bash"
 # Anthropic credentials and provider switches. clean_claude_env() strips all of them from every brain on purpose.
 ANTHROPIC_AUTH_VARS = (
@@ -83,10 +95,29 @@ def check_archil_key(settings: Settings, env_file: Path | str | None = None) -> 
             f"ARCHIL_API_KEY is not set in {path} or in your shell (see .env.example).",
             f"Put your Archil API key on the ARCHIL_API_KEY= line of {path}, then retry.",
         )
-    if key in PLACEHOLDER_KEYS:
+    lower_key = key.lower()
+    if lower_key in PLACEHOLDER_KEYS:
         raise PreflightError(
-            "ARCHIL_API_KEY still has the placeholder value `key-...` from .env.example.",
+            f"ARCHIL_API_KEY still has a placeholder value ({key!r}) from .env.example.",
             f"Replace it in {path} with your real Archil API key, then retry.",
+        )
+    if key.startswith("sk-ant-"):
+        raise PreflightError(
+            "ARCHIL_API_KEY looks like an Anthropic API key, not an Archil API key (Elves never prints secret values).",
+            f"Put your Archil API key (starts with `key-`) on the ARCHIL_API_KEY= line of {path}; Claude uses your local claude.ai login.",
+        )
+    if key.startswith("sk-"):
+        raise PreflightError(
+            "ARCHIL_API_KEY looks like an OpenAI API key, not an Archil API key (Elves never prints secret values).",
+            f"Put your Archil API key (starts with `key-`) on the ARCHIL_API_KEY= line of {path}, then retry.",
+        )
+    if (
+        any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in key)
+        or (len(key) >= 2 and key[0] == key[-1] and key[0] in {"'", '"'})
+    ):
+        raise PreflightError(
+            f"ARCHIL_API_KEY in {path} contains whitespace, control characters, or surrounding quotes (value omitted).",
+            f"Set ARCHIL_API_KEY=<key-without-spaces-or-quotes> on its line in {path}, then retry.",
         )
 
 

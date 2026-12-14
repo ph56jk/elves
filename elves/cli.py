@@ -256,7 +256,13 @@ def run(
         try:
             task_text = resolve_task(task, task_file)
         except (ValueError, FileNotFoundError) as exc:
-            _fail(str(exc), soft_wrap=True)
+            message = str(exc)
+            if isinstance(exc, ValueError):
+                if task is None and task_file is None:
+                    message += ' Hint: Pass a task description, --task-file PATH, or --issue URL (e.g. `uv run elves run "Build a todo API"`).'
+                elif task is not None and not task.strip():
+                    message += " Hint: Pass a non-empty task description, --task-file PATH, or --issue URL."
+            _fail(message, soft_wrap=True)
             return
 
     try:
@@ -271,6 +277,15 @@ def run(
     if notify is not None:
         try:
             notify_target = notify_mod.parse_notify_target(notify)
+        except ValueError as exc:
+            _fail(str(exc), soft_wrap=True)
+            return
+
+    if repo is not None:
+        from .repo_inspect import validate_repo_url
+
+        try:
+            repo = validate_repo_url(repo)
         except ValueError as exc:
             _fail(str(exc), soft_wrap=True)
             return
@@ -423,9 +438,10 @@ def doctor(
             return
 
     try:
-        settings = load_settings(env_file)
-        if not offline:
-            require_archil_key(settings)
+        if offline:
+            settings = load_settings(env_file)
+        else:
+            settings = _checked_settings(env_file)
             require_disk_id(settings)
         from .doctor import format_doctor_table, run_doctor
 

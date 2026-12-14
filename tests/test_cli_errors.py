@@ -485,3 +485,122 @@ def test_caught_cli_archil_errors_do_not_leak_secrets(runner, monkeypatch, comma
     result = runner.invoke(cli.app, _cli_args(command_name))
     _assert_clean_cli_failure(result)
     assert secret not in result.output
+
+
+# ----------------------------------------------------------------------------- beginner error paths end-to-end
+
+
+def _isolate_env(monkeypatch, tmp_path) -> None:
+    for name in ("ARCHIL_API_KEY", "ARCHIL_REGION", "ELVES_DISK_ID", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "err", cli.Console(stderr=True, no_color=True, width=220))
+    monkeypatch.setattr(archil, "Archil", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("no live Archil")))
+
+
+def test_beginner_missing_env_file_errors_across_commands(runner, monkeypatch, tmp_path):
+    _isolate_env(monkeypatch, tmp_path)
+    for args in (["init"], ["doctor"], ["run", "Build app", "--mock"]):
+        result = runner.invoke(cli.app, args)
+        _assert_clean_cli_failure(result)
+        one_line = " ".join(result.output.split())
+        assert "ARCHIL_API_KEY is not set" in one_line
+        assert "cp .env.example .env" in one_line
+
+
+@pytest.mark.parametrize(
+    ("bad_key", "expected_fragment"),
+    [
+        ("key-...", "placeholder"),
+        ("YOUR-ARCHIL-API-KEY", "placeholder"),
+        ("sk-ant-secret-key-1234", "Anthropic API key"),
+        ("sk-proj-secret-key-1234", "OpenAI API key"),
+        ("key-with spaces", "whitespace"),
+        ("\"'key-quoted'\"", "surrounding quotes"),
+    ],
+)
+def test_beginner_malformed_archil_key_prints_fix_without_secret(runner, monkeypatch, tmp_path, bad_key, expected_fragment):
+    _isolate_env(monkeypatch, tmp_path)
+    env = tmp_path / ".env"
+    env.write_text(f"ARCHIL_API_KEY={bad_key}\nELVES_DISK_ID=dsk-1\n", encoding="utf-8")
+    result = runner.invoke(cli.app, ["init", "--env-file", str(env)])
+    _assert_clean_cli_failure(result)
+    one_line = " ".join(result.output.split())
+    assert expected_fragment.lower() in one_line.lower()
+    if bad_key.startswith("sk-"):
+        assert bad_key not in result.output
+
+
+def test_beginner_claude_not_logged_in_has_login_and_mock_hint(runner, monkeypatch, tmp_path):
+    _isolate_env(monkeypatch, tmp_path)
+    env = tmp_path / ".env"
+    env.write_text("ARCHIL_API_KEY=key-valid-1234\nELVES_DISK_ID=dsk-1\n", encoding="utf-8")
+    monkeypatch.setattr(orchestrator_module, "create_client", lambda _s: object())
+    monkeypatch.setattr(orchestrator_module, "open_workshop_disk", lambda _s: object())
+    monkeypatch.setattr(orchestrator_module, "claude_login_method", lambda: None)
+    monkeypatch.setattr("elves.preflight.bridge_command", lambda: "/fake/bin/elves")
+
+    result = runner.invoke(cli.app, ["run", "Build app", "--env-file", str(env)])
+    _assert_clean_cli_failure(result)
+    one_line = " ".join(result.output.split())
+    assert "claude.ai" in one_line
+    assert "/login" in one_line
+    assert "--mock" in one_line
+
+
+@pytest.mark.parametrize(
+    ("detail", "exc_mode", "hint_needle"),
+    [
+        ("", True, "npm install -g @openai/codex"),
+        ("Codex is not logged in", False, "codex login"),
+    ],
+)
+def test_beginner_codex_missing_or_unauth_prints_actionable_hint(
+    runner, monkeypatch, tmp_path, detail, exc_mode, hint_needle
+):
+    from elves.brains import ADAPTERS
+    from elves.brains.base import AuthStatus
+
+    _isolate_env(monkeypatch, tmp_path)
+    env = tmp_path / ".env"
+    env.write_text("ARCHIL_API_KEY=key-valid-1234\nELVES_DISK_ID=dsk-1\n", encoding="utf-8")
+    monkeypatch.setattr(orchestrator_module, "create_client", lambda _s: object())
+    monkeypatch.setattr(orchestrator_module, "open_workshop_disk", lambda _s: object())
+    monkeypatch.setattr(orchestrator_module, "claude_login_method", lambda: "claude.ai")
+    monkeypatch.setattr("elves.preflight.bridge_command", lambda: "/fake/bin/elves")
+    if exc_mode:
+        monkeypatch.setattr(
+            ADAPTERS["codex"],
+            "check_auth",
+            lambda runner=None: AuthStatus(False, detail="Codex CLI (`codex`) is not installed or not on PATH"),
+        )
+    else:
+        monkeypatch.setattr(
+            ADAPTERS["codex"],
+            "check_auth",
+            lambda runner=None: AuthStatus(False, detail=detail),
+        )
+
+    result = runner.invoke(cli.app, ["run", "Build app", "--team", "claude:1,codex:1", "--env-file", str(env)])
+    _assert_clean_cli_failure(result)
+    one_line = " ".join(result.output.split())
+    assert hint_needle in one_line
+
+
+@pytest.mark.parametrize(
+    ("args", "needle"),
+    [
+        (["run"], "Hint:"),
+        (["run", "   "], "empty"),
+        (["run", "Build app", "--elves", "0"], "between 1 and 19"),
+        (["run", "Build app", "--repo", "not-a-url", "--mock"], "https://github.com/owner/repo.git"),
+        (["run", "Build app", "--repo", "ftp://example.com/repo.git", "--mock"], "https://github.com/owner/repo.git"),
+        (["run", "Build app", "--repo", "--upload-pack=evil", "--mock"], "must not start with '-'"),
+    ],
+)
+def test_beginner_invalid_run_arguments_fail_before_network_with_hints(runner, monkeypatch, tmp_path, args, needle):
+    _isolate_env(monkeypatch, tmp_path)
+    result = runner.invoke(cli.app, args)
+    _assert_clean_cli_failure(result)
+    one_line = " ".join(result.output.split())
+    assert needle in one_line

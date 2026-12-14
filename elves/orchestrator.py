@@ -477,6 +477,8 @@ def _preflight_brains(brain_names: list[str], *, allow_contained: bool, mock: bo
         if auth.billing_risk:
             raise OrchestratorError(f"Refusing brain {adapter.name!r} with billing risk: {auth.detail}")
         if not auth.logged_in:
+            if "not installed" in auth.detail.lower():
+                raise OrchestratorError(auth.detail)
             raise OrchestratorError(f"Brain {adapter.name!r} is not logged in: {auth.detail}")
     return contained
 

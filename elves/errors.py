@@ -172,6 +172,16 @@ def _format_orchestrator_error(exc: OrchestratorError) -> tuple[str, str | None]
             "Run `claude` and type /login to log in with your claude.ai account (check with `claude auth status`), "
             "then retry; or use --mock."
         )
+    elif "codex" in lower and "not installed" in lower:
+        hint = (
+            "Install Codex CLI (`npm install -g @openai/codex`), run `codex login` with your ChatGPT account, "
+            "or omit `codex` from `--team`."
+        )
+    elif "codex" in lower and "not logged in" in lower:
+        hint = (
+            "Run `codex login` with your ChatGPT subscription (check with `codex login status`), "
+            "or omit `codex` from `--team`."
+        )
     elif "integration tests failed" in lower or "tests failed" in lower:
         hint = "Open the job report or run the integration test command locally to inspect the failure."
     elif "merge" in lower and ("conflict" in lower or "failed" in lower):

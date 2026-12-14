@@ -73,6 +73,11 @@ def _client_with_sandbox(sandbox_cls: type[ScriptedSandbox], state: dict[str, An
         "https://github.com/org/repo\t.git",
         "ext::sh -c id",
         "EXT::echo pwned",
+        "not-a-url",
+        "ftp://example.com/org/repo.git",
+        "file:///etc/passwd",
+        "https://github.com/",
+        "https://",
     ],
 )
 def test_validate_repo_url_rejects_empty_options_and_control_chars(bad: str) -> None:
@@ -82,6 +87,8 @@ def test_validate_repo_url_rejects_empty_options_and_control_chars(bad: str) -> 
 
 def test_validate_repo_url_strips_valid_urls() -> None:
     assert validate_repo_url("  https://github.com/org/repo.git  ") == "https://github.com/org/repo.git"
+    assert validate_repo_url("git@github.com:org/repo.git") == "git@github.com:org/repo.git"
+    assert validate_repo_url("ssh://git@github.com/org/repo.git") == "ssh://git@github.com/org/repo.git"
 
 
 # ----------------------------------------------------------------------------- detect_repo_profile
