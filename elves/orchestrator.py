@@ -806,10 +806,14 @@ def _fork_one_elf(run: _Run, slot: str, elf_ttl: int) -> None:
             wait=True,
         )
     except Exception as exc:
-        # SandboxStartError: the child exists but never reached "running"; it carries the child as ``latest``.
+        # SandboxStartError: the child exists but never reached "running"; it carries the child as ``latest``, the
+        # SDK's internal async object (synchronicity translates return values, not exception attributes), whose stop()
+        # and delete() only create coroutines. Record its usage (the cost estimate keeps the row unless a fresh elf
+        # takes the slot) and call nothing on it: the run-token sweep before the fallback (or the final cleanup)
+        # deletes it through the blocking client.
         child = getattr(exc, "latest", None)
         if getattr(child, "id", None):
-            run.track_elf(slot, child, started_ms=requested_ms, max_ttl_seconds=elf_ttl)
+            run.record_start(slot, child, requested_ms, elf_ttl)
         raise
     run.track_elf(slot, box, started_ms=requested_ms, max_ttl_seconds=elf_ttl)
     if run.cancel.is_set():
@@ -995,14 +999,20 @@ def _sweep_unreported_forks(run: _Run) -> None:
     """Before the fallback: delete this run's sandboxes other than Santa that ``run.elves`` never saw.
 
     A fork request is never resent once it may have been applied, so a timeout can leave a child that exists on Archil
-    but was never returned. Left alone it holds capacity and the elf's sandbox name until the final cleanup.
+    but was never returned. Left alone it holds capacity and the elf's sandbox name until the final cleanup. The child
+    of a fork that never started (``SandboxStartError``, see _fork_one_elf) is deleted here too. Usage rows of the
+    sandboxes it deletes end now, as in the final cleanup.
     """
     try:
-        _, remaining = cleanup_job_sandboxes(
+        deleted, remaining = cleanup_job_sandboxes(
             run.client, run.job_id, keep_ids={run.santa.id}, rounds=2, backoff_seconds=0.5, run_token=run.token
         )
     except Exception as exc:
         remaining = [f"(could not list them: {type(exc).__name__})"]
+    else:
+        for usage in run.usage_list():
+            if usage.sandbox_id in deleted:
+                run.record_end(usage.agent)
     if remaining:
         run.console.print(
             Text(

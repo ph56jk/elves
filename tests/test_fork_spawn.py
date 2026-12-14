@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import gc
 import io
 import json
+import warnings
+from types import SimpleNamespace
 
 import pytest
 from archil.errors import SandboxStartError
@@ -16,6 +19,33 @@ from elves.config import Settings
 from elves.mock_elf import build_mock_plan
 from elves.orchestrator import elf_ttl_seconds, run_job
 from fakes import MemDisk, ScriptedSandbox
+
+
+def _coroutine_method(name: str):
+    def method(self, *args, **kwargs):
+        self.calls.append(name)
+        return self._pending()
+
+    return method
+
+
+class SdkStartErrorChild:
+    """What archil 0.27's ``SandboxStartError.latest`` is: the SDK's internal async ``_Sandbox``. synchronicity
+    translates return values into blocking wrappers, not exception attributes, so every method of ``latest`` only
+    creates a coroutine (a call does nothing, and Python warns "coroutine ... was never awaited")."""
+
+    def __init__(self, child) -> None:
+        self.id, self.labels, self.status = child.id, dict(child.labels), child.status
+        self.calls: list[str] = []
+
+    async def _pending(self) -> None:
+        return None
+
+    stop = _coroutine_method("stop")
+    start = _coroutine_method("start")
+    delete = _coroutine_method("delete")
+    set_timeout = _coroutine_method("set_timeout")
+    exec = _coroutine_method("exec")
 
 
 class ForkableSandbox(ScriptedSandbox):
@@ -67,7 +97,8 @@ class ForkableSandbox(ScriptedSandbox):
         if self.state.get("fail_fork_on") == (labels or {}).get("agent"):
             if failure == "start_error":  # the child exists but never reached "running" (SDK: SandboxStartError)
                 child.status = "failed"
-                raise SandboxStartError(child)
+                self.state["start_error"] = (child, SdkStartErrorChild(child))
+                raise SandboxStartError(self.state["start_error"][1])
             raise TimeoutError("fork request timed out")  # accepted server-side, never returned to the client
         self.children.append(child)
         return child
@@ -252,6 +283,51 @@ def test_a_fork_left_behind_by_a_failed_fork_call_is_deleted_before_the_fallback
     deleted_before_fallback = [agent for verb, agent in client.log[:first_fresh_elf] if verb == "delete"]
     assert sorted(deleted_before_fallback) == ["elf-1", "elf-2"]  # the good fork and the orphan
     assert all(box.deleted for box in client.created)
+
+
+def test_the_child_of_a_fork_that_never_started_is_left_to_the_run_token_sweep(wired_run):
+    """The SDK's ``SandboxStartError.latest`` is its async object: Elves records the child's usage and calls nothing on
+    it (a stop() or delete() there only makes an un-awaited coroutine, so the child stays and Python warns). The
+    run-token sweep before the fallback deletes it through the blocking client."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result, client, _out = _run_forking({"fail_fork_on": "elf-2", "fork_failure": "start_error"})
+        gc.collect()
+
+    assert result.status == "done", result.error
+    assert result.spawn_mode == "create"
+    child, latest = client.state["start_error"]
+    assert latest.calls == []
+    assert [str(w.message) for w in caught if issubclass(w.category, RuntimeWarning)] == []
+    first_fresh_elf = next(
+        i for i, (verb, agent) in enumerate(client.log) if verb == "create" and agent and agent.startswith("elf-")
+    )
+    assert child.deleted and ("delete", "elf-2") in client.log[:first_fresh_elf]  # by the sweep, before the fallback
+
+
+def test_a_fork_that_never_started_keeps_its_usage_row_when_no_fallback_follows(wired_run):
+    """Santa does not restart after forking, so no fresh elf takes elf-2's slot: the usage row recorded from
+    ``SandboxStartError.latest`` is the child's, in the cost estimate and the report, ended by the final cleanup."""
+    result, client, _out = _run_forking(
+        {"fail_fork_on": "elf-2", "fork_failure": "start_error", "santa_start_fails": True}
+    )
+
+    assert result.status == "failed" and "did not restart after forking" in result.error
+    child, latest = client.state["start_error"]
+    assert latest.calls == [] and child.deleted
+    (row,) = [u for u in result.sandbox_usage if u.agent == "elf-2"]
+    assert row.sandbox_id == child.id and row.ended_ms is not None
+
+
+def test_the_sweep_before_the_fallback_ends_the_usage_rows_of_what_it_deletes(monkeypatch):
+    ended: list[str] = []
+    rows = [SimpleNamespace(agent="elf-1", sandbox_id="sbx-4"), SimpleNamespace(agent="elf-2", sandbox_id="sbx-7")]
+    run = SimpleNamespace(client=object(), job_id="job", santa=SimpleNamespace(id="sbx-1"), token="tok",
+                          console=Console(file=io.StringIO()), usage_list=lambda: rows, record_end=ended.append)
+    monkeypatch.setattr(orchestrator, "cleanup_job_sandboxes", lambda *args, **kwargs: (["sbx-7"], []))
+    orchestrator._sweep_unreported_forks(run)
+
+    assert ended == ["elf-2"]
 
 
 def test_santa_that_does_not_restart_after_forking_fails_the_job_without_a_fallback(wired_run, monkeypatch):
