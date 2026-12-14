@@ -2312,9 +2312,14 @@ def _run_live_qa(
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            # Claude writes UTF-8 whatever the locale (cp1252 on Windows would choke on bytes such as 0x9D in U+274C).
+            encoding="utf-8",
+            errors="replace",
             timeout=300,
             check=False,
         )
+    except subprocess.TimeoutExpired as exc:  # its str() repeats the whole command line (QA prompt, JSON schema)
+        raise OrchestratorError(f"QA elf took longer than {exc.timeout:g}s to report") from exc
     except (OSError, subprocess.SubprocessError) as exc:
         raise OrchestratorError(f"QA elf could not run: {exc}") from exc
     if done.returncode != 0 and not done.stdout.strip():
