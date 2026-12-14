@@ -2026,6 +2026,10 @@ def _execute_task_waves(
             # Continue no further (and merge nothing more: the run fails, so a merge would only waste time
             # and could hide this error behind a merge error). Dependents are already blocked by the queue.
             raise OrchestratorError("elves failed: " + "; ".join(final_failures))
+        if enable_review and wave_completed and mock:
+            # Mock elves write canned files: there is no brain to review, and a reviewer would be a real CLI.
+            print_warning(run.console, "--review is ignored with --mock: no reviewer brain runs in a mock run.")
+            enable_review = False
         if enable_review and wave_completed:
             _run_wave_reviews(
                 run,

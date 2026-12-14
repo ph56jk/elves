@@ -8,11 +8,12 @@ commits and pushes through the bridge. The fakes are in ``tests/fakes_review.py`
 
 from __future__ import annotations
 
+import io
 import json
 from types import SimpleNamespace
 
-from fakes import FakeArchil
-from fakes_review import CodexSession, ReviewSession, parse_bridge_args
+from fakes import FakeArchil, MemDisk, ScriptedClient
+from fakes_review import CodexSession, NoBrainCLIs, ReviewSession, parse_bridge_args
 
 from elves.brains.base import bridge_args
 
@@ -70,3 +71,39 @@ def test_the_fake_codex_jsonl_is_read_by_the_real_codex_adapter_runner_and_revie
     assert sum(started for started, _ in flights) == sum(finished for _, finished in flights) == 2
     assert _ended_successfully(session.codex_lines)
     assert parse_review_output("\n".join(session.codex_lines)).verdict == "approve"
+
+
+# ------------------------------------------------------------------------------------------------- --mock --review
+
+
+def test_mock_run_with_review_starts_no_reviewer_brain_and_warns_once(monkeypatch):
+    """Mock elves have no brain to review: ``--mock --review`` must not start ``claude -p`` reviewers on the laptop."""
+    from rich.console import Console
+
+    from elves import orchestrator
+    from elves.brain_runner import BrainRunResult
+    from elves.config import Settings
+    from elves.mock_elf import build_mock_plan
+
+    clis = NoBrainCLIs().install(monkeypatch)
+    two_waves = build_mock_plan("Build a tiny wish list app", 2)
+    two_waves.tasks[1].depends_on = ["api"]  # the UI waits for the API: two waves, so two chances to review
+    monkeypatch.setattr(orchestrator, "build_mock_plan", lambda task, n: two_waves)
+    waves: list[list[str]] = []
+
+    def mock_elves(specs, disk, job_id, cancel=None, **_kwargs):  # the mock elves pushed their branches
+        waves.append([spec.agent for spec in specs])
+        return {spec.agent: BrainRunResult(agent=spec.agent, exit_code=0, tool_calls=2) for spec in specs}
+
+    monkeypatch.setattr(orchestrator, "run_brains_parallel", mock_elves)
+    out = io.StringIO()
+    result = orchestrator.run_job(
+        Settings(), "Build a tiny wish list app", elves=2, mock=True, enable_review=True, soft_cross_elf=False,
+        client=ScriptedClient({}), disk=MemDisk(), verify_url=False, keep_alive_minutes=0, live_interval=0.05,
+        console=Console(file=out, width=240, color_system=None))
+
+    assert result.status == "done", result.error
+    assert waves == [["elf-1"], ["elf-2"]]
+    assert clis.calls == []  # no reviewer brain (nor any other CLI) was started
+    assert result.reviews == []
+    assert out.getvalue().count("--review is ignored with --mock") == 1, out.getvalue()
