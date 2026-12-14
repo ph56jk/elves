@@ -454,14 +454,14 @@ def test_merged_agent_prose_is_not_a_bare_branch_claim() -> None:
 def test_bundled_real_recordings_keep_published_receipt_counts() -> None:
     root = Path(__file__).resolve().parents[1]
     expectations = {
-        "20261210-1622Z-north-pole-workshop-dashboard.snapshot.json.gz": (93, 93, 0, 0),
-        "20261210-1611Z-secret-santa-web-app-build-a-s.snapshot.json.gz": (38, 38, 0, 0),
+        "20261210-1622Z-north-pole-workshop-dashboard.snapshot.json.gz": (93, 76, 17, 0, 0),
+        "20261210-1611Z-secret-santa-web-app-build-a-s.snapshot.json.gz": (38, 33, 5, 0, 0),
     }
     for filename, expected in expectations.items():
         snapshot = load_snapshot(root / "elves" / "demo_data" / filename)
         data = collect_report_data(snapshot.disk(), snapshot.job_id)
         receipts = data.receipts
-        actual = (receipts.total, receipts.verified, receipts.contradicted, receipts.unverifiable)
+        actual = (receipts.total, receipts.verified, receipts.consistent, receipts.contradicted, receipts.unverifiable)
         assert actual == expected, f"{filename}: {receipts.summary_line()}"
 
 

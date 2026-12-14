@@ -435,7 +435,7 @@ def test_receipts_and_patch_notes_tolerate_arbitrary_summary_and_chat(
         head_files={"package.json"},
     )
     rep = run_within(0.5, lambda: verify_job_receipts(data, bundle_facts=facts))
-    assert rep.total == rep.verified + rep.contradicted + rep.unverifiable
+    assert rep.total == rep.verified + rep.consistent + rep.contradicted + rep.unverifiable
     assert_no_control_chars(rep.summary_line())
     assert isinstance(json.dumps(rep.to_dict()), str)
     for claim in rep.claims:
