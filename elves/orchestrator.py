@@ -156,6 +156,7 @@ INSTALL_TEST_BUDGET_S = 2 * 300  # one install + one test run
 REPAIR_BRAIN_S = 600  # one Santa repair brain
 SLACK_S = 900  # init, spawn, merges, showtime probes and the public URL check
 WAVE_SLACK_S = 300  # resetting a reused sandbox, fetching and merging one wave's branches
+REVIEW_FETCH_TIMEOUT_S = 180  # Santa's wait for a revision's push to show on its mount (_fetch_until_ref_cmd)
 
 
 def elf_ttl_seconds(brain_timeout: int) -> int:
@@ -1608,7 +1609,7 @@ def _run_wave_reviews(
         result.reviews.append(entry)
 
     def origin_head(branch: str) -> str:
-        """Santa's ``origin/<branch>`` commit ("" if unknown): what the merge will take."""
+        """Santa's ``origin/<branch>``: what its merge will take ("" if unknown)."""
         ref = shlex.quote(f"refs/remotes/origin/{branch}")
         try:
             res = exec_with_retry(run.santa, f"git rev-parse --verify --quiet {ref}", cwd=WORK, timeout_seconds=60)
@@ -1616,10 +1617,27 @@ def _run_wave_reviews(
             return ""
         return res.stdout.strip() if res.exit_code == 0 else ""
 
+    shared_repo = shlex.quote(repo_path_in_sandbox(run.job_id, MOUNT))
+
+    def pushed_head(branch: str, sandbox: Any) -> str:
+        """``<branch>`` in the shared repo as ``sandbox``'s own mount shows it ("" if unknown). In the author's sandbox
+        that is what the author last pushed, at once and whatever push form or clone pushed it (``git push`` to a path
+        or URL leaves the author's ``refs/remotes/origin/<branch>`` where it was)."""
+        ref = shlex.quote(f"refs/heads/{branch}")
+        try:
+            res = exec_with_retry(
+                sandbox, f"git --git-dir={shared_repo} rev-parse --verify --quiet {ref}", timeout_seconds=60
+            )
+        except Exception:
+            return ""
+        return res.stdout.strip() if res.exit_code == 0 else ""
+
     # The reviews (and any revision) run after the wave, one branch at a time, on the authors' sandboxes, but the
     # TTLs raised before the wave covered only its brains: keep every elf sandbox and Santa alive for the whole
-    # review phase. _extend_wave_ttls budgets two runs of its brain timeout per batch, so it gets half the phase.
-    review_phase_s = len(wave_completed) * (max(0, review_timeout) + max(0, brain_timeout))
+    # review phase (per branch: the review, one revision brain and Santa's wait for its push). _extend_wave_ttls
+    # budgets two runs of its brain timeout per batch, so it gets half the phase.
+    per_branch_s = max(0, review_timeout) + max(0, brain_timeout) + REVIEW_FETCH_TIMEOUT_S
+    review_phase_s = len(wave_completed) * per_branch_s
     _extend_wave_ttls(run, list(run.elves), 1, (review_phase_s + 1) // 2)
 
     for slot, branch, task_id in wave_completed:
@@ -1752,7 +1770,10 @@ def _run_wave_reviews(
             f"@{slot} review ({reviewer_brain}) requested changes on {branch}: {redact_secrets(top_notes)[:220]}",
         )
         try:
+            # Before the revision: what Santa's merge would take, and the branch as the author's own mount shows it.
+            # The author's before and after tell what the revision pushed, even when Santa's view of it lags behind.
             head_before = origin_head(branch)
+            author_before = pushed_head(branch, run.elves[slot])
             if revision_runner is not None:
                 rev_res = revision_runner(
                     slot=slot,
@@ -1811,14 +1832,35 @@ def _run_wave_reviews(
                 rev_error = rev_brain.error
             if not rev_ok:
                 raise RuntimeError(rev_error or "the revision brain failed")
+            author_after = pushed_head(branch, run.elves[slot])
+            pushed = bool(author_before) and bool(author_after) and author_after != author_before
+            # A push from the author's sandbox can show on Santa's mount a moment later (see _fetch_until_pushed_cmd):
+            # after a push, fetch until Santa sees the pushed commit.
+            if pushed:
+                fetch, fetch_timeout = _fetch_until_ref_cmd(branch, author_after), REVIEW_FETCH_TIMEOUT_S
+            else:
+                fetch, fetch_timeout = f"git fetch -q origin {shlex.quote(branch)}", 60
+            seen = False
             try:
-                _sh(run.santa, f"git fetch -q origin {shlex.quote(branch)}", cwd=WORK, timeout=60, what="review fetch")
+                _sh(run.santa, fetch, cwd=WORK, timeout=fetch_timeout, what="review fetch")
+                seen = pushed  # _fetch_until_ref_cmd exits 0 only once Santa's origin/<branch> is the pushed commit
             except Exception:
                 pass
             head_after = origin_head(branch)
-            entry["revised"] = bool(head_after) and head_after != head_before
-            if not entry["revised"]:
+            if pushed:
+                entry["revised"] = seen or head_after == author_after
+                if not entry["revised"]:
+                    shows = f"still shows {head_after[:7]}" if head_after else "could not be read"
+                    entry["revision_reason"] = f"the revision pushed {author_after[:7]}, but Santa's origin/{branch} {shows}"
+            elif author_before and author_after:
+                entry["revised"] = False
                 entry["revision_reason"] = f"the revision pushed no new commit to origin/{branch}"
+            else:  # the author's view is unknown: Santa's own decides; unknown, or the author's known head, is none
+                entry["revised"] = bool(head_before) and bool(head_after) and head_after not in (head_before, author_before)
+                if not entry["revised"]:
+                    entry["revision_reason"] = (
+                        f"could not read {slot}'s origin/{branch} to check whether the revision pushed"
+                    )
         except KeyboardInterrupt:
             keep_cancelled_revision(entry, started)
             raise
@@ -2182,6 +2224,18 @@ def _execute_task_waves(
         details.extend(f"{task_id}: {reason}" for task_id, reason in sorted(queue.blocked.items()))
         raise OrchestratorError("elves failed: " + "; ".join(details))
     return completed, premerged
+
+
+def _fetch_until_ref_cmd(branch: str, sha: str, tries: int = 30, delay: int = 2) -> str:
+    """Fetch ``branch`` until Santa's ``origin/<branch>`` is ``sha``, a commit another sandbox has pushed: like
+    _fetch_until_pushed_cmd, for one branch and one commit. Exits 1 if it never shows."""
+    ref = shlex.quote(f"refs/remotes/origin/{branch}")
+    return (
+        f"for i in $(seq 1 {tries}); do "
+        f"git fetch -q origin {shlex.quote(branch)}; "
+        f'[ "$(git rev-parse --verify --quiet {ref})" = {shlex.quote(sha)} ] && exit 0; '
+        f"sleep {delay}; done; exit 1"
+    )
 
 
 def _fetch_until_pushed_cmd(agents: list[str], tries: int = 30, delay: int = 2) -> str:

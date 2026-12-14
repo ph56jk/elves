@@ -388,6 +388,149 @@ def test_a_failed_revision_is_reported_and_the_author_row_is_restored(monkeypatc
     assert "elf-2/api" in summary["merged_branches"] and REVIEW_MARK not in h.main_tree()["server.js"]
 
 
+WAVE_FETCH = "for i in $(seq 1 30); do if git fetch -q --prune origin"  # Santa's fetch after each wave
+REVIEW_WAIT = "for i in $(seq 1 30); do git fetch -q origin elf-2/api; "  # Santa's wait for a revision's push
+READ_HEAD = "git rev-parse --verify --quiet refs/remotes/origin/elf-2/api"  # also Santa's merge-time check
+AUTHOR_READ = "git --git-dir=/workshop/repo.git rev-parse --verify --quiet refs/heads/elf-2/api"  # in elf-2's sandbox
+
+
+def test_a_revision_whose_push_shows_late_on_santas_mount_is_reported_revised(monkeypatch):
+    """The author's push reaches Santa's mount one fetch late, as a push from another sandbox can: Santa waits for the
+    commit the author pushed, so the report says revised, as main does."""
+    h = run_review(monkeypatch, ReviewScenario(reviews={"elf-2": "request_changes"}, revisions={"elf-2": "fix_late"}))
+    summary = h.assert_clean_exit("done")
+
+    assert [name for name, _ in h.world.lagged_fetches] == ["elf-2/api"]  # one fetch still saw the reviewed commit
+    entry = h.reviews()["elf-2"]
+    assert entry["revised"] is True and "revision_reason" not in entry
+    assert "fix: address the review of elf-2/api" in [c.split(" ", 1)[1] for c in summary["commits_by_agent"]["elf-2"]]
+    assert any(REVIEW_MARK in text for text in h.main_tree().values())
+
+
+def test_a_revision_whose_push_never_shows_on_santas_mount_says_so(monkeypatch):
+    """The revision's push stays hidden from all 30 of Santa's fetches while it waits: not revised, and the reason
+    names the commit the author pushed and the one Santa still sees."""
+    scenario = ReviewScenario(reviews={"elf-2": "request_changes"}, revisions={"elf-2": "fix_unseen"})
+    h = run_review(monkeypatch, scenario)
+    h.assert_clean_exit("done")
+
+    reviewed = next(e["origin_head"] for e in scenario.review_log if e["author"] == "elf-2")
+    pushed = h.world.job_repo(h.job_id).refs["elf-2/api"]
+    assert pushed != reviewed and h.world.lagged_fetches == [("elf-2/api", reviewed)] * 30
+    entry = h.reviews()["elf-2"]
+    assert entry["revised"] is False
+    assert entry["revision_reason"] == (
+        f"the revision pushed {pushed[:7]}, but Santa's origin/elf-2/api still shows {reviewed[:7]}"
+    )
+
+
+def test_a_stale_santa_head_never_makes_a_revision_that_pushed_nothing_count(monkeypatch):
+    """When the reviews start, Santa's origin/<branch> still shows an earlier commit (the author's last push reached
+    Santa's mount late), and the revision then pushes nothing. Santa's view moves during the revision, but the
+    author's own origin/<branch> does not: no revision."""
+    scenario = ReviewScenario(reviews={"elf-2": "request_changes"}, revisions={"elf-2": "noop"})
+    h = ReviewHarness(monkeypatch, scenario=scenario)
+    seen = {}
+
+    def show_an_earlier_commit(ev) -> None:  # Santa's wave fetch sees elf-2/api where it started: main's commit
+        repo = next(r for r in h.world.repos.values() if "elf-2/api" in r.refs)
+        seen["base"] = repo.refs["main"]
+        repo.lagged["elf-2/api"] = [repo.refs["main"], 1]
+
+    h.world.on("exec", show_an_earlier_commit,
+               when=lambda ev: ev.box.agent == "santa" and ev.command.startswith(WAVE_FETCH))
+    h.run(enable_review=True)
+    h.assert_clean_exit("done")
+
+    assert h.world.lagged_fetches == [("elf-2/api", seen["base"])]
+    assert [e["outcome"] for e in scenario.revision_log] == ["noop"]
+    entry = h.reviews()["elf-2"]
+    assert entry["revised"] is False
+    assert entry["revision_reason"] == "the revision pushed no new commit to origin/elf-2/api"
+
+
+def _read_in_review(scenario, box: str, command: str):
+    def when(ev) -> bool:
+        reviewed = any(e["author"] == "elf-2" for e in scenario.review_log)
+        return reviewed and ev.box.agent == box and ev.command == command
+    return when
+
+
+def test_unreadable_origin_heads_never_count_as_a_revision(monkeypatch):
+    """Neither Santa's origin/<branch> before the revision nor the branch as the author's sandbox shows it can be
+    read, and the revision pushes nothing: an unknown head is not a moved one, so it is not reported as revised."""
+    scenario = ReviewScenario(reviews={"elf-2": "request_changes"}, revisions={"elf-2": "noop"})
+    h = ReviewHarness(monkeypatch, scenario=scenario)
+    h.world.on("exec", RuntimeError("exec failed"), when=_read_in_review(scenario, "santa", READ_HEAD))  # before
+    h.world.on("exec", RuntimeError("exec failed"), when=_read_in_review(scenario, "elf-2", AUTHOR_READ), times=2)
+    h.run(enable_review=True)
+    h.assert_clean_exit("done")
+
+    assert [e["outcome"] for e in scenario.revision_log] == ["noop"]
+    entry = h.reviews()["elf-2"]
+    assert entry["revised"] is False
+    assert entry["revision_reason"] == "could not read elf-2's origin/elf-2/api to check whether the revision pushed"
+    fired = [(info["box"].split("[")[0], info["command"]) for event, info in h.world.fired if event == "exec"]
+    assert fired == [("santa", READ_HEAD), ("elf-2", AUTHOR_READ), ("elf-2", AUTHOR_READ)]
+
+
+def test_a_revision_pushed_by_path_is_reported_revised(monkeypatch):
+    """The revision pushes to the shared repo by its path, not `origin`: real git then leaves the author's
+    refs/remotes/origin/<branch> where it was, but the branch moved and the merge takes the fix. Santa reads the
+    branch in the shared repo from the author's sandbox, so the report says revised, as main does."""
+    h = run_review(monkeypatch, ReviewScenario(reviews={"elf-2": "request_changes"}, revisions={"elf-2": "fix_by_path"}))
+    h.assert_clean_exit("done")
+
+    entry = h.reviews()["elf-2"]
+    assert entry["revised"] is True and "revision_reason" not in entry
+    assert any(REVIEW_MARK in text for text in h.main_tree().values())
+
+
+def test_a_stale_santa_head_and_an_unreadable_author_head_never_count_a_revision_that_pushed_nothing(monkeypatch):
+    """Santa's origin/<branch> is stale when the reviews start, the revision pushes nothing, and the branch can no longer
+    be read in the author's sandbox afterwards. Santa's own view moved, but only to the head the author showed before
+    the revision: no revision."""
+    scenario = ReviewScenario(reviews={"elf-2": "request_changes"}, revisions={"elf-2": "noop"})
+    h = ReviewHarness(monkeypatch, scenario=scenario)
+
+    def show_an_earlier_commit(ev) -> None:
+        repo = next(r for r in h.world.repos.values() if "elf-2/api" in r.refs)
+        repo.lagged["elf-2/api"] = [repo.refs["main"], 1]
+
+    h.world.on("exec", show_an_earlier_commit,
+               when=lambda ev: ev.box.agent == "santa" and ev.command.startswith(WAVE_FETCH))
+    revised = _read_in_review(scenario, "elf-2", AUTHOR_READ)
+    h.world.on("exec", RuntimeError("exec failed"), when=lambda ev: revised(ev) and bool(scenario.revision_log))
+    h.run(enable_review=True)
+    h.assert_clean_exit("done")
+
+    fired = [(info["box"].split("[")[0], info["command"]) for event, info in h.world.fired if event == "exec"]
+    assert fired.count(("elf-2", AUTHOR_READ)) == 1  # the author's read after the revision
+    assert [name for name, _ in h.world.lagged_fetches] == ["elf-2/api"]  # Santa's wave fetch saw main's commit
+    entry = h.reviews()["elf-2"]
+    assert [e["outcome"] for e in scenario.revision_log] == ["noop"]
+    assert entry["revised"] is False
+    assert entry["revision_reason"] == "could not read elf-2's origin/elf-2/api to check whether the revision pushed"
+
+
+def test_a_wait_that_saw_the_pushed_commit_counts_even_when_the_last_read_fails(monkeypatch):
+    """Santa's wait loop exits 0 only once its origin/<branch> is the commit the author pushed: a failed read of it
+    right after does not undo that."""
+    h = ReviewHarness(monkeypatch, scenario=ReviewScenario(reviews={"elf-2": "request_changes"}))
+    waited: list[str] = []
+    h.world.on("exec", waited.append,
+               when=lambda ev: ev.box.agent == "santa" and ev.command.startswith(REVIEW_WAIT))
+    h.world.on("exec", RuntimeError("exec failed"), times=1,
+               when=lambda ev: bool(waited) and ev.box.agent == "santa" and ev.command == READ_HEAD)
+    h.run(enable_review=True)
+    h.assert_clean_exit("done")
+
+    fired = [(info["box"].split("[")[0], info["command"]) for event, info in h.world.fired if event == "exec"]
+    assert ("santa", READ_HEAD) in fired and len(waited) == 1  # the wait ran; the read right after it failed
+    entry = h.reviews()["elf-2"]
+    assert entry["revised"] is True and "revision_reason" not in entry
+
+
 # ------------------------------------------------------------------------------------------------------- teams
 UI_FINDING = {"file": "public/app.js", "line": 1, "severity": "medium", "summary": "Add a review marker comment"}
 
@@ -487,7 +630,14 @@ def test_the_review_phase_keeps_every_elf_sandbox_and_santa_alive(monkeypatch):
     """The reviews (and any revision) run after the wave, one branch at a time, on the authors' sandboxes. The TTLs
     raised before the wave covered only its brains, so a long review phase outlived the sandboxes (Archil deletes an
     expired sandbox mid-review, and the next wave lands on a dead slot)."""
-    from elves.orchestrator import INSTALL_TEST_BUDGET_S, MAX_HEAL_ROUNDS, REPAIR_BRAIN_S, SLACK_S, WAVE_SLACK_S
+    from elves.orchestrator import (
+        INSTALL_TEST_BUDGET_S,
+        MAX_HEAL_ROUNDS,
+        REPAIR_BRAIN_S,
+        REVIEW_FETCH_TIMEOUT_S,
+        SLACK_S,
+        WAVE_SLACK_S,
+    )
 
     scenario = ReviewScenario()
     ttls_when_reviews_start: list[dict] = []
@@ -503,7 +653,8 @@ def test_the_review_phase_keeps_every_elf_sandbox_and_santa_alive(monkeypatch):
     h = run_review(monkeypatch, scenario, review_timeout=900)
     h.assert_clean_exit("done")
 
-    phase_s = len(BRANCHES) * (900 + 300)  # each review, plus room for one revision brain (the harness's --timeout)
+    # Per branch: the review, one revision brain (the harness's --timeout) and Santa's wait for the revision's push.
+    phase_s = len(BRANCHES) * (900 + 300 + REVIEW_FETCH_TIMEOUT_S)
     after_work_s = INSTALL_TEST_BUDGET_S + MAX_HEAL_ROUNDS * (REPAIR_BRAIN_S + INSTALL_TEST_BUDGET_S) + SLACK_S
     first = ttls_when_reviews_start[0]
     assert {agent: first[agent] >= phase_s + WAVE_SLACK_S for agent in BRANCHES} == dict.fromkeys(BRANCHES, True), first

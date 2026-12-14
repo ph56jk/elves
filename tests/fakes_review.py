@@ -498,7 +498,11 @@ class ReviewScenario(WishListScenario):
     Each reviewer's ``review_log`` entry records ``origin_head``: the author's branch on origin when the review began.
 
     ``revisions`` maps an author slot to its revision brain's outcome (default ``fix``): ``fix`` (edit, commit, push,
-    chat, board ``done``), ``noop`` (exits 0 without pushing), ``fail`` (board ``working``, then an error result),
+    chat, board ``done``), ``fix_late`` (a ``fix`` whose push shows on Santa's mount one fetch late, see
+    ``FakeArchil.push_lag``), ``fix_unseen`` (a ``fix`` whose push stays hidden from Santa's next 30 fetches: all of
+    its wait for it), ``fix_by_path`` (a ``fix`` pushed to the shared repo by its path, which
+    leaves the author's ``refs/remotes/origin/<branch>`` where it was), ``noop`` (exits 0 without pushing), ``fail``
+    (board ``working``, then an error result),
     ``crash`` (board ``working``, exit 139) or ``ctrl_c``. A ``fix`` of the empty-wish finding applies the real fix
     (``QA_FIX_NEW``), so QA passes its first round; any other finding gets ``REVIEW_MARK`` appended.
 
@@ -640,14 +644,19 @@ class ReviewScenario(WishListScenario):
         text = s.read(path)
         if outcome == "fail":
             return s.finish("I could not address the review findings.", is_error=True)
-        if outcome != "fix":
+        if outcome not in ("fix", "fix_late", "fix_unseen", "fix_by_path"):
             raise ScriptError(f"unknown revision outcome {outcome!r}")
         if path == "src/api.js" and QA_FIX_OLD in text and QA_FIX_NEW not in text:
             s.ok("edit_file", path=path, old_string=QA_FIX_OLD, new_string=QA_FIX_NEW)
         else:
             s.ok("write_file", path=path, content=text.rstrip("\n") + f"\n{REVIEW_MARK}\n")
-        s.bash(f"git add -A && git commit -qm 'fix: address the review of {branch}' && git push -q origin {branch}")
-        s.ok("chat_say", attach_commit=True, message=f"@santa addressed the review findings on {branch}.")
+        if outcome in ("fix_late", "fix_unseen"):
+            s.box.world.push_lag[branch] = 1 if outcome == "fix_late" else 30
+        remote = "/workshop/repo.git/" if outcome == "fix_by_path" else "origin"
+        s.bash(f"git add -A && git commit -qm 'fix: address the review of {branch}' && git push -q {remote} {branch}")
+        # attach_commit needs origin/<branch> at HEAD, which a push by path leaves behind
+        s.ok("chat_say", attach_commit=outcome != "fix_by_path",
+             message=f"@santa addressed the review findings on {branch}.")
         s.ok("board_update", status="done", summary=f"review findings addressed on {branch}")
         entry["pushed"] = True
         return s.finish("Addressed the review findings.")

@@ -812,6 +812,8 @@ class BareRepo:
         self.shallow = False  # a ``--depth`` clone that cut the history (see tests/fakes_repo.py)
         self.origin_url: str | None = None  # ``remote.origin.url`` of a ``git clone --bare`` of an upstream
         self.size_kb = 64  # what ``du -sk`` reports
+        # ref -> [the commit other sandboxes' fetches still see, fetches left, the pushing sandbox] (FakeArchil.push_lag)
+        self.lagged: dict[str, list] = {}
 
 
 class WorkTree:
@@ -1306,19 +1308,38 @@ class FakeGit:
         repo = self.origin(wt) if wt else None
         if repo is None:
             return 128
+        refs = self.fetched_refs(repo)
         pos = [x for x in a if not x.startswith("-")]
         if len(pos) >= 2:
             for spec in pos[1:]:
                 name = spec.split(":")[0]
-                if name not in repo.refs:
+                if name not in refs:
                     self.err(f"fatal: couldn't find remote ref {name}\n")
                     return 128
-                wt.remote_refs[name] = repo.refs[name]
+                wt.remote_refs[name] = refs[name]
         elif "--prune" in a or "-p" in a:
-            wt.remote_refs = dict(repo.refs)
+            wt.remote_refs = dict(refs)
         else:
-            wt.remote_refs.update(repo.refs)
+            wt.remote_refs.update(refs)
         return 0
+
+    def fetched_refs(self, repo: BareRepo) -> dict[str, str]:
+        """The branches a fetch sees: a lagged push (``FakeArchil.push_lag``) still shows its previous commit to other
+        sandboxes (the pushing sandbox's own mount shows its own push at once)."""
+        refs = dict(repo.refs)
+        for name, state in list(repo.lagged.items()):
+            old, left, pusher = (list(state) + [None])[:3]
+            if pusher is self.box:
+                continue
+            if old is None:
+                refs.pop(name, None)
+            else:
+                refs[name] = old
+            self.world.lagged_fetches.append((name, old))
+            state[1] = left - 1
+            if state[1] <= 0:
+                del repo.lagged[name]
+        return refs
 
     def git_checkout(self, a: list[str]) -> int:
         wt = self.wt()
@@ -1405,8 +1426,12 @@ class FakeGit:
             return 128
         force = "-f" in a or "--force" in a
         pos = [x for x in a if not x.startswith("-")]
-        if pos[:1] != ["origin"]:
+        if pos[:1] != ["origin"] and not (
+            pos and pos[0].startswith("/") and self.world.repo_at(self.box, _resolve_path(self.cwd, pos[0])) is repo
+        ):
             return self.unsupported()
+        # Like real git: a push to a path moves refs/remotes/origin/* only when it names remote.origin.url exactly.
+        track = pos[0] in ("origin", wt.origin)
         specs = pos[1:]
         if "--delete" in a or "-d" in a:
             for name in specs:
@@ -1414,7 +1439,8 @@ class FakeGit:
                     self.err(f"error: unable to delete '{name}': remote ref does not exist\n")
                     return 1
                 del repo.refs[name]
-                wt.remote_refs.pop(name, None)
+                if track:
+                    wt.remote_refs.pop(name, None)
             return 0
         if not specs:
             if not wt.branch:
@@ -1443,7 +1469,11 @@ class FakeGit:
                 self.err(f" ! [rejected]        {src} -> {dst} (non-fast-forward)\nerror: failed to push some refs\n")
                 return 1
             repo.refs[dst] = sha
-            wt.remote_refs[dst] = sha
+            if track:
+                wt.remote_refs[dst] = sha
+            lag = self.world.push_lag.pop(dst, 0)
+            if lag:
+                repo.lagged[dst] = [old, lag, self.box]
         return 0
 
     def git_rebase(self, a: list[str]) -> int:
@@ -2383,6 +2413,10 @@ class FakeArchil:
         self.created = self.boxes
         self.repos: dict[str, BareRepo] = {}
         self.upstreams: dict[str, BareRepo] = {}  # clone URL -> repository (`--repo`; see fakes_repo.seed_upstream)
+        # A push from one sandbox can show on another's mount a moment later: arm ``push_lag[branch] = n`` and the
+        # next push of that branch shows its previous commit to the next n fetches (``lagged_fetches`` lists them).
+        self.push_lag: dict[str, int] = {}
+        self.lagged_fetches: list[tuple[str, str | None]] = []
         self.commits: dict[str, Commit] = {}
         self.hosts: dict[str, tuple[ArchilSandbox, int]] = {}
         self.disk_dirs: set[str] = set()
