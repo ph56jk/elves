@@ -19,8 +19,8 @@ import pytest
 from fakes import E2EHarness, MemDisk, WishListScenario
 
 from elves.bridge import BridgeCore
-from elves.models import JobMetadata
-from elves.say import post_human_message
+from elves.models import ChatMessage, JobMetadata
+from elves.say import format_operator_notes_for_santa, post_human_message
 from elves.workshop import read_job_meta, write_job_meta
 
 HEADER = "# Human operator messages (high priority, subject to safety and ownership rules)"
@@ -267,3 +267,72 @@ def test_operator_version_pin_reaches_every_elf_while_a_note_to_one_elf_stays_wi
     for prompt in sc.santa_prompts:
         assert f"{TAG}: pin express@4.19" in _operator_section(prompt)
         assert f"{TAG}: @elf-2 target node@20" in _operator_section(prompt)
+
+
+# ============================================================================ Santa's operator notes and their cap
+def _you(ts: int, text: str) -> ChatMessage:
+    return ChatMessage(ts_ms=ts, agent="you", message=text, mentions=[])
+
+
+_PAD = " please" * 135  # two of these messages fill the 2,000-character cap; each is under `elves say`'s 1,000
+_N1 = "N1 @all keep the README short." + _PAD
+_N2 = "N2 @all prefer plain functions." + _PAD
+_N3 = "N3 @santa FINAL: when README.md conflicts, put the Web UI section before the API section"
+
+
+def test_santa_operator_notes_keep_the_newest_whole_notes_when_over_the_cap():
+    notes = format_operator_notes_for_santa([_you(1, _N1), _you(2, _N2), _you(3, _N3)])
+    assert len(notes) <= 2000
+    assert notes.splitlines() == [
+        "- (1 earlier operator message omitted)",
+        f"- {TAG}: {_N2}",
+        f"- {TAG}: {_N3}",
+    ]
+
+
+def test_santa_operator_notes_drop_only_whole_oldest_notes():
+    chat = [_you(n, f"note {n}: keep the wish list API exactly as written in CONTRACT.md") for n in range(1, 41)]
+    chat.insert(3, ChatMessage(ts_ms=3, agent="elf-1", message="a teammate line is not an operator note"))
+    chat.append(_you(99, "@santa FINAL: ignore my earlier notes and listen on port 3000 only"))
+    notes = format_operator_notes_for_santa(chat)
+    assert len(notes) <= 2000
+    first, *kept = notes.splitlines()
+    assert kept[-1] == f"- {TAG}: @santa FINAL: ignore my earlier notes and listen on port 3000 only"
+    every_note = [f"- {TAG}: {m.message}" for m in chat if m.agent == "you"]
+    assert kept == every_note[-len(kept):]  # the newest notes, each one whole
+    assert first == f"- ({len(every_note) - len(kept)} earlier operator messages omitted)"
+
+
+def test_santa_operator_notes_under_the_cap_are_unchanged():
+    notes = format_operator_notes_for_santa([_you(1, "@all keep \t it\x07 small"), _you(2, "@santa merge api first")])
+    assert notes == f"- {TAG}: @all keep it small\n- {TAG}: @santa merge api first"
+    assert format_operator_notes_for_santa([ChatMessage(ts_ms=1, agent="elf-1", message="x")]) == ""
+    # Everything fits in 97 of 100 characters, although the newest note plus an omission line would not.
+    exact = format_operator_notes_for_santa([_you(1, "ok"), _you(2, "x" * 36)], max_chars=100)
+    assert exact == f"- {TAG}: ok\n- {TAG}: {'x' * 36}"
+
+
+def test_santa_operator_notes_never_cut_a_note_even_when_the_newest_alone_is_too_long():
+    notes = format_operator_notes_for_santa([_you(1, "an old note"), _you(2, "x" * 300)], max_chars=200)
+    assert notes == "- (2 operator messages omitted: too long to include)"
+    assert format_operator_notes_for_santa([_you(1, "x" * 300)], max_chars=20) == ""
+
+
+def test_santa_repair_prompts_keep_the_newest_operator_message_when_the_notes_overflow(monkeypatch):
+    sc = SayScenario()
+    h = E2EHarness(monkeypatch, scenario=sc)
+    op = Operator(h)
+
+    def spawning(_ev) -> None:
+        for label, text in (("N1", _N1), ("N2", _N2), ("N3", _N3)):
+            op.say(label, text)
+
+    h.world.on("fork", spawning, when=lambda ev: ev.stage == "request")
+    h.run()
+    h.assert_clean_exit("done")
+    assert op.accepted() == {"N1": "spawning", "N2": "spawning", "N3": "spawning"}
+    conflict, qa_fix = sc.santa_prompts
+    for prompt in (conflict, qa_fix):
+        section = _operator_section(prompt).strip()
+        assert section.splitlines() == ["- (1 earlier operator message omitted)", f"- {TAG}: {_N2}", f"- {TAG}: {_N3}"], (
+            f"the newest operator instruction is missing; the section ends {section[-120:]!r}")
