@@ -235,7 +235,9 @@ def _inflate(blob: bytes) -> bytes:
     try:
         with gzip.GzipFile(fileobj=io.BytesIO(blob), mode="rb") as gz:
             raw = gz.read(MAX_SNAPSHOT_JSON_BYTES + 1)
-    except (OSError, EOFError, gzip.BadGzipFile) as exc:
+    except EOFError as exc:  # valid gzip that stops early: a cut-off download or copy
+        raise SnapshotError(f"The snapshot file is incomplete; it ends early (an interrupted download?) ({exc}).") from exc
+    except (OSError, gzip.BadGzipFile) as exc:
         raise SnapshotError(f"Not a gzip-compressed Elves snapshot ({exc}).") from exc
     if len(raw) > MAX_SNAPSHOT_JSON_BYTES:
         raise SnapshotError(f"The snapshot inflates to more than {MAX_SNAPSHOT_JSON_BYTES} bytes; refusing to load it.")
@@ -293,9 +295,20 @@ def parse_snapshot(blob: bytes) -> JobSnapshot:
     )
 
 
-def load_snapshot(path: Path) -> JobSnapshot:
-    """Read and validate a snapshot file written by :func:`write_snapshot` / ``elves export``."""
+def resolve_snapshot_path(path: Path) -> Path:
+    """``path`` itself, or for a folder (such as elves/demo_data) its newest ``*.snapshot.json.gz`` by name."""
     path = Path(path)
+    if path.is_dir():
+        found = sorted(path.glob(f"*{SNAPSHOT_SUFFIX}"), reverse=True)
+        if not found:
+            raise SnapshotError(f"{path} is a folder with no *{SNAPSHOT_SUFFIX} file in it.")
+        return found[0]
+    return path
+
+
+def load_snapshot(path: Path) -> JobSnapshot:
+    """Read and validate a snapshot file written by :func:`write_snapshot` / ``elves export`` (or a folder of them)."""
+    path = resolve_snapshot_path(path)
     try:
         size = path.stat().st_size
     except FileNotFoundError:

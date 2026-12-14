@@ -20,14 +20,14 @@ Prints `elves <version>` and exits.
 
 ## `elves demo [SNAPSHOT]`
 
-Start here when you have no Archil key yet: replays a recorded real run on your laptop with no sandbox and no LLM call. `SNAPSHOT` is a file written by `elves export` (default: the recorded live run bundled with Elves in `elves/demo_data/`, when this copy ships one). The demo serves the snapshot through a read-only, in-memory stand-in for the Archil disk and runs the same read paths as a finished job: the shared-disk layout (`elves disk`), the chronological dashboard replay (`elves watch --replay`), claim receipts (`elves receipts`), the HTML report (`elves report`, written locally instead of uploaded) and, with `--pull`, the hardened git-bundle import (`elves pull`). Nothing is executed and every number shown is read from the recorded objects; app, dashboard and share links inside a recording have expired.
+Start here when you have no Archil key yet: replays a recorded real run on your laptop with no sandbox and no LLM call. `SNAPSHOT` is a file written by `elves export` (default: the recorded live run bundled with Elves in `elves/demo_data/`, when this copy ships one). The demo serves the snapshot through a read-only, in-memory stand-in for the Archil disk and runs the same read paths as a finished job: the shared-disk layout (`elves disk`), the chronological dashboard replay (`elves watch --replay`), claim receipts (`elves receipts`), the HTML report (`elves report`, written locally instead of uploaded) and, with `--pull`, the hardened git-bundle import (`elves pull`). Nothing is executed and every number shown is read from the recorded objects. The header says how the run used Archil (one shared disk, how many sandboxes and whether the elves were forked from Santa's, which ports were exposed); the last dashboard frame is printed in full, whatever the terminal height; the receipts count is followed by the contradicted claims, or by two verified ones. The app and dashboard links in a recording pointed at the run's own sandboxes, and its share link stops working seven days after the run. A pipe or a file gets that last frame at once instead of the timed replay, and in a legacy code page (Windows `> out.txt` or `| more`) the output is plain ASCII.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `SNAPSHOT` | bundled recording | A job snapshot file from `elves export` (gzip-compressed JSON, validated and size-capped before use). |
+| `SNAPSHOT` | bundled recording | A job snapshot file from `elves export` (gzip-compressed JSON, validated and size-capped before use), or a folder: its newest `*.snapshot.json.gz` by name. |
 | `--speed MULTIPLIER` | none | Replay speed multiplier; when omitted, the whole recorded run plays in about 30 seconds. |
 | `--no-replay` | off | Skip the animated replay; print the final dashboard frame. |
-| `--report PATH` | `elves-demo-report.html` | Where to write the HTML report. |
+| `--report PATH` | `elves-demo-report.html` | Where to write the HTML report; a folder gets `elves-demo-report.html` inside it. Checked before the replay starts. |
 | `--no-open` | off | Do not open the report in a browser (it is never opened when stdin is not a terminal). |
 | `--pull DIR` | none | Also import the code the elves wrote from the recorded git bundle into `DIR` (nothing runs). |
 

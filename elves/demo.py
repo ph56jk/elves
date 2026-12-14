@@ -9,7 +9,10 @@ number comes from the recorded objects.
 
 from __future__ import annotations
 
+import math
+import re
 import time
+import unicodedata
 import webbrowser
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -123,7 +126,57 @@ def _team_line(meta: Any) -> str:
     return ", ".join(f"{brain} x{count}" for brain, count in sorted(brains.items())) or "-"
 
 
-def _header(snapshot: JobSnapshot, meta: Any, source_label: str, sep: str = " · ") -> Panel:
+_PORT_URL = re.compile(r"^https?://(\d{2,5})-")  # Archil exposes a sandbox port as https://<port>-<sandbox host>/
+
+
+def _url_port(url: Any) -> str | None:
+    match = _PORT_URL.match(str(url or ""))
+    return match.group(1) if match else None
+
+
+def _seconds(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def archil_rows(snapshot: JobSnapshot, meta: Any, summary: dict[str, Any], sep: str = " · ") -> list[tuple[str, str]]:
+    """How the recorded run used Archil, from recorded facts only (the snapshot source, meta.json, summary.json)."""
+    where = ", ".join(f"{k} {v}" for k, v in sorted(snapshot.source.items()))
+    rows = [("Archil", f"{where}{sep if where else ''}one shared disk for the whole team: chat, board, logs, git remote")]
+    used = summary.get("sandboxes_used")
+    spawn_s = _seconds((summary.get("step_timings") or {}).get("spawn_s"))  # recorded only once the spawn step finished
+    how = {
+        "fork": "forked from Santa's sandbox in parallel",
+        "create": "each in a new sandbox",
+    }.get(str(summary.get("spawn_mode")))
+    if how and spawn_s is not None and isinstance(used, int) and not isinstance(used, bool) and used > 1:
+        rows.append(("Sandboxes", f"{used}: Santa + {used - 1} elves {how} (spawn step {spawn_s:.1f} s)"))
+    ports = [
+        f"{port} {what}"
+        for port, what in (
+            (_url_port(summary.get("app_url") or getattr(meta, "app_url", None)), "app"),
+            (_url_port(getattr(meta, "dashboard_url", None)), "live dashboard"),
+        )
+        if port
+    ]
+    if ports:
+        rows.append(("Ports", f"{sep.join(ports)}{sep}exposed as Archil HTTPS URLs during the run"))
+    return rows
+
+
+def recorded_links_note(meta: Any, share_days: int) -> str | None:
+    """One line under the final frame: its App, Live and Report links are shown as recorded, not checked."""
+    served = [label for label, url in (("App", getattr(meta, "app_url", None)), ("Live", getattr(meta, "dashboard_url", None))) if url]
+    parts = []
+    if served:
+        parts.append(f"{' and '.join(served)} {'was' if len(served) == 1 else 'were'} served by Santa's Archil sandbox during the run")
+    if getattr(meta, "report_url", None):
+        parts.append(f"Report is the run's {share_days}-day Archil share link")
+    return f"(Recorded links: {'; '.join(parts)}.)" if parts else None
+
+
+def _header(snapshot: JobSnapshot, meta: Any, source_label: str, sep: str = " · ", summary: dict[str, Any] | None = None) -> Panel:
     table = Table.grid(padding=(0, 2))
     table.add_column(style="bold")
     table.add_column(overflow="fold")  # wrap long paths: an ellipsis is not printable on every console
@@ -135,10 +188,9 @@ def _header(snapshot: JobSnapshot, meta: Any, source_label: str, sep: str = " ·
         table.add_row("Task", safe_text(task[0][:100]))
     if meta is not None:
         table.add_row("Recorded", safe_text(f"{meta.created_at or '-'}{sep}status {meta.status}{sep}mode {meta.mode}"))
-        spawn = getattr(meta, "spawn_mode", None)
-        table.add_row("Team", safe_text(f"Santa + {_team_line(meta)}" + (f"{sep}spawn {spawn}" if spawn else "")))
-    if snapshot.source:
-        table.add_row("Archil", safe_text(", ".join(f"{k} {v}" for k, v in sorted(snapshot.source.items()))))
+        table.add_row("Team", safe_text(f"Santa + {_team_line(meta)}"))
+    for label, value in archil_rows(snapshot, meta, summary or {}, sep):
+        table.add_row(label, safe_text(value))
     exported = f"{sep}exported {snapshot.exported_at}" if snapshot.exported_at else ""
     table.add_row(
         "Snapshot",
@@ -154,6 +206,125 @@ def _header(snapshot: JobSnapshot, meta: Any, source_label: str, sep: str = " ·
     return Panel(Group(table, caption), title="Elves demo", border_style="green")
 
 
+DEFAULT_REPORT_NAME = "elves-demo-report.html"
+
+
+def replay_title(duration_s: float, speed: float, sep: str = " · ") -> str:
+    """Step 2's title, short enough for an 80-column terminal (a Rule cuts a longer title, ending and all)."""
+    return f"[bold]2/3 Dashboard replay[/bold] (elves watch --replay){sep}{duration_s:.0f}s at {speed:g}x{sep}Ctrl+C skips"
+
+
+def ascii_only_output(console: Console) -> bool:
+    """Output into a pipe or a file in a legacy code page (no terminal, not UTF-8): the demo then prints only ASCII.
+
+    That is what Windows gives ``elves demo > out.txt`` or ``| more``: Python encodes in the ANSI code page (cp1252),
+    which cannot encode the recorded chat's arrows (a strict stream raises), and Windows PowerShell 5.1 and cmd decode
+    the bytes in the OEM code page (cp437), so even a middle dot comes out as mojibake. UTF-8 output
+    (``PYTHONUTF8=1`` or ``PYTHONIOENCODING=utf-8``) is left as it is.
+    """
+    encoding = (console.encoding or "").lower().replace("-", "").replace("_", "")
+    return not console.is_terminal and encoding != "utf8"
+
+
+_ASCII_LOOKALIKES = str.maketrans(
+    {
+        "·": "-", "•": "*", "…": "...", "→": "->", "←": "<-", "—": "-", "–": "-", "─": "-", "│": "|", "├": "|",
+        "└": "`", "✓": "+", "✔": "+", "✗": "x", "✘": "x", "●": "*", "○": ".", "■": "!", "›": ">", "‹": "<",
+        "»": ">>", "«": "<<", "“": '"', "”": '"', "‘": "'", "’": "'", "×": "x", " ": " ",
+    }
+)
+
+
+def ascii_text(text: str) -> str:
+    """``text`` in plain ASCII: common symbols get look-alikes, accents are dropped, anything else becomes '?'."""
+    if text.isascii():
+        return text
+    decomposed = unicodedata.normalize("NFKD", text.translate(_ASCII_LOOKALIKES))
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).encode("ascii", "replace").decode("ascii")
+
+
+class _AsciiStream:
+    """A text stream that passes only ASCII on to ``raw`` (see :func:`ascii_text`)."""
+
+    encoding = "ascii"
+
+    def __init__(self, raw: Any) -> None:
+        self._raw = raw
+
+    def write(self, text: str) -> int:
+        self._raw.write(ascii_text(text))
+        return len(text)
+
+    def flush(self) -> None:
+        self._raw.flush()
+
+    def isatty(self) -> bool:
+        return False
+
+
+def ascii_console(console: Console) -> Console:
+    """A console writing to the same place as ``console``, in ASCII only and with no styling."""
+    return Console(
+        file=_AsciiStream(console.file),
+        width=console.width,
+        height=console.height,
+        color_system=None,
+        force_terminal=False,
+        highlight=False,
+        emoji=False,
+    )
+
+
+class DemoError(ValueError):
+    """A demo option that cannot work (shown as one line, without a traceback)."""
+
+
+def report_target(report_path: Path | None) -> Path | None:
+    """Where the HTML report goes: a folder gets elves-demo-report.html inside it; an unusable path fails early."""
+    if report_path is None:
+        return None
+    target = Path(report_path)
+    if target.is_dir():
+        target = target / DEFAULT_REPORT_NAME
+    target = target.resolve()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise DemoError(
+            f"Cannot write the report to {target} ({exc.strerror or exc}); pass --report with a file or folder you can write to."
+        ) from exc
+    if target.is_dir():
+        raise DemoError(f"Cannot write the report to {target}: it is a folder.")
+    return target
+
+
+def _clip(text: Any, limit: int) -> str:
+    flat = " ".join(str(text or "").split())
+    if len(flat) <= limit:
+        return flat
+    cut = flat[: limit - 3].rsplit(" ", 1)[0] or flat[: limit - 3]
+    return cut + "..."
+
+
+def claim_samples(receipts: Any, arrow: str = "->", limit: int = 3) -> list[str]:
+    """Concrete receipts under the counts: the contradicted claims (up to ``limit``), or else two verified ones.
+
+    Verified samples prefer commit claims from different agents, the claims a reader can check in the git bundle.
+    """
+    claims = list(getattr(receipts, "claims", None) or [])
+    picked = [claim for claim in claims if claim.verdict == "contradicted"][:limit]
+    if not picked:
+        verified = [claim for claim in claims if claim.verdict == "verified"]
+        seen: set[str] = set()
+        for claim in [c for c in verified if c.kind == "commit"] + verified:
+            if claim.agent not in seen and len(picked) < 2:
+                picked.append(claim)
+                seen.add(claim.agent)
+    return [
+        f"  {claim.verdict:<12} {claim.agent}: {_clip(claim.claim, 60)} {arrow} {_clip(claim.evidence, 70)}" for claim in picked
+    ]
+
+
 def run_demo(
     snapshot: JobSnapshot,
     *,
@@ -161,14 +332,14 @@ def run_demo(
     source_label: str = "snapshot",
     speed: float | None = None,
     replay: bool = True,
-    report_path: Path | None = Path("elves-demo-report.html"),
+    report_path: Path | None = Path(DEFAULT_REPORT_NAME),
     open_browser: bool = True,
     pull_dest: Path | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
     opener: Callable[[str], bool] = webbrowser.open,
 ) -> DemoResult:
     """Walk through ``snapshot`` step by step (disk layout, dashboard replay, receipts, report, optional pull)."""
-    from .report import collect_report_data, render_report_html
+    from .report import SHARE_SECONDS, collect_report_data, render_report_html
     from .run_progress import can_draw
     from .watch import (
         load_replay_data,
@@ -177,14 +348,22 @@ def run_demo(
         replay_time_bounds,
         snapshot_at,
     )
-    from .workshop import read_job_meta
+    from .workshop import read_job_meta, read_result
 
     console = console or Console()
+    if ascii_only_output(console):
+        console = ascii_console(console)
     disk = snapshot.disk()
     job = snapshot.job_id
     meta = read_job_meta(disk, job)
+    try:
+        summary = read_result(disk, job) or {}
+    except Exception:  # a damaged summary.json still gets a demo, just without the Archil numbers
+        summary = {}
     sep = " · " if can_draw(console, "·") else " - "
-    console.print(_header(snapshot, meta, source_label, sep))
+    arrow = "→" if can_draw(console, "→") else "->"
+    target = report_target(report_path)  # checked up front: a bad --report fails now, not after the replay
+    console.print(_header(snapshot, meta, source_label, sep, summary))
 
     console.rule("[bold]1/3 The shared Archil disk this job coordinated on[/bold] (elves disk)")
     tree = compact_disk_tree(disk, job, ascii_only=not can_draw(console, "├└│…"))
@@ -198,33 +377,40 @@ def run_demo(
     start_ms, end_ms = replay_time_bounds(data)
     duration_s = max(0.0, (end_ms - start_ms) / 1000.0)
     used_speed: float | None = None
-    if replay:
+    if replay and console.is_terminal:
         used_speed = speed if speed is not None else auto_speed(duration_s)
-        console.rule(
-            f"[bold]2/3 Live dashboard, replayed[/bold] (elves watch --replay){sep}{duration_s:.0f}s recorded at {used_speed:g}x{sep}Ctrl+C skips"
-        )
+        console.rule(replay_title(duration_s, used_speed, sep))
         try:
-            replay_job(disk, job, speed=used_speed, interval=0.25, console=console, sleep_fn=sleep_fn)
+            # The animated frame is capped to the terminal height; it is cleared at the end (or on Ctrl+C) and the
+            # last frame is printed in full below, so every elf row stays on screen.
+            replay_job(disk, job, speed=used_speed, interval=0.25, console=console, sleep_fn=sleep_fn, transient=True)
         except KeyboardInterrupt:
-            console.print(render_watch_view(snapshot_at(data, end_ms)))
+            pass
     else:
         console.rule("[bold]2/3 Final dashboard frame[/bold] (elves watch --replay, last frame)")
-        console.print(render_watch_view(snapshot_at(data, end_ms)))
+        if replay:  # a pipe or a file cannot animate: waiting out the replay would print nothing for half a minute
+            console.print(safe_text("(Not a terminal, so no animation; run it in a terminal to watch the replay.)", style="dim"))
+    console.print(render_watch_view(snapshot_at(data, end_ms)))
+    if note := recorded_links_note(meta, share_days=SHARE_SECONDS // 86400):
+        console.print(safe_text(note, style="dim"), soft_wrap=True)
 
     console.rule(f"[bold]3/3 Receipts and report[/bold] (elves receipts{sep}elves report)")
     report_data = collect_report_data(disk, job)
     receipts_line = report_data.receipts.summary_line() if report_data.receipts is not None else "no receipts"
     console.print(safe_text(f"Receipts: {receipts_line} (agent claims checked against the disk and the git bundle)"), soft_wrap=True)
+    for line in claim_samples(report_data.receipts, arrow):
+        console.print(safe_text(line), soft_wrap=True)
 
     written: Path | None = None
     opened = False
-    if report_path is not None:
+    if target is not None:
         banner = (
             '<div class="sub" style="margin:0 0 12px">Rebuilt offline by <code>elves demo</code> from a recorded job '
-            "snapshot: nothing was executed and links to the app, dashboard and share URL have expired.</div>"
+            "snapshot: nothing was executed. The app and dashboard links pointed at the run's own sandboxes; the share "
+            f"URL stops working {SHARE_SECONDS // 86400} days after the run.</div>"
         )
         html = render_report_html(report_data, banner_html=banner, title_prefix="Elves demo report")
-        written = Path(report_path).resolve()
+        written = target
         written.parent.mkdir(parents=True, exist_ok=True)
         written.write_text(html, encoding="utf-8")
         console.print(safe_text(f"Report:   {written}"), soft_wrap=True)
@@ -274,7 +460,8 @@ def run_for_real_steps(*, in_checkout: bool) -> str:
 
     `elves demo` is often started with `uvx --from git+...` outside any clone, where `uv run elves` would not find
     Elves, so the clone comes first there. Only a fresh clone gets `cp .env.example .env`: in an existing checkout it
-    could overwrite a real .env.
+    could overwrite a real .env. Each comment has its own line (``#`` starts a comment in both shells), so no line is
+    wider than an 80-column terminal and a command never wraps mid-word.
     """
     lines = (
         []
@@ -283,13 +470,18 @@ def run_for_real_steps(*, in_checkout: bool) -> str:
             f"git clone {REPO_URL}",
             "cd elves",
             "uv sync",
-            "cp .env.example .env                    # then put your ARCHIL_API_KEY in it",
+            "# then put your ARCHIL_API_KEY in .env",
+            "cp .env.example .env",
         ]
     )
     lines += [
-        "uv run elves doctor --offline           # is Claude Code logged in? (Codex is optional)",
-        "uv run elves init                       # create the shared Archil disk (needs ARCHIL_API_KEY in .env)",
-        'uv run elves run --mock "a tiny app"    # real Archil sandboxes, scripted elves, no Claude quota',
-        "uv run elves run --task-file examples/secret-santa.md   # real Claude Code elves",
+        "# is Claude Code logged in? (Codex is optional)",
+        "uv run elves doctor --offline",
+        "# create the shared Archil disk (needs ARCHIL_API_KEY in .env)",
+        "uv run elves init",
+        "# real Archil sandboxes, scripted elves, no Claude quota",
+        'uv run elves run --mock "a tiny app"',
+        "# real Claude Code elves",
+        "uv run elves run --task-file examples/secret-santa.md",
     ]
     return "\n".join(lines)

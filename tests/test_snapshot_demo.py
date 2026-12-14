@@ -10,8 +10,10 @@ import base64
 import gzip
 import io
 import json
+import re
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from rich.console import Console
@@ -22,10 +24,25 @@ import elves.cli as cli
 import elves.snapshot as snapshot_mod
 from elves.cli import app
 from elves.config import Settings
-from elves.demo import REPO_URL, auto_speed, compact_disk_tree, in_source_checkout, run_demo, run_for_real_steps
+from elves.demo import (
+    REPO_URL,
+    DemoError,
+    archil_rows,
+    ascii_text,
+    auto_speed,
+    claim_samples,
+    compact_disk_tree,
+    in_source_checkout,
+    recorded_links_note,
+    replay_title,
+    report_target,
+    run_demo,
+    run_for_real_steps,
+)
 from elves.pull import bundle_key
 from elves.report import collect_report_data
 from elves.watch import load_replay_data, replay_time_bounds
+from elves.workshop import post_chat, read_result
 from elves.snapshot import (
     SNAPSHOT_FORMAT,
     SNAPSHOT_VERSION,
@@ -53,8 +70,31 @@ def story(monkeypatch):
     return h
 
 
-def _console() -> Console:
-    return Console(file=io.StringIO(), width=140, color_system=None, force_terminal=False, record=True)
+def _console(*, terminal: bool = False) -> Console:
+    return Console(file=io.StringIO(), width=140, color_system=None, force_terminal=terminal, record=True)
+
+
+def _screen(raw: str) -> str:
+    """What a terminal shows after ``raw``: only the codes Rich Live uses (CR, LF, erase line, cursor up/visibility)."""
+    lines, row, col = [""], 0, 0
+    for token in re.split(r"(\x1b\[[0-9;?]*[A-Za-z]|\r|\n)", raw):
+        if not token:
+            continue
+        if token == "\n":
+            row, col = row + 1, 0
+            if row == len(lines):
+                lines.append("")
+        elif token == "\r":
+            col = 0
+        elif token == "\x1b[2K":
+            lines[row] = ""
+        elif token.endswith("A") and token.startswith("\x1b["):
+            row = max(0, row - int(token[2:-1] or 1))
+        elif not token.startswith("\x1b["):
+            line = lines[row].ljust(col)
+            lines[row] = line[:col] + token + line[col + len(token):]
+            col += len(token)
+    return "\n".join(lines)
 
 
 def _gz(payload: object) -> bytes:
@@ -192,7 +232,7 @@ def test_snapshot_disk_serves_the_object_api_read_only():
 def test_demo_replays_the_recorded_run_and_shows_the_same_numbers_as_the_live_disk(story, tmp_path):
     expected = collect_report_data(story.world.disk, story.job_id).receipts.summary_line()
     recorded = parse_snapshot(dump_snapshot(export_job_snapshot(story.world.disk, story.job_id)))
-    console = _console()
+    console = _console(terminal=True)
     frames: list[float] = []
     opened: list[str] = []
     report = tmp_path / "demo.html"
@@ -209,7 +249,7 @@ def test_demo_replays_the_recorded_run_and_shows_the_same_numbers_as_the_live_di
     out = console.export_text()
     assert "Offline replay of a recorded run. Nothing executes here" in out
     assert "1/3 The shared Archil disk" in out and f"jobs/{story.job_id}/" in out
-    assert "2/3 Live dashboard, replayed" in out and frames, "the dashboard must be animated frame by frame"
+    assert "2/3 Dashboard replay" in out and frames, "the dashboard must be animated frame by frame"
     assert f"Receipts: {expected}" in out
     assert result.receipts_line == expected
     start_ms, end_ms = replay_time_bounds(load_replay_data(recorded.disk(), story.job_id))
@@ -290,10 +330,14 @@ def test_compact_tree_folds_long_folders_and_says_what_each_part_is_for():
         compact_disk_tree(SnapshotDisk(job, objects), "20261210-1611Z-other")
 
 
-def test_demo_falls_back_to_ascii_on_a_cp1252_console(story):
+def _cp1252(*, terminal: bool, width: int = 120) -> tuple[io.BytesIO, io.TextIOWrapper, Console]:
     raw = io.BytesIO()
     stream = io.TextIOWrapper(raw, encoding="cp1252", errors="strict", newline="\n")
-    console = Console(file=stream, width=120, color_system=None, force_terminal=False)
+    return raw, stream, Console(file=stream, width=width, color_system=None, force_terminal=terminal)
+
+
+def test_demo_falls_back_to_an_ascii_tree_on_a_cp1252_terminal(story):
+    raw, stream, console = _cp1252(terminal=True)
     assert console.encoding == "cp1252"
     run_demo(export_job_snapshot(story.world.disk, story.job_id), console=console, replay=False, report_path=None,
              open_browser=False)
@@ -301,6 +345,135 @@ def test_demo_falls_back_to_ascii_on_a_cp1252_console(story):
     out = raw.getvalue().decode("cp1252")
     assert "|-- meta.json" in out and "`-- " in out and "├" not in out
     assert "3/3 Receipts and report (elves receipts · elves report)" in out  # cp1252 has the middle dot
+
+
+def test_demo_piped_in_a_legacy_code_page_prints_only_ascii_and_survives_any_chat_text(story):
+    # `elves demo > out.txt` on Windows: a strict cp1252 pipe. The real Run #10 chat has arrows (U+2192) that cp1252
+    # cannot encode, and PowerShell 5.1 reads the bytes back as cp437, so only ASCII is printed.
+    post_chat(story.world.disk, story.job_id, "santa", "Plan ready → @elf-1 builds the API ✓ café 🎄")
+    raw, stream, console = _cp1252(terminal=False, width=80)  # 80 columns: what a pipe gets
+    result = run_demo(export_job_snapshot(story.world.disk, story.job_id), console=console, replay=True,
+                      report_path=None, open_browser=False, sleep_fn=lambda _s: pytest.fail("a pipe cannot animate"))
+    stream.flush()
+    assert raw.getvalue().isascii()
+    out = raw.getvalue().decode("ascii")
+    assert "Plan ready -> @elf-1" in out
+    assert "|-- meta.json" in out and "3/3 Receipts and report (elves receipts - elves report)" in out
+    assert "2/3 Final dashboard frame" in out and "Not a terminal, so no animation" in out and result.speed is None
+
+
+@pytest.mark.parametrize("sep", [" · ", " - "])
+def test_the_replay_step_title_fits_an_80_column_terminal(sep):
+    console = Console(file=io.StringIO(), width=80, color_system=None, force_terminal=True, record=True)
+    console.rule(replay_title(9999.0, 29.9, sep))  # a 2 h 47 min run at its auto speed
+    assert console.export_text().rstrip("─- \n").endswith("Ctrl+C skips")
+
+
+def test_ascii_text_keeps_meaning():
+    assert ascii_text("a → b · c … ✓ — “q” é đ 🎄") == 'a -> b - c ... + - "q" e ? ?'
+    assert ascii_text("plain") == "plain"
+
+
+def test_the_replayed_dashboard_ends_on_one_full_frame_even_in_a_short_window_or_on_ctrl_c(story):
+    recorded = export_job_snapshot(story.world.disk, story.job_id)
+    agents = sorted(dict(read_result(story.world.disk, story.job_id)["team"]))
+    calls = []
+
+    def ctrl_c_after_the_first_frame(_seconds):
+        calls.append(_seconds)
+        raise KeyboardInterrupt
+
+    for sleep_fn in (lambda _s: None, ctrl_c_after_the_first_frame):
+        console = Console(file=io.StringIO(), width=140, height=12, color_system=None, force_terminal=True)
+        run_demo(recorded, console=console, report_path=None, open_browser=False, sleep_fn=sleep_fn)
+        out = _screen(console.file.getvalue())
+        frame = out.split("2/3 Dashboard replay", 1)[1].split("3/3 Receipts", 1)[0]
+        assert frame.count("Elves workshop") == 1, "only the full final frame is left, not the cut one as well"
+        assert "taller terminal" not in frame and all(agent in frame for agent in agents)
+        assert "3/3 Receipts and report" in out
+    assert len(calls) == 1
+
+
+def test_archil_rows_show_only_what_the_recording_holds(story):
+    summary = read_result(story.world.disk, story.job_id)
+    meta = SimpleNamespace(app_url=summary["app_url"], dashboard_url="https://8080-sbx-1.example/live.html")
+    snap = SimpleNamespace(source={"region": "aws-us-east-1"})
+    rows = dict(archil_rows(snap, meta, summary))
+    used, spawn_s = summary["sandboxes_used"], summary["step_timings"]["spawn_s"]
+    assert summary["spawn_mode"] == "fork" and summary["app_url"].startswith("https://3000-")
+    assert rows["Archil"] == "region aws-us-east-1 · one shared disk for the whole team: chat, board, logs, git remote"
+    assert rows["Sandboxes"] == f"{used}: Santa + {used - 1} elves forked from Santa's sandbox in parallel (spawn step {spawn_s:.1f} s)"
+    assert rows["Ports"] == "3000 app · 8080 live dashboard · exposed as Archil HTTPS URLs during the run"
+
+    created = dict(archil_rows(snap, meta, {**summary, "spawn_mode": "create"}))
+    assert created["Sandboxes"].startswith(f"{used}: Santa + {used - 1} elves each in a new sandbox (spawn step")
+    for unfinished in ({**summary, "step_timings": {"init_s": 1.0}}, {**summary, "spawn_mode": None}, {**summary, "sandboxes_used": True}):
+        assert "Sandboxes" not in dict(archil_rows(snap, meta, unfinished))  # the spawn step never finished
+    bare = dict(archil_rows(SimpleNamespace(source={}), None, {"app_url": "http://localhost:3000"}))
+    assert bare == {"Archil": "one shared disk for the whole team: chat, board, logs, git remote"}
+
+
+def test_demo_header_says_how_the_run_used_archil(story):
+    console = _console()
+    run_demo(export_job_snapshot(story.world.disk, story.job_id), console=console, replay=False, report_path=None,
+             open_browser=False)
+    out = console.export_text()
+    assert "forked from Santa's sandbox in parallel" in out and "3000 app" in out
+    assert "(Recorded links: App and Live were served by Santa's Archil sandbox during the run; Report is the run's 7-day Archil share link.)" in out
+
+
+def test_recorded_links_note_names_only_the_links_that_exist():
+    assert recorded_links_note(None, 7) is None
+    assert recorded_links_note(SimpleNamespace(app_url=None, dashboard_url=None, report_url=None), 7) is None
+    only_app = SimpleNamespace(app_url="https://3000-x", dashboard_url=None, report_url=None)
+    assert recorded_links_note(only_app, 7) == "(Recorded links: App was served by Santa's Archil sandbox during the run.)"
+
+
+def _claim(agent: str, verdict: str, kind: str = "done", claim: str = "did it", evidence: str = "checked") -> SimpleNamespace:
+    return SimpleNamespace(agent=agent, verdict=verdict, kind=kind, claim=claim, evidence=evidence)
+
+
+def test_receipts_show_contradicted_claims_first_or_two_verified_examples():
+    contradicted = [_claim(f"elf-{i}", "contradicted", evidence="ownership guard violations: README.md") for i in range(1, 5)]
+    lines = claim_samples(SimpleNamespace(claims=[_claim("elf-9", "verified"), *contradicted]), "->")
+    assert len(lines) == 3 and all("contradicted" in line and "ownership guard" in line for line in lines)
+
+    verified = [_claim("elf-1", "verified"), _claim("elf-1", "verified", "commit", "committed 1a2b3c4", "in the bundle"),
+                _claim("elf-2", "verified"), _claim("elf-2", "unverifiable")]
+    assert claim_samples(SimpleNamespace(claims=verified), "->") == [
+        "  verified     elf-1: committed 1a2b3c4 -> in the bundle",
+        "  verified     elf-2: did it -> checked",
+    ]
+    assert claim_samples(None) == [] and claim_samples(SimpleNamespace(claims=[_claim("x", "unverifiable")])) == []
+    long = claim_samples(SimpleNamespace(claims=[_claim("elf-1", "contradicted", claim="word " * 40)]))[0]
+    assert long.endswith("-> checked") and "word..." in long and len(long) < 110
+
+
+def test_demo_prints_the_receipts_behind_the_counts(story):
+    console = _console()
+    result = run_demo(export_job_snapshot(story.world.disk, story.job_id), console=console, replay=False,
+                      report_path=None, open_browser=False)
+    out = console.export_text()
+    samples = claim_samples(collect_report_data(story.world.disk, story.job_id).receipts, "→")
+    assert samples and all(line in out for line in samples)
+    assert out.index(f"Receipts: {result.receipts_line}") < out.index(samples[0])
+
+
+def test_report_option_takes_a_folder_and_fails_before_the_replay(story, tmp_path):
+    assert report_target(tmp_path) == (tmp_path / "elves-demo-report.html").resolve()
+    assert report_target(None) is None
+    blocker = tmp_path / "a-file"
+    blocker.write_text("x", encoding="utf-8")
+    with pytest.raises(DemoError, match="Cannot write the report"):
+        report_target(blocker / "r.html")
+    console = _console()
+    with pytest.raises(DemoError):
+        run_demo(export_job_snapshot(story.world.disk, story.job_id), console=console, report_path=blocker / "r.html",
+                 open_browser=False, sleep_fn=lambda _s: pytest.fail("the replay must not start"))
+    assert console.export_text() == ""
+    result = run_demo(export_job_snapshot(story.world.disk, story.job_id), console=_console(), replay=False,
+                      report_path=tmp_path, open_browser=False)
+    assert result.report_path == (tmp_path / "elves-demo-report.html").resolve() and result.report_path.exists()
 
 
 def test_demo_prints_hostile_snapshot_text_literally():
@@ -354,6 +527,68 @@ def test_cli_demo_rejects_bad_input(tmp_path):
     assert res.exit_code == 1 and "Not a gzip-compressed" in res.output
     res = runner.invoke(app, ["demo", str(bad), "--speed", "0"])
     assert res.exit_code == 1 and "--speed must be a positive number" in res.output
+
+
+def test_cli_demo_says_a_cut_off_download_is_incomplete(story, tmp_path):
+    full = tmp_path / "run.snapshot.json.gz"
+    write_snapshot(export_job_snapshot(story.world.disk, story.job_id), full)
+    cut = tmp_path / "cut.snapshot.json.gz"
+    cut.write_bytes(full.read_bytes()[: full.stat().st_size // 2])
+    res = runner.invoke(app, ["demo", str(cut), "--no-open"])
+    assert res.exit_code == 1 and "incomplete" in res.output and "Not a gzip" not in res.output
+
+
+def test_cli_demo_plays_the_newest_recording_in_a_folder(story, tmp_path, monkeypatch):
+    folder = tmp_path / "recordings"
+    folder.mkdir()
+    write_snapshot(export_job_snapshot(story.world.disk, story.job_id), folder / "20261210-1611Z-a.snapshot.json.gz")
+    newer = "20261214-0529Z-newer"
+    disk = MemDisk()
+    disk.put_object(f"jobs/{newer}/task.md", "# Task\n\nnewer\n")
+    disk.put_object(f"jobs/{newer}/meta.json", json.dumps({"job_id": newer, "task": "newer", "created_at": "2026-12-14T05:29:00Z", "status": "done", "mode": "claude"}))
+    write_snapshot(export_job_snapshot(disk, newer), folder / f"{newer}.snapshot.json.gz")
+    res = runner.invoke(app, ["demo", str(folder), "--no-replay", "--no-open", "--report", str(tmp_path)])
+    assert res.exit_code == 0, res.output
+    assert newer in res.output and story.job_id not in res.output
+    assert (tmp_path / "elves-demo-report.html").exists()  # --report FOLDER writes the default name inside it
+    seen: dict = {}
+    monkeypatch.setattr("elves.demo.run_demo", lambda _recorded, **kwargs: seen.update(kwargs))
+    assert runner.invoke(app, ["demo", str(folder), "--no-open"]).exit_code == 0
+    assert seen["source_label"] == str(folder / f"{newer}.snapshot.json.gz")  # the header names the file it played
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    res = runner.invoke(app, ["demo", str(empty), "--no-open"])
+    assert res.exit_code == 1 and "no *.snapshot.json.gz file in it" in res.output
+
+
+def test_cli_demo_stops_quietly_when_the_reader_of_a_pipe_goes_away(story, tmp_path, monkeypatch):
+    target = tmp_path / "run.snapshot.json.gz"
+    write_snapshot(export_job_snapshot(story.world.disk, story.job_id), target)
+
+    def closed_pipe(*_args, **_kwargs):
+        raise OSError(22, "Invalid argument")  # what Windows raises when `| head` has exited
+
+    monkeypatch.setattr("elves.demo.run_demo", closed_pipe)
+    monkeypatch.setattr(cli, "_stdout_gone", lambda: True)
+    res = runner.invoke(app, ["demo", str(target), "--no-open"])
+    assert res.exit_code == 1 and "Could not play the demo" not in res.output and "network" not in res.output.lower()
+    monkeypatch.setattr(cli, "_stdout_gone", lambda: False)
+    res = runner.invoke(app, ["demo", str(target), "--no-open"])
+    assert res.exit_code == 1 and "Could not play the demo" in res.output  # any other failure is still explained
+
+
+def test_stdout_gone_detects_a_closed_pipe(monkeypatch):
+    class ClosedPipe:
+        def flush(self):
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def fileno(self):  # no real descriptor: the test's own stdout is never redirected
+            raise io.UnsupportedOperation("fileno")
+
+    monkeypatch.setattr(cli.sys, "stdout", ClosedPipe())
+    assert cli._stdout_gone() is True
+    monkeypatch.setattr(cli.sys, "stdout", io.StringIO())
+    assert cli._stdout_gone() is False
 
 
 def test_cli_export_writes_a_snapshot_that_demo_can_read(monkeypatch, tmp_path):
@@ -428,9 +663,11 @@ def test_run_for_real_clones_first_outside_a_checkout_and_every_step_exists(tmp_
 
     outside = run_for_real_steps(in_checkout=False).splitlines()
     assert outside[:3] == [f"git clone {REPO_URL}", "cd elves", "uv sync"]
-    assert outside[3].startswith("cp .env.example .env") and (ROOT / ".env.example").is_file()
+    assert outside[4] == "cp .env.example .env" and (ROOT / ".env.example").is_file()
     inside = run_for_real_steps(in_checkout=True).splitlines()
-    assert inside == outside[4:], "a checkout gets neither the clone nor a cp that could overwrite its real .env"
+    assert inside == outside[5:], "a checkout gets neither the clone nor a cp that could overwrite its real .env"
+    assert all(len(line) < 80 for line in outside), "an 80-column terminal must not wrap a command mid-word"
+    assert all(line.startswith("# ") or "#" not in line for line in outside), "comments sit on their own lines"
 
     commands = {cmd.name or cmd.callback.__name__ for cmd in app.registered_commands}
     for line in outside:

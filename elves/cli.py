@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -141,21 +142,23 @@ def _checked_settings(env_file: Path) -> Settings:
 @app.command(rich_help_panel="Start")
 def demo(
     snapshot: Optional[Path] = typer.Argument(
-        None, help="A job snapshot from `elves export` (default: the recorded live run bundled with Elves)."
+        None, help="A job snapshot from `elves export`, or a folder of them (default: the recorded live run bundled with Elves)."
     ),
     speed: Optional[float] = typer.Option(
         None, "--speed", help="Replay speed multiplier (default: play the whole run in about 30 seconds)."
     ),
     no_replay: bool = typer.Option(False, "--no-replay", help="Skip the animated replay; print the final dashboard frame."),
-    report_path: Path = typer.Option(Path("elves-demo-report.html"), "--report", help="Where to write the HTML report."),
+    report_path: Path = typer.Option(
+        Path("elves-demo-report.html"), "--report", help="Where to write the HTML report (a file, or a folder to put it in)."
+    ),
     no_open: bool = typer.Option(False, "--no-open", help="Do not open the report in a browser."),
     pull_dest: Optional[Path] = typer.Option(
         None, "--pull", help="Also import the code the elves wrote from the recorded git bundle into this folder."
     ),
 ) -> None:
     """Start here: replay a recorded real run offline. No Archil key, no sandboxes, no LLM calls."""
-    from .demo import run_demo
-    from .snapshot import SnapshotError, bundled_snapshots, load_snapshot
+    from .demo import DemoError, run_demo
+    from .snapshot import SnapshotError, bundled_snapshots, load_snapshot, resolve_snapshot_path
 
     if speed is not None and (not math.isfinite(speed) or speed <= 0):
         _fail("--speed must be a positive number.", soft_wrap=True)
@@ -172,6 +175,11 @@ def demo(
         snapshot = bundled[0]
         source_label = f"bundled recording {snapshot.name}"
     else:
+        try:
+            snapshot = resolve_snapshot_path(snapshot)  # a folder such as elves/demo_data plays its newest recording
+        except SnapshotError as exc:
+            _fail(str(exc), soft_wrap=True)
+            return
         source_label = str(snapshot)
     try:
         recorded = load_snapshot(snapshot)
@@ -185,10 +193,27 @@ def demo(
             open_browser=not no_open and _interactive(),
             pull_dest=pull_dest,
         )
-    except SnapshotError as exc:
+    except (SnapshotError, DemoError) as exc:
         _fail(str(exc), soft_wrap=True)
     except Exception as exc:
+        if _stdout_gone():  # `elves demo | head`: the reader left, so there is nobody to explain anything to
+            raise typer.Exit(1) from None
         _fail_friendly(exc, "Could not play the demo")
+
+
+def _stdout_gone() -> bool:
+    """True when stdout can no longer be written (a closed pipe); later writes then go to the null device."""
+    try:
+        sys.stdout.flush()
+        return False
+    except (OSError, ValueError):
+        pass
+    try:  # keep the interpreter's final flush from printing "Exception ignored ... BrokenPipeError"
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+    except (OSError, ValueError):
+        pass
+    return True
 
 
 @app.command(rich_help_panel="Start")

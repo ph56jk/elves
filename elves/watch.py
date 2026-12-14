@@ -1212,8 +1212,13 @@ def replay_job(
     tz: tzinfo | None = None,
     max_frames: int | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
+    transient: bool = False,
 ) -> dict[str, Any]:
-    """Play back a finished job chronologically from recorded shared-disk timestamps."""
+    """Play back a finished job chronologically from recorded shared-disk timestamps.
+
+    ``transient=True`` clears the height-capped animated frame when playback ends (or is interrupted), so the caller
+    can print the final frame in full instead.
+    """
     if not math.isfinite(speed) or speed <= 0:
         raise ValueError("speed must be positive and finite")
     if not math.isfinite(interval) or interval <= 0:
@@ -1246,7 +1251,7 @@ def replay_job(
         render_watch_view(first, height=height, live=True, tz=tz),
         console=console,
         refresh_per_second=10,
-        transient=False,
+        transient=transient,
     ) as live:
         for position, cursor in enumerate(times[1:], start=1):
             sleep_fn(interval)
