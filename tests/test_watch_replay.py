@@ -172,7 +172,7 @@ def test_snapshot_at_reconstructs_phases_in_flight_calls_and_replay_banner() -> 
     console = Console(file=buf, width=160, color_system=None, force_terminal=False)
     console.print(render_watch_view(s_mid, live=True))
     rendered = buf.getvalue()
-    assert "Replay (20x speed" in rendered
+    assert "Replay: 20x speed" in rendered and "Replay: Replay" not in rendered
     assert "\x1b[" not in rendered
 
 
@@ -218,7 +218,7 @@ def test_cli_watch_replay_and_validation_errors(monkeypatch: pytest.MonkeyPatch,
 
     res = runner.invoke(app, ["watch", "20261210-1611Z-demo", "--replay", "--speed", "60000", "--interval", "0.001"])
     assert res.exit_code == 0, res.output
-    assert "Replay (60000x speed" in res.output
+    assert "Replay: 60000x speed" in res.output and "Replay: Replay" not in res.output
 
 
 def test_snapshot_at_preserves_custom_santa_brain_and_o1_max_frames_on_huge_span() -> None:

@@ -16,6 +16,7 @@ import unicodedata
 import webbrowser
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timezone
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,9 @@ from rich.text import Text
 
 from .snapshot import JobSnapshot
 from .term import safe_text
+
+# Chat times in UTC, like the "Recorded" row (meta.created_at): a recording's clock is not the viewer's.
+RECORDED_TZ = timezone.utc
 
 TARGET_REPLAY_SECONDS = 30.0
 MIN_SPEED = 1.0
@@ -402,14 +406,16 @@ def run_demo(
         try:
             # The animated frame is capped to the terminal height; it is cleared at the end (or on Ctrl+C) and the
             # last frame is printed in full below, so every elf row stays on screen.
-            replay_job(disk, job, speed=used_speed, interval=0.25, console=console, sleep_fn=sleep_fn, transient=True)
+            replay_job(
+                disk, job, speed=used_speed, interval=0.25, console=console, sleep_fn=sleep_fn, transient=True, tz=RECORDED_TZ
+            )
         except KeyboardInterrupt:
             pass
     else:
         console.rule("[bold]2/3 Final dashboard frame[/bold] (elves watch --replay, last frame)")
         if replay:  # a pipe or a file cannot animate: waiting out the replay would print nothing for half a minute
             console.print(safe_text("(Not a terminal, so no animation; run it in a terminal to watch the replay.)", style="dim"))
-    console.print(render_watch_view(snapshot_at(data, end_ms)))
+    console.print(render_watch_view(snapshot_at(data, end_ms), tz=RECORDED_TZ))
     if note := recorded_links_note(meta, share_days=SHARE_SECONDS // 86400):
         console.print(safe_text(note, style="dim"))  # prose wraps by words; paths and commands below do not
 

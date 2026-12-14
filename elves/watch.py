@@ -352,7 +352,10 @@ class WatchView:
 
         replay_banner = self.snapshot.get("replay_banner")
         if replay_banner:
-            grid.add_row("Replay: ", Text(str(replay_banner), style=WARN_STYLE, no_wrap=True, overflow="ellipsis"))
+            # The row is already labelled "Replay:"; show "20x speed · +7s / 15m 06s", not "Replay: Replay (...)".
+            shown = re.fullmatch(r"Replay \((.*)\)", str(replay_banner))
+            value = shown.group(1) if shown else str(replay_banner)
+            grid.add_row("Replay: ", Text(value, style=WARN_STYLE, no_wrap=True, overflow="ellipsis"))
 
         status = meta.status if meta else "unknown"
         line = Text()
@@ -1106,11 +1109,13 @@ def snapshot_at(
             brain=orig_meta.team.get(agent) if orig_meta else (prev.brain if prev else None),
         )
 
+    # An agent that logs but never writes the board (the QA elf) is done once the recorded job ended done.
+    finished = at_end and orig_meta is not None and orig_meta.status == "done"
     for agent in set(visible_logs) | set(in_flight):
         if agent not in board_map:
             board_map[agent] = BoardEntry(
                 agent=agent,
-                status="working",
+                status="done" if finished else "working",
                 summary="",
                 updated_ms=clamped,
                 brain=orig_meta.team.get(agent) if orig_meta else None,

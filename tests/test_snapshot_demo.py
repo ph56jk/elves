@@ -712,3 +712,34 @@ def test_run_for_real_clones_first_outside_a_checkout_and_every_step_exists(tmp_
             assert words[3] in commands, line
         if "--task-file" in words:
             assert (ROOT / words[words.index("--task-file") + 1]).is_file(), line
+
+
+@pytest.mark.parametrize("path", snapshot_mod.bundled_snapshots(), ids=lambda p: p.name)
+def test_demo_final_frame_closes_every_agent_and_shows_chat_in_utc(path, tmp_path, monkeypatch):
+    """Run #8's QA elf logs but never writes the board: the last frame showed it "working" under "Status: done".
+
+    The chat clock used the viewer's zone under a UTC "Recorded" row, and the replay row read "Replay: Replay (...)".
+    """
+    from datetime import datetime, timezone
+
+    from elves.watch import load_replay_data, render_watch_view, replay_time_bounds, snapshot_at
+
+    monkeypatch.setenv("TZ", "Asia/Ho_Chi_Minh")  # a judge's local clock must not leak into a recorded run
+    snap = load_snapshot(path)
+    disk = snapshot_mod.SnapshotDisk(snap.job_id, snap.objects)
+    data = load_replay_data(disk, snap.job_id)
+    _, end_ms = replay_time_bounds(data)
+    final = snapshot_at(data, end_ms)
+    assert final["meta"].status == "done"
+    assert {entry.agent: entry.status for entry in final["board"] if entry.status != "done"} == {}
+
+    console = Console(file=io.StringIO(), width=160, color_system=None, force_terminal=False, record=True)
+    run_demo(snap, console=console, replay=False, report_path=tmp_path / "r.html", open_browser=False)
+    text = console.export_text()
+    last = max(json.loads(raw)["ts_ms"] for key, raw in snap.objects.items() if key.startswith("chat/"))
+    utc = datetime.fromtimestamp(last / 1000, timezone.utc).strftime("%H:%M:%S")  # the frame shows the latest lines
+    assert re.search(rf"^{utc} ", text, re.M), f"chat times are UTC like the Recorded row ({utc})"
+
+    banner = Console(file=io.StringIO(), width=160, color_system=None, force_terminal=False, record=True)
+    banner.print(render_watch_view(snapshot_at(data, end_ms, speed=20.0), live=True))
+    assert "Replay: 20x speed" in banner.export_text() and "Replay: Replay" not in banner.export_text()
