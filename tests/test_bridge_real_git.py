@@ -185,8 +185,9 @@ def test_pull_job_roundtrip_matches_real_git_truth(tmp_path):
     assert pulled.commits == real_count == 3
     # Branch names exactly as real git reports them in a clone-from-bundle: remote refs keep their
     # ``origin/`` prefix (there is no local ``elf-1/draw`` until it is checked out).
+    # ``origin/HEAD`` (short name ``origin``) is a pointer, not a branch: the pull leaves it out of the list.
     real_branches = set(_git("branch", "-a", "--format=%(refname:short)", cwd=tmp_path / "exported").splitlines())
-    assert set(pulled.branches) == real_branches
+    assert set(pulled.branches) == real_branches - {"origin"}
     assert "origin/elf-1/draw" in pulled.branches
     assert "main" in pulled.branches
     # The merge graph carries the real short SHAs real git would print.
