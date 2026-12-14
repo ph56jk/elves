@@ -392,12 +392,12 @@ def run_demo(
             console.print(safe_text("(Not a terminal, so no animation; run it in a terminal to watch the replay.)", style="dim"))
     console.print(render_watch_view(snapshot_at(data, end_ms)))
     if note := recorded_links_note(meta, share_days=SHARE_SECONDS // 86400):
-        console.print(safe_text(note, style="dim"), soft_wrap=True)
+        console.print(safe_text(note, style="dim"))  # prose wraps by words; paths and commands below do not
 
     console.rule(f"[bold]3/3 Receipts and report[/bold] (elves receipts{sep}elves report)")
     report_data = collect_report_data(disk, job)
     receipts_line = report_data.receipts.summary_line() if report_data.receipts is not None else "no receipts"
-    console.print(safe_text(f"Receipts: {receipts_line} (agent claims checked against the disk and the git bundle)"), soft_wrap=True)
+    console.print(safe_text(f"Receipts: {receipts_line} (agent claims checked against the disk and the git bundle)"))
     for line in claim_samples(report_data.receipts, arrow):
         console.print(safe_text(line), soft_wrap=True)
 
@@ -436,7 +436,7 @@ def run_demo(
             soft_wrap=True,
         )
     else:
-        console.print(safe_text("Code:     add --pull DIR to import the code the elves wrote (git bundle, nothing runs)", style="dim"), soft_wrap=True)
+        console.print(safe_text("Code:     add --pull DIR to import the code the elves wrote (git bundle, nothing runs)", style="dim"))
 
     console.rule("[bold]Run it for real[/bold]")
     console.print(safe_text(run_for_real_steps(in_checkout=in_source_checkout())), soft_wrap=True)

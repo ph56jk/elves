@@ -632,6 +632,19 @@ def test_every_bundled_recording_is_a_real_job_listed_in_the_results(path):
     assert recorded.note, "say which live run this is (`elves export --note`)"
     assert path.name == f"{recorded.job_id}.snapshot.json.gz"
 
+@pytest.mark.parametrize("path", snapshot_mod.bundled_snapshots(), ids=lambda p: p.name)
+def test_demo_prose_wraps_by_words_in_an_80_column_console(path, tmp_path):
+    console = Console(file=io.StringIO(), width=80, color_system=None, force_terminal=False, record=True)
+    run_demo(load_snapshot(path), console=console, replay=False, report_path=tmp_path / "r.html", open_browser=False)
+    lines = console.export_text().splitlines()
+    claim_rows = ("  verified ", "  contradicted ", "  unverifiable ")
+    assert [line for line in lines if len(line) > 80 and not line.startswith(("Report:", *claim_rows))] == []
+    flat = " ".join(" ".join(lines).split())  # word wrap only breaks between words, so the sentences come back whole
+    assert "(agent claims checked against the disk and the git bundle)" in flat
+    assert "Report is the run's 7-day Archil share link.)" in flat
+    assert "add --pull DIR to import the code the elves wrote (git bundle, nothing runs)" in flat
+
+
 def test_missing_key_hint_points_at_the_demo_only_when_a_recording_ships(monkeypatch, tmp_path):
     from elves import preflight
 
