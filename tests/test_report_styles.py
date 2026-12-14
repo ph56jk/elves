@@ -66,6 +66,17 @@ def test_print_rules_remove_shadows_handle_details_and_protect_cards():
     assert re.search(r"\.card\s*\{[^}]*page-break-inside:\s*avoid", printed, re.DOTALL)
 
 
+def test_print_rules_reveal_the_content_of_closed_details_elements():
+    """Printed reports must not lose the full task, CONTRACT.md, or long chat bodies hidden behind closed details."""
+    printed = media_block(ENHANCED_CSS, "@media print")
+    assert re.search(
+        r"details::details-content\s*\{[^}]*content-visibility:\s*visible",
+        printed,
+        re.DOTALL,
+    )
+    assert re.search(r"details::details-content\s*\{[^}]*height:\s*auto\s*!important", printed, re.DOTALL)
+
+
 def test_css_and_svg_have_no_external_assets():
     for text in (ENHANCED_CSS, WORKSHOP_SVG):
         lowered = text.lower()

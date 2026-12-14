@@ -712,6 +712,11 @@ footer::before {
   details { overflow: visible; }
   details:not([open]) > :not(summary) { display: block !important; }
   details:not([open]) > table { display: table !important; }
+  /* Closed details hide their shadow content, beyond the reach of the child display rules above. */
+  details::details-content {
+    content-visibility: visible;
+    height: auto !important;
+  }
   details[open] summary { border-bottom-color: #b8b8b8; }
 
   pre {
