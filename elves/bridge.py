@@ -68,11 +68,17 @@ class BoundedOutput:
     """``on_output`` handler that keeps the head and tail of each stream within ``max_bytes`` per stream.
 
     ``sandbox.exec`` would otherwise collect all output in memory on the laptop before the bridge truncates it.
-    A retried exec starts a new process whose offsets restart at 0; the buffers are reset when that happens.
+    A retried exec starts a new process whose offsets restart at 0; the buffers are reset when that happens, and
+    ``restart`` (``exec_with_retry``'s ``on_retry``) resets them even when the new process prints nothing.
     """
 
     def __init__(self, max_bytes: int | None = None) -> None:
         self.half = max(1, (MAX_STREAM_BYTES if max_bytes is None else max_bytes) // 2)
+        self.seen = False
+        self._reset()
+
+    def restart(self) -> None:
+        """Start over as a fresh handler: what a failed attempt printed is not the retried command's output."""
         self.seen = False
         self._reset()
 
@@ -417,7 +423,7 @@ class BridgeCore:
             captured = BoundedOutput()
             res = exec_with_retry(  # an agent's command may commit, push or append: never run it twice
                 self.sandbox, command, cwd=self.cwd, timeout_seconds=timeout,
-                on_output=captured, collect_output=False, rerun_safe=False,
+                on_output=captured, collect_output=False, rerun_safe=False, on_retry=captured.restart,
             )
             stdout = captured.text("stdout") if captured.seen else (res.stdout or "")
             stderr = captured.text("stderr") if captured.seen else (res.stderr or "")

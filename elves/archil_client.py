@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from typing import Any
+from typing import Any, Callable
 
 import archil
 
@@ -136,11 +136,13 @@ def exec_with_retry(
     on_output: Any = None,
     collect_output: bool | None = None,
     rerun_safe: bool = True,
+    on_retry: Callable[[], None] | None = None,
 ) -> Any:
     """``sandbox.exec`` that retries transient connection errors (never a plain non-zero exit).
 
     Pass ``rerun_safe=False`` for a command that must not run twice (a clone, a commit, an agent's command): it is
     then retried only when its connection never opened, since one lost later may have left it running.
+    ``on_retry`` runs just before each new attempt: that is a new process, so ``on_output`` state can be dropped.
     """
     kwargs: dict[str, Any] = {}
     if cwd is not None:
@@ -162,6 +164,8 @@ def exec_with_retry(
             if attempt >= retries or not is_transient_error(exc) or (not rerun_safe and _may_have_started(exc)):
                 raise
             time.sleep(backoff_seconds * (2 ** (attempt - 1)))
+            if on_retry is not None:
+                on_retry()
 
 
 _DELETE_RETRY_MARKERS = ("409", "conflict", "stopping", "in use", "dependent fork", "child sandbox")
