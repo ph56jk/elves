@@ -130,7 +130,7 @@ The plan's tasks run in **dependency waves** (`_execute_task_waves()` with `sche
 
 - **Waves.** A task becomes ready only when every task in its `depends_on` has completed. Each wave runs the ready tasks on free elf slots at once.
 - **Between waves.** Santa merges the finished prerequisite branches into the main branch, and the next wave's slots are reset onto that merged main before their brains start.
-- **Real plans.** They must connect every task through `depends_on` (`santa._validate_handoffs()`), so a multi-elf real run always has at least two waves.
+- **Real plans (`soft_cross_elf=True`).** They connect tasks through `depends_on` (`santa._validate_handoffs()`). By default (`TaskQueue(..., soft_cross_elf=True)`), cross-elf `depends_on` edges act as soft handoffs so distinct elf slots start concurrently in Wave 1 and pull prerequisite commits via chat + `/workshop/repo.git`; a 3-task plan on 3 elves (such as Runs `#8` and `#9`) finishes in a single parallel wave, while extra waves run when tasks outnumber free elf slots (for example, 8 tasks across 6 elves in Run `#10`) or when `soft_cross_elf=False`.
 - **Mock plans.** They have no dependencies, so all mock elves run in one wave on branches named `elf-N`.
 
 Within a wave, one brain process per elf is started concurrently on the laptop.

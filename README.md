@@ -17,7 +17,7 @@
 
 | Reliability | Speed | Verification |
 |---|---|---|
-| 10/10 runs done · 0 merge conflicts · 0 repair rounds | 8.8 s sandbox.fork() · 3.04× speedup (Todo API #9 vs #6) | 109/109 tests · 51/51 HTTP checks (runs #8–#10) · 0 host files written |
+| 10/10 runs done · 0 merge conflicts · 0 repair rounds | 8.8 s warm fork of Santa · 3.04× Wave-1 speedup (Todo API #9 vs #6) | 109/109 tests · 51/51 HTTP checks (runs #8–#10) · 0 host files written |
 
 ```bash
 uv sync && cp .env.example .env   # add ARCHIL_API_KEY
@@ -45,7 +45,7 @@ Pass `--env-file /path/to/.env` when invoking `elves` outside a directory with `
 Elves separates the part that thinks from the part that executes. Agent brains (`claude` and `codex`, verified `isolated` with `0` local tools via `elves doctor`) stay on your laptop; every shell command, package install, test run, git commit, and HTTP server executes inside ephemeral per-agent Archil sandboxes.
 
 1. **Plan (`Santa`)** — Runs locally with built-in tools disabled (`--tools ""`, `--strict-mcp-config`) to emit a shared `CONTRACT.md`, disjoint file ownership, and a dependency DAG (`depends_on` / `provides`).
-2. **Fork & Build (`Elves`)** — `sandbox.fork()` clones Santa into `K` isolated elf sandboxes in `8.8 s` (`9.3–10.0 s` full spawn phase in Runs `#8–#10`). Each elf connects only to `elves bridge` over MCP stdio (`bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, `board_update`), coordinating cross-elf handoffs on the shared disk.
+2. **Fork & Build (`Elves`)** — `sandbox.fork()` warm-clones Santa's `/work` checkout and `/workshop` mount into `K` isolated elf sandboxes in `8.8 s` (`9.3–10.0 s` full spawn phase in Runs `#8–#10`; cold empty sandboxes `create` in `0.73 s`, see [ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md)). Each elf connects only to `elves bridge` over MCP stdio (`bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, `board_update`), coordinating cross-elf handoffs on the shared disk.
 3. **Merge, Verify & Ship (`Orchestrator`)** — Deterministic Python code merges completed branches, runs `npm test` with up to 2 Santa repair rounds, exposes the live app and live dashboard, runs live-URL QA (`--no-qa` skips), publishes self-contained HTML/Markdown reports with a 7-day `disk.share()` link, and cleans up.
 
 ![Elves architecture](docs/img/architecture.svg)
@@ -130,7 +130,7 @@ In the initial baseline run (`20261210-0844Z-build-a-tiny-secret-santa-web`, San
 <details>
 <summary>How Elves uses Archil (SDK call matrix & 6-phase pipeline)</summary>
 
-Elves uses Archil as both the execution boundary and the shared control plane (`elves/archil_client.py`, `elves/workshop.py`, `elves/report.py`, `elves/best_of.py`, `elves/orchestrator.py`, `elves/bridge.py`):
+Elves uses Archil as both the execution boundary and the shared control plane (`elves/archil_client.py`, `elves/workshop.py`, `elves/report.py`, `elves/orchestrator.py`, `elves/bridge.py`):
 
 | Archil SDK call | How Elves uses it |
 |---|---|

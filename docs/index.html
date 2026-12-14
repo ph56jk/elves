@@ -905,7 +905,7 @@
 
     <div class="stats" role="list" aria-label="Verified benchmark highlights">
       <div class="stat" role="listitem"><b class="mint">10/10</b><span>real Archil runs done</span></div>
-      <div class="stat" role="listitem"><b>8.8 s</b><span>sandbox.fork() spawn</span></div>
+      <div class="stat" role="listitem"><b>8.8 s</b><span>warm clone of Santa</span></div>
       <div class="stat" role="listitem"><b class="mint">3.04×</b><span>Wave 1 Todo API speedup</span></div>
       <div class="stat" role="listitem"><b>51/51</b><span>HTTP checks (runs #8–#10)</span></div>
       <div class="stat" role="listitem"><b class="mint">0</b><span>conflicts · 0 local tools</span></div>
@@ -923,8 +923,8 @@
       <article class="card">
         <span class="step-num">01 Plan &amp; Fork</span>
         <h3>Contract first, instant fork</h3>
-        <p>Santa reads the prompt with all tools disabled (<code>claude -p --tools ""</code>), emits validated JSON defining <code>CONTRACT.md</code>, dependency waves, and disjoint file ownership, then commits to <code>/workshop/repo.git</code>. <code>sandbox.fork()</code> clones Santa into 3–6 elf sandboxes with pre-warmed <code>/work</code> checkouts.</p>
-        <div class="step-meta">sandbox.fork() in 8.8 s</div>
+        <p>Santa reads the prompt with all tools disabled (<code>claude -p --tools ""</code>), emits validated JSON defining <code>CONTRACT.md</code>, dependency waves, and disjoint file ownership, then commits to <code>/workshop/repo.git</code>. <code>sandbox.fork()</code> warm-clones Santa's <code>/work</code> checkout and <code>/workshop</code> mount into 3–6 elf sandboxes (cold empty sandboxes create in <code>0.73 s</code>).</p>
+        <div class="step-meta">8.8 s warm fork · pre-warmed /work</div>
       </article>
 
       <article class="card">
@@ -1140,7 +1140,7 @@
     <div class="sdk-grid" aria-label="Archil SDK primitives used by Elves">
       <div class="sdk-item">
         <code>sandbox.fork()</code>
-        <span>Clones Santa's warm <code>/work</code> checkout into parallel elf sandboxes in 8.8 s, with fresh-sandbox fallback.</span>
+        <span>Warm-clones Santa's <code>/work</code> checkout and <code>/workshop</code> mount in <code>8.8 s</code> (vs <code>0.73 s</code> empty create), with fresh-sandbox fallback.</span>
       </div>
       <div class="sdk-item">
         <code>SandboxMountSpec</code>
