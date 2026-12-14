@@ -124,7 +124,7 @@ def _checked_settings(env_file: Path) -> Settings:
     from . import preflight
 
     settings = load_settings(env_file)
-    preflight.check_archil_key(settings, env_file)
+    preflight.check_archil_key_or_point_at_demo(settings, env_file)
     preflight.check_region(settings)
     return settings
 
