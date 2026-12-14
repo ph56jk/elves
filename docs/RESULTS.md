@@ -4,7 +4,7 @@
 
 Recorded 2026-12-10 16:39 UTC with `elves bench examples/secret-santa.md examples/todo-api.md examples/north-pole.md`.
 
-The Team column is each job's recorded team (meta.json). That command alone cannot produce it: one `elves bench` call gives every task the same `--team`, all Claude without one, and codex, a contained brain at the time, also needed `--allow-contained`. The per-job team specs were not recorded.
+The Team column is each job's recorded team (meta.json). That command alone cannot produce it: one `elves bench` call gives every task the same `--team`, all Claude without one, and codex, a contained brain at the time, also needed `--allow-contained`. The per-job team specs were not recorded. Each recorded job kept its app up for 2 minutes after the run (`keep_alive_minutes: 2` in its summary.json).
 
 **3/3 jobs done** · tests 109 passed, 0 failed, 0 skipped · acceptance 51/51 checks · 0 conflicts · 0 heal rounds · 24m 20s in total · ~$0.406 Archil estimate
 
@@ -22,9 +22,9 @@ Archived copies of the reports, readable after the links expire: [demo-run/](dem
 
 | Task | init | plan | spawn | work | integrate | showtime | report | total |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Secret Santa web app | 10s | 32s | 9.4s | 3m 08s | 8.7s | 32s | 9.3s | 5m 00s |
-| Todo REST API | 10s | 31s | 9.3s | 2m 13s | 8.2s | 31s | 9.4s | 3m 58s |
-| North Pole workshop dashboard | 10s | 57s | 10s | 11m 40s | 11s | 1m 43s | 14s | 15m 21s |
+| Secret Santa web app | 10.6s | 32.6s | 9.4s | 3m 08s | 8.7s | 32.5s | 9.3s | 5m 00s |
+| Todo REST API | 10.6s | 31.0s | 9.3s | 2m 13s | 8.2s | 31.1s | 9.4s | 3m 58s |
+| North Pole workshop dashboard | 10.8s | 57.7s | 10.0s | 11m 40s | 11.4s | 1m 43s | 14.2s | 15m 21s |
 
 ## Acceptance checks
 

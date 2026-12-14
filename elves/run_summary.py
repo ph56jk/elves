@@ -38,7 +38,7 @@ _PHASE_TIMINGS = (
 
 def _time_text(seconds: float) -> str:
     text = format_elapsed(seconds)
-    return text if seconds < 60 else f"{text} ({seconds:.0f}s)"
+    return text if seconds < 60 else f"{text} ({seconds:.1f}s)"
 
 
 def _offline(url: str, kept: bool) -> str:

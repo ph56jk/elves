@@ -312,7 +312,7 @@ def _plural(count: int, word: str) -> str:
 def fmt_seconds(seconds: Any) -> str:
     if not is_number(seconds):
         return "–"
-    if seconds < 10:
+    if seconds < 60:
         return f"{seconds:.1f}s"
     from .watch_format import format_elapsed
 

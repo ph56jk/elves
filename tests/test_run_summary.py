@@ -28,7 +28,7 @@ def test_successful_kept_run_lists_every_link_time_and_cost():
     assert got["Status"] == "done, tests passed"
     assert got["App"] == "https://3000-x.archil.app"
     assert got["Dashboard"] == "https://8080-x.archil.app/live.html"
-    assert got["Time"] == "6m 09s (369s)"
+    assert got["Time"] == "6m 09s (369.4s)"
     assert got["Cost"] == "~$0.072 Archil compute estimate (22.8 sandbox-min; keep-alive adds up to ~$0.032)"
     assert got["Stays up"].startswith("about 10 min")
 
