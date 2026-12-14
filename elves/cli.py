@@ -678,15 +678,24 @@ def receipts(
     except Exception as exc:
         _fail_friendly(exc, "Could not inspect receipts")
         return
-    # Not meta.json alone: jobs from older versions have none, so any stored record or the bundle counts.
+    # Not meta.json alone: jobs from older versions have none, so any stored record or the bundle counts, and before
+    # saying "not found" one listing confirms the job's folder is empty (it may hold only objects reports do not read).
     records = (data.task, data.plan, data.summary, data.board, data.chat, data.tool_logs)
     if data.meta is None and not any(records) and not verified_report.bundle_inspected:
-        _fail(
-            f"Job {job} was not found on the workshop disk (no metadata or records). "
-            "Run `elves jobs` to list the stored jobs.",
-            soft_wrap=True,
-        )
-        return
+        from .workshop import job_prefix
+
+        try:
+            listing = disk.list_objects(f"{job_prefix(job)}/")
+        except Exception as exc:
+            _fail_friendly(exc, "Could not inspect receipts")
+            return
+        if not listing.objects and not listing.common_prefixes:
+            _fail(
+                f"Job {job} was not found on the workshop disk (no metadata or records). "
+                "Run `elves jobs` to list the stored jobs.",
+                soft_wrap=True,
+            )
+            return
 
     if json_output:
         console.out(json.dumps(verified_report.to_dict(), indent=2), highlight=False)

@@ -107,3 +107,15 @@ def test_say_prints_no_note_when_the_message_was_stored_as_typed(disk):
     assert res.exit_code == 0, res.output
     assert read_chat(disk, job_id)[0].message == "@all keep the API keys out of the logs"  # trimmed, not redacted
     assert "Note:" not in res.output
+
+
+def test_receipts_does_not_call_a_job_missing_when_its_folder_holds_only_unparsed_objects(disk):
+    # `elves jobs` lists such a folder as a (legacy) job: receipts must not say it is not on the disk.
+    job_id = "20261214-0900Z-repoonly"
+    disk.put_object(f"jobs/{job_id}/repo.git/HEAD", b"ref: refs/heads/main\n")
+
+    res = CliRunner().invoke(cli.app, ["receipts", job_id])
+
+    assert res.exit_code == 0, res.output
+    assert "was not found" not in res.output
+    assert f"No verifiable claims recorded for job {job_id}." in res.output
