@@ -25,9 +25,32 @@ from .config import (
 from .hands import hands_command
 from .term import safe_text, terminal_safe
 
-app = typer.Typer(name="elves", no_args_is_help=True, help="Santa's workshop for coding agents.")
+app = typer.Typer(name="elves", no_args_is_help=False, help="Santa's workshop for coding agents.")
 console = Console()
 err = Console(stderr=True)
+
+_SETUP_NEXT_STEPS = (
+    "Set ARCHIL_API_KEY in .env (in a checkout: cp .env.example .env first).",
+    "Create the shared workshop disk: elves init.",
+    'Try scripted elves on Archil: elves run --mock "Build a tiny app".',
+)
+_AFTER_INIT_NEXT_STEPS = (
+    'Try scripted elves on Archil: elves run --mock "Build a tiny app".',
+    "Watch with elves watch JOB_ID or the printed live dashboard URL.",
+    "Inspect with elves report JOB_ID; pull code with elves pull JOB_ID.",
+)
+
+
+def _print_next_steps(
+    steps: tuple[str, str, str], *, leading_blank: bool = False, show_demo_step: bool = False
+) -> None:
+    if leading_blank:
+        console.print()
+    console.print(Text("What to do next:", style="bold"))
+    if show_demo_step:
+        console.print(safe_text("  0. No Archil key yet? elves demo"))
+    for number, step in enumerate(steps, start=1):
+        console.print(safe_text(f"  {number}. {step}"))
 
 
 def _version(value: bool) -> None:
@@ -36,11 +59,15 @@ def _version(value: bool) -> None:
         raise typer.Exit()
 
 
-@app.callback()
+@app.callback(invoke_without_command=True)
 def main(
+    ctx: typer.Context,
     version: bool = typer.Option(False, "--version", callback=_version, is_eager=True, help="Show version and exit."),
 ) -> None:
     """Santa's workshop for coding agents."""
+    if ctx.invoked_subcommand is None:
+        _print_next_steps(_SETUP_NEXT_STEPS, show_demo_step=True)
+        typer.echo(ctx.get_help())
 
 
 def _fail(message: str, *, soft_wrap: bool = False) -> None:
@@ -153,6 +180,7 @@ def init(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
         if settings.elves_disk_id:
             disk = preflight.open_disk_or_explain(settings, open_workshop_disk)
             console.print(f"Workshop disk ready: [bold]{disk.id}[/bold]")
+            _print_next_steps(_AFTER_INIT_NEXT_STEPS, leading_blank=True)
             return
         existing = preflight.pick_workshop_disk(find_workshop_disks(settings), settings.archil_region)
         if existing is not None:
@@ -165,6 +193,7 @@ def init(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
             console.print(f"Created workshop disk [bold]{disk_id}[/bold] in {settings.archil_region}.")
         preflight.save_disk_id(env_file, disk_id)
         console.print(f"Saved it as ELVES_DISK_ID in {env_file}.", soft_wrap=True)
+        _print_next_steps(_AFTER_INIT_NEXT_STEPS, leading_blank=True)
     except ConfigError as exc:
         _fail_friendly(exc)
     except Exception as exc:
