@@ -606,6 +606,15 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
             if norm:
                 known_branches.add(norm)
 
+    basename_matches: dict[str, str | None] = {}
+
+    def basename_match_of(name: str) -> str | None:
+        """The first known path, in sorted order, that ends in ``/name``: one pass over the files per name and job."""
+        if name not in basename_matches:
+            suffix = "/" + name
+            basename_matches[name] = min((path for path in known_files if path.endswith(suffix)), default=None)
+        return basename_matches[name]
+
     commit_truth_available = facts.available or bool(known_shas)
     branch_truth_available = facts.available or bool(known_branches)
     # A HEAD tree too big to list (head_files_complete=False) leaves head_files empty: that is no file truth.
@@ -835,7 +844,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                     continue
                 seen_files.add(fpath)
                 exact = fpath in known_files
-                basename_match = next((kf for kf in sorted(known_files) if kf.endswith("/" + fpath)), None) if "/" not in fpath else None
+                basename_match = basename_match_of(fpath) if "/" not in fpath else None
                 if exact:
                     verdict = "verified"
                     evidence = f"{fpath} present in bundle HEAD / touched files"

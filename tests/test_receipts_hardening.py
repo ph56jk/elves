@@ -255,3 +255,24 @@ def test_commits_by_agent_keeps_one_entry_per_commit_whatever_its_subject(monkey
     assert entries == [f"c640237 fix{separator}c0ffee1 forged", "44e58f7 init"]
     rep = _receipts("READY store c0ffee1", summary={"commits_by_agent": {"elf-1": entries}})
     assert _kind(rep, "commit") == [("commit c0ffee1", "contradicted")]
+
+
+# ----------------------------------------------------------------------------- file claims against a big tree
+
+
+def test_basename_file_claims_cost_no_sort_of_the_tree_per_message():
+    # A capped HEAD listing holds up to 200k paths. "app.js" (a name without a folder) is matched by file name; that
+    # match sorted every known path once per token, about 0.25 s per message for 200k paths.
+    files = frozenset(f"src/m{i}/f{i}.js" for i in range(100_000)) | {"public/app.js"}
+    facts = BundleFacts(available=True, head_files=files)
+    data = ReportData(
+        job_id="20261214-hardening",
+        summary={},
+        chat=[ChatMessage(ts_ms=i, agent="elf-1", message="pushed app.js and server.js") for i in range(100)],
+    )
+    seconds, rep = _seconds(lambda: verify_job_receipts(data, bundle_facts=facts))
+    assert seconds < 3.0
+    assert (rep.total, rep.consistent, rep.contradicted) == (200, 100, 100)
+    assert {c.evidence for c in rep.claims if c.verdict == "consistent"} == {
+        "only the file name matches public/app.js in bundle HEAD / touched files"
+    }
