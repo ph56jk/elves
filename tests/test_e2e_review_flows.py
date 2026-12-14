@@ -244,3 +244,15 @@ def test_a_failed_revision_is_reported_and_the_author_row_is_restored(monkeypatc
     assert proc.returncode == int(error.split()[2].rstrip(":"))
     assert elf_rows(h)["elf-2"] == DONE_ROWS["elf-2"]  # not the "working" row the revision brain left
     assert "elf-2/api" in summary["merged_branches"] and REVIEW_MARK not in h.main_tree()["server.js"]
+
+
+def test_the_final_verdict_wins_over_a_draft_written_on_the_way(monkeypatch):
+    """The reviewer writes a draft request_changes, reads on, and approves: no revision may run on the draft."""
+    h = run_review(monkeypatch, ReviewScenario(reviews={"elf-3": "draft_then_final"}))
+    h.assert_clean_exit("done")
+
+    assert stable(h.reviews()["elf-3"]) == review_entry("elf-3", "elf-1")
+    (proc,) = h.reviewer_procs("elf-3")
+    assert "draft: the tests look thin" in "\n".join(proc.session.lines)  # the draft was in the reviewer's output
+    assert h.scen.revision_log == [] and h.revision_procs() == []
+    assert "Review (claude) approved elf-3/ui." in [m["message"] for m in h.chat()]

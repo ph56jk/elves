@@ -124,7 +124,9 @@ def _embedded_json_dicts(text: str) -> list[dict[str, Any]]:
 
 
 def _extract_candidate_texts(raw: str) -> list[str]:
-    texts: list[str] = []
+    """Texts that may hold the verdict: each stream frame's texts, newest frame first (a reviewer's final answer
+    comes after any draft verdict it wrote on the way), then the whole raw output."""
+    frames: list[list[str]] = []
     for line in raw.splitlines():
         stripped = line.strip()
         if not stripped:
@@ -135,6 +137,7 @@ def _extract_candidate_texts(raw: str) -> list[str]:
             continue
         if not isinstance(frame, dict):
             continue
+        texts: list[str] = []
         if isinstance(frame.get("structured_output"), dict):
             texts.append(json.dumps(frame["structured_output"]))
         for key in ("result", "text"):
@@ -149,42 +152,54 @@ def _extract_candidate_texts(raw: str) -> list[str]:
         item = frame.get("item")
         if isinstance(item, dict) and isinstance(item.get("text"), str):
             texts.append(item["text"])
-    texts.append(raw)
-    return texts
+        frames.append(texts)
+    return [text for texts in reversed(frames) for text in texts] + [raw]
+
+
+def _review_dicts(candidate: str) -> list[dict[str, Any]]:
+    """The verdict-bearing JSON objects in one candidate text, the last one written first."""
+    text = candidate.strip()
+    if not text:
+        return []
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            if isinstance(parsed.get("structured_output"), dict):
+                return [parsed["structured_output"]]
+            if "verdict" in parsed:
+                return [parsed]
+            if isinstance(parsed.get("result"), str):
+                try:
+                    nested = json.loads(parsed["result"])
+                    if isinstance(nested, dict) and "verdict" in nested:
+                        return [nested]
+                except ValueError:
+                    pass
+    except ValueError:
+        pass
+    found: list[dict[str, Any]] = []
+    for block in reversed(re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)):
+        try:
+            obj = json.loads(block)
+            if isinstance(obj, dict) and "verdict" in obj:
+                found.append(obj)
+        except ValueError:
+            pass
+    found.extend(obj for obj in reversed(_embedded_json_dicts(text)) if "verdict" in obj)
+    return found
 
 
 def _extract_review_dict(raw: str) -> dict[str, Any]:
+    """The last verdict JSON with a valid verdict; else the last one with any verdict (rejected by the caller)."""
+    invalid: dict[str, Any] | None = None
     for candidate in _extract_candidate_texts(raw):
-        text = candidate.strip()
-        if not text:
-            continue
-        try:
-            parsed = json.loads(text)
-            if isinstance(parsed, dict):
-                if isinstance(parsed.get("structured_output"), dict):
-                    return parsed["structured_output"]
-                if "verdict" in parsed:
-                    return parsed
-                if isinstance(parsed.get("result"), str):
-                    try:
-                        nested = json.loads(parsed["result"])
-                        if isinstance(nested, dict) and "verdict" in nested:
-                            return nested
-                    except ValueError:
-                        pass
-        except ValueError:
-            pass
-        fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-        if fenced:
-            try:
-                obj = json.loads(fenced.group(1))
-                if isinstance(obj, dict) and "verdict" in obj:
-                    return obj
-            except ValueError:
-                pass
-        for obj in reversed(_embedded_json_dicts(text)):
-            if "verdict" in obj:
+        for obj in _review_dicts(candidate):
+            if str(obj.get("verdict") or "").strip().lower() in _VALID_VERDICTS:
                 return obj
+            if invalid is None:
+                invalid = obj
+    if invalid is not None:
+        return invalid
     raise ReviewParseError("Reviewer output did not contain a valid JSON object with 'verdict'.")
 
 

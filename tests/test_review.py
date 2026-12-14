@@ -105,6 +105,29 @@ def test_parse_review_output_variants_and_errors():
             parse_review_output(bad)
 
 
+def test_parse_review_output_prefers_the_last_valid_verdict():
+    """A reviewer may write a draft verdict on the way: its final answer, written last, is the verdict."""
+    draft = {"verdict": "request_changes", "findings": [
+        {"file": "src/api.js", "line": 3, "severity": "high", "summary": "draft: the tests look thin"}]}
+    final = {"verdict": "approve", "findings": []}
+
+    def said(text: str) -> str:
+        return json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+
+    claude = "\n".join([said("Draft verdict before reading the tests: " + json.dumps(draft)), said(json.dumps(final)),
+                        json.dumps({"type": "result", "is_error": False, "result": json.dumps(final)})])
+    assert parse_review_output(claude).verdict == "approve"
+    codex = "\n".join(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(v)}})
+                      for v in (draft, final))
+    assert parse_review_output(codex).verdict == "approve"
+    fenced = f"First pass:\n```json\n{json.dumps(draft)}\n```\nAfter the tests:\n```json\n{json.dumps(final)}\n```"
+    assert parse_review_output(fenced).verdict == "approve"
+    # the newest VALID verdict wins: a broken final one does not hide the review before it
+    broken_final = said(json.dumps(draft)) + "\n" + said(json.dumps({"verdict": "maybe", "findings": []}))
+    review = parse_review_output(broken_final)
+    assert review.verdict == "request_changes" and review.findings[0].summary == "draft: the tests look thin"
+
+
 def test_e2e_review_approve_and_reports(monkeypatch):
     h = E2EHarness(monkeypatch)
     seen: list[tuple[str, str, str]] = []
