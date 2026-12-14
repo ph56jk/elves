@@ -272,12 +272,27 @@ def _prepare_target(job_id: str, dest: Path | None) -> tuple[Path, bool]:
     return target, True
 
 
+def _claim_target(target: Path) -> bool:
+    """Create ``target`` (True), or take an empty directory already there (False); refuse anything else.
+
+    Decided only after the download, by an atomic mkdir: another pull, or the user, may have made or filled the
+    folder meanwhile, and the rollback of a failed pull must never remove what this pull did not write.
+    """
+    try:
+        target.mkdir(parents=True)
+    except FileExistsError:
+        if not target.is_dir() or any(target.iterdir()):
+            raise FileExistsError(f"Destination {target} already exists and is not an empty directory.") from None
+        return False
+    return True
+
+
 def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
     """Download the job's git bundle and clone it into ``dest`` (or ``./<job_id>``) without running repository code."""
     validate_job_id(job_id)
     if shutil.which("git") is None:
         raise RuntimeError("git was not found on PATH; `elves pull` needs git to import the bundle.")
-    target, created = _prepare_target(job_id, dest)
+    target, _ = _prepare_target(job_id, dest)  # fail fast; who owns the folder is decided after the download
     bundle_bytes = _download_bundle(disk, job_id)
 
     with tempfile.TemporaryDirectory(prefix="elves-pull-") as tmpdir:
@@ -286,7 +301,7 @@ def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
         bundle_file.write_bytes(bundle_bytes)
         git = _Git(work)
         warnings: list[str] = []
-        target.mkdir(parents=True, exist_ok=True)
+        created = _claim_target(target)
         try:
             # Objects and refs only: no checkout yet, no template hooks.
             git.must(
