@@ -415,10 +415,15 @@ def launch_interactive(command: list[str], *, cwd: str, env: dict[str, str]) -> 
 
     SIGTERM or SIGHUP to this process (turned into KeyboardInterrupt) stops the child before cleanup starts.
     """
+    from .brains.base import spawn_argv
+
     executable = shutil.which(command[0], path=env.get("PATH")) or command[0]
+    # On Windows never through an npm claude.cmd: cmd.exe would cut a multi-line first message and drop the later
+    # flags, --tools "" (no local tools) and --strict-mcp-config among them.
+    argv = spawn_argv([executable, *command[1:]])
     restore = _leave_ctrl_c_to_child()
     try:
-        proc = subprocess.Popen([executable, *command[1:]], cwd=cwd, env=env)
+        proc = subprocess.Popen(argv, cwd=cwd, env=env)
         try:
             return proc.wait()
         except BaseException:

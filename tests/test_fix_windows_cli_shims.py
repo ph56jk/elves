@@ -21,11 +21,12 @@ from types import SimpleNamespace
 import pytest
 
 import elves.brains.base as base
-from elves import orchestrator, santa
+from elves import hands, orchestrator, santa
 from elves.brain_runner import BrainSpec, build_claude_brain_cmd, run_brain, run_brains_parallel
 from elves.brains.base import UnsafeBatchArgumentError, spawn_argv
 from elves.brains.claude import ClaudeAdapter
 from elves.config import Settings
+from elves.hands import build_hands_claude_cmd, launch_interactive
 
 from fakes import MemDisk
 
@@ -204,6 +205,27 @@ def test_claude_auth_checks_find_an_npm_installed_claude(tmp_path, windows, monk
     assert seen == [[str(exe), "auth", "status"]]
 
 
+def test_safe_hands_never_runs_claude_through_its_npm_shim(tmp_path, windows, monkeypatch):
+    shim, exe = _npm_claude_exe(tmp_path)
+    monkeypatch.setattr(base.shutil, "which", _which({"claude": str(shim)}))
+    seen: list[list[str]] = []
+
+    class FakeClaudeProcess:
+        def __init__(self, argv, **kwargs):
+            seen.append(list(argv))
+
+        def wait(self, timeout=None):
+            return 0
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(hands.subprocess, "Popen", FakeClaudeProcess)
+    command = build_hands_claude_cmd(tmp_path / "mcp-hands.json", system_prompt="# brief\nline two", prompt=PROMPT)
+    assert launch_interactive(command, cwd=str(tmp_path), env={"PATH": str(shim.parent)}) == 0
+    assert seen == [[str(exe), *command[1:]]]
+
+
 def test_a_brain_behind_an_unknown_batch_file_fails_with_the_reason(tmp_path, windows):
     other = _touch(tmp_path / "bin" / "claude.bat", "@echo off\nC:\\tools\\claude-real.exe %*\n")
     spec = BrainSpec(agent="elf-1", command=[str(other), "-p", PROMPT], cwd=str(tmp_path), timeout_seconds=30)
@@ -259,3 +281,11 @@ def test_the_claude_adapter_starts_an_npm_installed_claude(tmp_path, npm_claude)
     spec = BrainSpec(agent="elf-1", command=invocation.command, cwd=invocation.cwd, env=invocation.env, timeout_seconds=60)
     assert run_brain(spec, MemDisk(), "j").exit_code == 0
     assert npm_claude() == invocation.command[1:]
+
+
+@real_cmd
+def test_safe_hands_claude_gets_its_first_message_and_flags_intact(tmp_path, npm_claude):
+    command = build_hands_claude_cmd(tmp_path / "mcp-hands.json", system_prompt="# brief\nline two", prompt=PROMPT)
+    assert launch_interactive(command, cwd=str(tmp_path), env=dict(os.environ)) == 0
+    # Before the fix: only the first line of the message, without --tools "" (no local tools) or --strict-mcp-config.
+    assert npm_claude() == command[1:]
