@@ -998,6 +998,7 @@
           <div><span>HTTP checks</span><b>11/11 pass</b></div>
           <div><span>QA checks</span><b>65/65 (0 bugs)</b></div>
           <div><span>Conflicts</span><b>0 / 0 heal</b></div>
+          <div style="grid-column: 1 / -1;"><span>Receipts &amp; artifacts</span><b>38/38 verified</b> · <a href="demo-run/report.md" data-gh>report.md</a> · <a href="demo-run/PATCH_NOTES.md" data-gh>PATCH_NOTES.md</a></div>
         </div>
       </article>
 
@@ -1038,6 +1039,7 @@
           <div><span>HTTP checks</span><b>24/24 pass</b></div>
           <div><span>QA checks</span><b>138/138 (0 bugs)</b></div>
           <div><span>Conflicts</span><b>0 (22 commits)</b></div>
+          <div style="grid-column: 1 / -1;"><span>Receipts &amp; artifacts</span><b>93/93 verified</b> · <a href="demo-run/north-pole-report.md" data-gh>north-pole-report.md</a> · <a href="demo-run/north-pole-PATCH_NOTES.md" data-gh>north-pole-PATCH_NOTES.md</a></div>
         </div>
       </article>
     </div>
@@ -1116,7 +1118,7 @@
     </div>
 
     <div class="honesty-note">
-      <strong>Isolation history &amp; cost transparency:</strong> Both <strong>Claude</strong> and <strong>Codex</strong> are verified <code>isolated</code> (<code>0</code> local tools) via <code>elves doctor</code> today. Earlier Codex runs ran before catalog stripping upgraded Codex to <code>isolated</code>, and every Codex run recorded <code>contained_dir_clean=true</code> (<code>0</code> host files written). Archil compute estimates (<code>~$0.054</code>, <code>~$0.041</code>, <code>~$0.312</code>, plus at most <code>~$0.006</code> for keep-alive) reflect sandbox minutes × hourly vCPU/GiB rates and exclude Claude/OpenAI subscription usage.
+      <strong>Isolation history, cost transparency &amp; verification scope:</strong> Both <strong>Claude</strong> and <strong>Codex</strong> are verified <code>isolated</code> (<code>0</code> local tools) via <code>elves doctor</code> today. Earlier Codex runs ran before catalog stripping upgraded Codex to <code>isolated</code>, and every Codex run recorded <code>contained_dir_clean=true</code> (<code>0</code> host files written). Across Runs <code>#8–#10</code>, the <code>sandbox.fork()</code> call took <code>8.8 s</code> within a <code>9.3–10.0 s</code> total spawn phase. Archil compute estimates (<code>~$0.054</code>, <code>~$0.041</code>, <code>~$0.312</code>, plus at most <code>~$0.006</code> for keep-alive) reflect sandbox minutes × hourly vCPU/GiB rates and exclude Claude/OpenAI subscription usage. Post-Run-<code>#10</code> additions: <code>Receipts</code> claim checks (<code>38/38</code> on Run <code>#8</code>, <code>93/93</code> on Run <code>#10</code>) and <code>PATCH_NOTES.md</code> ran read-only offline against archived disk/git-bundle artifacts; <code>elves say</code> ran live on Archil with mock elves (<a href="demo-run/say-watch-mock.txt" data-gh><code>say-watch-mock.txt</code></a>, zero Claude calls); and <code>--no-keep-awake</code>, <code>--notify</code>, <code>--review</code>, <code>--repo</code>, <code>--issue</code>, and Hypothesis fuzzing are verified offline only.
     </div>
   </div>
 </section>
@@ -1165,7 +1167,7 @@
     <div class="report-cta">
       <div>
         <h3>Inspect a complete self-contained HTML report</h3>
-        <p>Every job writes an offline-readable receipt with per-agent timeline swimlanes, <code>git log --graph</code>, parsed <code>node:test</code> counts, QR code, and Archil cost estimate.</p>
+        <p>Every job writes an offline-readable receipt with deterministic <code>PATCH_NOTES.md</code>, per-claim <code>Receipts</code> verification badges, operator <code>elves say</code> highlights, per-agent timeline swimlanes, <code>git log --graph</code>, parsed <code>node:test</code> counts, QR code, and Archil cost estimate.</p>
       </div>
       <a class="btn primary" href="sample-report.html">Open sample-report.html</a>
     </div>
@@ -1176,7 +1178,15 @@
   <div class="wrap">
     <p class="kicker">Quickstart</p>
     <h2 id="qs-title">Clone to live app in four commands</h2>
-    <p class="intro">Requires Python 3.12 or 3.13, <code>uv</code>, an Archil account (<code>ARCHIL_API_KEY</code> in <code>.env</code>), and Claude Code (<code>claude.ai</code> login) or Codex CLI (ChatGPT login) for real LLM runs.</p>
+    <p class="intro">Inspect the CLI in one command via <code>uvx</code> with zero setup, or clone for offline tests and live Archil runs (requires Python 3.12 or 3.13, <code>uv</code>, <code>ARCHIL_API_KEY</code> in <code>.env</code>, and Claude Code / Codex CLI login for real LLM runs).</p>
+
+    <article class="qs-card" style="margin-bottom: 16px;">
+      <h3><span class="step-idx">00</span> Zero-clone CLI preview (no keys required)</h3>
+      <p>Try the CLI right away via <code>uvx</code> without cloning or configuring <code>.env</code> (add <code>--env-file /path/to/.env</code> when targeting a workshop disk from outside a repo).</p>
+      <div class="code-block">
+        <pre data-copy>uvx --from git+https://github.com/ph56jk/elves elves --help</pre>
+      </div>
+    </article>
 
     <div class="qs-grid">
       <article class="qs-card">
@@ -1188,10 +1198,10 @@
       </article>
 
       <article class="qs-card">
-        <h3><span class="step-idx">02</span> Verify brain isolation</h3>
-        <p>Check CLI auth, stripped environments, and isolation offline (drop <code>--offline</code> for live Archil probe).</p>
+        <h3><span class="step-idx">02</span> Verify offline suite &amp; brain isolation</h3>
+        <p>Run CLI auth/isolation checks plus the offline test suite (no Archil or Claude calls; drop <code>--offline</code> after <code>.env</code> setup for a live probe).</p>
         <div class="code-block">
-          <pre data-copy>uv run elves doctor --offline</pre>
+          <pre data-copy>uv run elves doctor --offline &amp;&amp; uv run pytest -q</pre>
         </div>
       </article>
 
@@ -1230,6 +1240,8 @@
           <li><a href="CLI.md" data-gh>CLI.md</a></li>
           <li><a href="SECURITY.md" data-gh>SECURITY.md</a></li>
           <li><a href="RESULTS.md" data-gh>RESULTS.md</a></li>
+          <li><a href="FAQ.md" data-gh>FAQ.md</a></li>
+          <li><a href="../SUBMISSION.md" data-gh>SUBMISSION.md</a></li>
           <li><a href="brand.md" data-gh>brand.md</a></li>
           <li><a href="sample-report.html">sample-report.html</a></li>
           <li><a href="../LICENSE" data-gh>MIT License</a></li>
