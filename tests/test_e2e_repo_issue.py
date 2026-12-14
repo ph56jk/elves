@@ -322,6 +322,8 @@ def test_repo_clone_failure_with_credentials_stays_redacted(monkeypatch):
     h = E2EHarness(monkeypatch)
     h.run(repo_url=f"https://bob:{token}@github.com/octo/gone.git")
     summary = h.assert_clean_exit("failed")
+    assert summary["error"].startswith("OrchestratorError: clone --repo (a URL with credentials is cloned with its "
+                                       "full history, within 300 s) failed (exit 128)")  # no shallow try
     assert "https://[REDACTED]@github.com/octo/gone.git" in summary["error"]
     assert token not in summary["error"] and token not in h.console_text()
     assert [k for k, v in h.world.disk.store.items() if token.encode() in bytes(v)] == []

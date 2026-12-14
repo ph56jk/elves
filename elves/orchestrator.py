@@ -1189,7 +1189,9 @@ def _clone_and_inspect_repo(
             sandbox,
             f"git clone -q --bare -- {shlex.quote(repo_url)} {shlex.quote(repo)}",
             timeout=300,
-            what="clone --repo",
+            what="clone --repo" if redact_url_userinfo(repo_url) == repo_url else (
+                "clone --repo (a URL with credentials is cloned with its full history, within 300 s)"
+            ),
             rerun_safe=False,
         )
         shallow = False
