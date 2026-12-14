@@ -78,13 +78,16 @@ def create_elf_sandbox(
     )
 
 
+# A token prefix starts where no letter or digit precedes it. Not ``\b``: "_" is a word character, so ``\bghp_`` missed
+# "GITHUB_TOKEN_ghp_..." and "?token_ghp_..." and left them in clear in chat, tool logs and the report.
+_TOKEN_START = r"(?<![A-Za-z0-9])"
 _SECRET_PATTERNS = [
     re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}"),
-    re.compile(r"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_\-]{20,}"),
-    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]{8,}"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{8,}"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{16,}"),
-    re.compile(r"(?:\bbot|\b)\d{6,15}:[A-Za-z0-9_-]{25,}"),
+    re.compile(_TOKEN_START + r"sk-(?:proj-|svcacct-)?[A-Za-z0-9_\-]{20,}"),
+    re.compile(r"(?i)" + _TOKEN_START + r"bearer\s+[A-Za-z0-9._\-]{8,}"),
+    re.compile(_TOKEN_START + r"gh[pousr]_[A-Za-z0-9]{8,}"),
+    re.compile(_TOKEN_START + r"github_pat_[A-Za-z0-9_]{16,}"),
+    re.compile(_TOKEN_START + r"(?:bot)?\d{6,15}:[A-Za-z0-9_-]{25,}"),
 ]
 
 
@@ -93,7 +96,7 @@ def redact_url_userinfo(text: str) -> str:
     return re.sub(r"(https?://)[^/@\s]+@", r"\1[REDACTED]@", text)
 
 
-_KEY_SECRET_RE = re.compile(r"\bkey-[A-Za-z0-9_\-]{8,}")
+_KEY_SECRET_RE = re.compile(_TOKEN_START + r"key-[A-Za-z0-9_\-]{8,}")
 # ``make_job_id`` starts with ``YYYYMMDD-HHMMZ-`` and appends a hyphenated task slug. A key-looking slug component
 # inside such a public identifier is prose, not a credential; anywhere else the same characters remain secret-shaped.
 _GENERATED_JOB_ID_RE = re.compile(r"[0-9]{8}-[0-9]{4}Z-[A-Za-z0-9._-]{1,185}\Z")

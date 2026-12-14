@@ -283,3 +283,26 @@ def test_safe_delete_expose_port_and_cleanup_ordering(monkeypatch: pytest.Monkey
     d2, f2 = archil_client.cleanup_sandboxes(c2, job_id="job-1")  # type: ignore[arg-type]
     assert del_order[0] == "sb-e2"
     assert sorted(d2) == ["sb-e2", "sb-s2"] and f2 == []
+
+
+def test_redact_secrets_catches_a_token_joined_to_a_word_by_an_underscore() -> None:
+    """`\\b` before a prefix fails after "_" (a word character), so these came back in clear (phase8, cycle 6)."""
+    ghp = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    joined = [
+        f"x_{ghp}",
+        f"GITHUB_TOKEN_{ghp}",
+        f"https://example.test/hook?token_{ghp}",
+        "MY_KEY_sk-proj-abcdefghijklmnopqrstuvwxyz123456",
+        "ARCHIL_key-archil-secret-value-999",
+        "auth_Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+        "id_github_pat_11AAAAA0A0123456789abcdef",
+        "BOT_TOKEN_123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
+    ]
+    for text in joined:
+        out = archil_client.redact_secrets(text)
+        assert "[REDACTED]" in out, text
+        assert not any(part in out for part in (ghp, "abcdefghijklmnopqrstuvwxyz123456", "archil-secret", "eyJhbGci",
+                                                "11AAAAA0A", "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw")), out
+    # a prefix inside a longer word is still prose, and a key-shaped slug inside a generated job id stays readable
+    ordinary = "task-1234567890abcdefghijklmnop monkey-business-plan-2026 xghp_1234567890abcdefgh 20261210-1340Z-turkey-dinner"
+    assert archil_client.redact_secrets(ordinary) == ordinary
