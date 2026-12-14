@@ -1351,10 +1351,10 @@
     <p class="intro">Inspect the CLI in one command via <code>uvx</code> with zero setup, or clone for offline tests and live Archil runs (requires Python 3.12 or 3.13, <code>uv</code>, <code>ARCHIL_API_KEY</code> in <code>.env</code>, and Claude Code / Codex CLI login for real LLM runs).</p>
 
     <article class="qs-card" style="margin-bottom: 16px;">
-      <h3><span class="step-idx">00</span> Zero-clone CLI preview (no keys required)</h3>
-      <p>Try the CLI right away via <code>uvx</code> without cloning or configuring <code>.env</code> (add <code>--env-file /path/to/.env</code> when targeting a workshop disk from outside a repo).</p>
+      <h3><span class="step-idx">00</span> Zero-clone demo replay (no keys required)</h3>
+      <p>Replay a recorded real run right away via <code>uvx</code>: no clone, <code>.env</code>, Archil key, sandbox, or LLM call needed.</p>
       <div class="code-block">
-        <pre data-copy>uvx --from git+https://github.com/ph56jk/elves elves --help</pre>
+        <pre data-copy>uvx --from git+https://github.com/ph56jk/elves elves demo</pre>
       </div>
     </article>
 
@@ -1371,10 +1371,10 @@ uv run elves init</pre>
 
       <article class="qs-card">
         <h3><span class="step-idx">02</span> Verify offline suite &amp; brain isolation</h3>
-        <p>Run CLI auth/isolation checks plus the offline test suite (no Archil or Claude calls; drop <code>--offline</code> after <code>.env</code> setup for a live probe).</p>
+        <p>Run the offline test suite first (no Archil or Claude calls), then CLI auth/isolation checks (drop <code>--offline</code> after <code>.env</code> setup for a live probe).</p>
         <div class="code-block">
-          <pre data-copy>uv run elves doctor --offline
-uv run pytest -q</pre>
+          <pre data-copy>uv run pytest -q
+uv run elves doctor --offline</pre>
         </div>
       </article>
 
