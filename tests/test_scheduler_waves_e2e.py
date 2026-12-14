@@ -3,7 +3,8 @@
 Random DAG plans run end to end on fake sandboxes with brains that fail at random (offline: no Archil, no
 Claude). Each run is checked against what the fake brains actually did, read back from the prompts:
 
-- dependencies: a task's brain starts only after every dependency succeeded *and was merged* into main;
+- dependencies (hard waves, ``soft_cross_elf=False``; the soft_cross_elf tests below cover same-wave handoffs):
+  a task's brain starts only after every dependency succeeded *and was merged* into main;
 - failover: a retry never reuses the brain kind that failed, when the team has another kind;
 - no lost work: preparing a reused sandbox never deletes a completed branch, and a run is ``done`` exactly
   when every task succeeded (else it fails and names the task);
@@ -431,7 +432,7 @@ def test_soft_cross_elf_upstream_retry_merges_before_downstream_in_topological_o
         TaskSpec(id="store", agent="elf-1", title="title store", instructions="store", owns=["store.js"], provides="s"),
         TaskSpec(id="api", agent="elf-2", title="title api", instructions="api", owns=["api.js"], depends_on=["store"]),
     ]
-    result, _client, _attempts, batches = run_plan(
+    result, client, attempts, batches = run_plan(
         monkeypatch,
         tasks,
         2,
@@ -440,5 +441,42 @@ def test_soft_cross_elf_upstream_retry_merges_before_downstream_in_topological_o
         soft_cross_elf=True,
     )
     assert result.status == "done", result.error
-    assert [[r["task"] for r in batch] for batch in batches] == [["store", "api"], ["store"]]
-    assert result.merged_branches == ["elf-1/store-r2", "elf-2/api"]
+    # api finished beside store's failed attempt 1 (it merges origin/elf-1/store once READY arrives), so its branch
+    # may hold that attempt: it runs again on top of store's retry, and only the re-run is merged (depth judge,
+    # cycle 6: a real-git replay put the failed attempt's commit into main through elf-2/api).
+    assert [[r["task"] for r in batch] for batch in batches] == [["store", "api"], ["store", "api"]]
+    assert [r["branch"] for r in attempts] == ["elf-1/store", "elf-2/api", "elf-1/store-r2", "elf-2/api-r2"]
+    assert result.merged_branches == ["elf-1/store-r2", "elf-2/api-r2"]
+    assert not any("elf-2/api" in command.split() and "merge" in command for command in client.created[0].commands)
+
+
+def test_soft_cross_elf_rerun_of_a_stale_dependent_keeps_its_own_retry(monkeypatch):
+    """A dependent put back because its upstream failed is not charged for that attempt: when its re-run then fails
+    on its own, it still gets the retry every task has, and each attempt gets a fresh branch."""
+    tasks = [
+        TaskSpec(id="store", agent="elf-1", title="title store", instructions="store", owns=["store.js"], provides="s"),
+        TaskSpec(id="api", agent="elf-2", title="title api", instructions="api", owns=["api.js"], depends_on=["store"]),
+    ]
+    fails = {("store", 1), ("api", 2)}
+    result, _client, attempts, batches = run_plan(
+        monkeypatch, tasks, 2, ["claude"], lambda task_id, attempt, brain: (task_id, attempt) not in fails, soft_cross_elf=True
+    )
+    assert result.status == "done", result.error
+    assert [[r["task"] for r in batch] for batch in batches] == [["store", "api"], ["store", "api"], ["api"]]
+    assert [r["branch"] for r in attempts if r["task"] == "api"] == ["elf-2/api", "elf-2/api-r2", "elf-2/api-r3"]
+    assert result.merged_branches == ["elf-1/store-r2", "elf-2/api-r3"]
+
+
+def test_soft_cross_elf_reruns_the_whole_chain_built_on_a_failed_attempt(monkeypatch):
+    """ui merged api, which merged store's failed attempt: both are stale, not only the direct dependent."""
+    tasks = [
+        TaskSpec(id="store", agent="elf-1", title="title store", instructions="store", owns=["store.js"], provides="s"),
+        TaskSpec(id="api", agent="elf-2", title="title api", instructions="api", owns=["api.js"], depends_on=["store"]),
+        TaskSpec(id="ui", agent="elf-3", title="title ui", instructions="ui", owns=["ui.js"], depends_on=["api"]),
+    ]
+    result, _client, _attempts, batches = run_plan(
+        monkeypatch, tasks, 3, ["claude"], lambda task_id, attempt, brain: (task_id, attempt) != ("store", 1), soft_cross_elf=True
+    )
+    assert result.status == "done", result.error
+    assert [[r["task"] for r in batch] for batch in batches] == [["store", "api", "ui"], ["store", "api", "ui"]]
+    assert result.merged_branches == ["elf-1/store-r2", "elf-2/api-r2", "elf-3/ui-r2"]

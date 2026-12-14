@@ -395,3 +395,30 @@ def test_sort_topologically_moves_retried_upstream_before_downstream_while_keepi
     ]
     assert sort_topologically(tasks, ["api", "ui", "store"], lambda t: t) == ["store", "api", "ui"]
     assert sort_topologically(tasks, ["store", "ui", "api"], lambda t: t) == ["store", "ui", "api"]
+
+
+def test_requeue_puts_a_running_task_back_without_charging_its_retry_or_its_brain():
+    """Soft handoffs: a dependent that finished beside its upstream's failed attempt runs again (see the wave loop)."""
+    tasks = [
+        TaskSpec(id="store", agent="elf-1", title="store", instructions="s"),
+        TaskSpec(id="api", agent="elf-2", title="api", instructions="a", depends_on=["store"]),
+        TaskSpec(id="ui", agent="elf-3", title="ui", instructions="u"),
+    ]
+    queue = TaskQueue(tasks, soft_cross_elf=True)
+    queue.mark_running("store", agent="elf-1")
+    queue.mark_running("api", agent="elf-2", brain_kind="codex")
+    with pytest.raises(ValueError, match="'ui' is pending, not running"):
+        queue.requeue("ui", "no")
+    queue.requeue("api", "store's attempt in the same wave failed")
+    assert queue.pending == ["api", "ui"] and "api" not in queue.running  # back at its plan position
+    assert queue.failure_reasons["api"] == ["store's attempt in the same wave failed"]
+    assert queue.excluded_brains("api") == set() and queue.attempts["api"] == 1 and queue.reruns["api"] == 1
+    assert queue.mark_failed("store", "rate limited", retryable=True) is True
+    queue.mark_running("store", agent="elf-1")
+    queue.mark_running("api", agent="elf-2", brain_kind="codex")
+    assert queue.running["api"].branch == "elf-2/api-r2" and "elf-2/api" in queue.branch_owners
+    # The re-run is attempt 2, but only one attempt counted: a failure now is retried, the next one is final.
+    assert queue.mark_failed("api", "exit code 1", retryable=True, max_attempts=2) is True
+    queue.mark_running("api", agent="elf-2")
+    assert queue.mark_failed("api", "exit code 1", retryable=True, max_attempts=2) is False
+    assert queue.failed["api"] == "exit code 1"

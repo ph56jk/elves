@@ -246,6 +246,8 @@ class TaskQueue:
         self.blocked: dict[str, str] = {}
         self._position = {task_id: index for index, task_id in enumerate(self._order)}
         self.attempts: dict[str, int] = {task.id: 0 for task in tasks}
+        # Attempts that were put back by requeue (not failures): they do not count against max_attempts.
+        self.reruns: dict[str, int] = {task.id: 0 for task in tasks}
         self.assigned: dict[str, TaskAssignment] = {}
         self.failure_reasons: dict[str, list[str]] = {task.id: [] for task in tasks}
         # Every branch name handed to an attempt (-> task id), and the branch of each completed task.
@@ -403,7 +405,7 @@ class TaskQueue:
         reason = str(reason)
         self.failure_reasons[task_id].append(reason)
 
-        if retryable and self.attempts[task_id] < max_attempts:
+        if retryable and self.attempts[task_id] - self.reruns[task_id] < max_attempts:
             assignment.excluded_brains.add(assignment.brain_kind)
             insert_at = sum(1 for pending_id in self.pending if self._position[pending_id] < self._position[task_id])
             self.pending.insert(insert_at, task_id)
@@ -412,6 +414,23 @@ class TaskQueue:
         self.failed[task_id] = reason
         self._block_downstream(task_id)
         return False
+
+    def requeue(self, task_id: str, reason: str) -> None:
+        """Put a running task back in ``pending`` without charging the attempt against its retries.
+
+        Soft handoffs: a dependent that finished in the same wave as an upstream attempt that failed may hold that
+        attempt's commits (it merges the teammate's branch once READY arrives) or code against them, so it runs
+        again, on a fresh branch, after the upstream's retry. Its brain is not excluded; ``reason`` is what its next
+        attempt is told.
+        """
+        self._require_task(task_id)
+        if task_id not in self.running:
+            raise ValueError(f"task {task_id!r} is {self._state(task_id)}, not running")
+        del self.running[task_id]
+        self.reruns[task_id] += 1
+        self.failure_reasons[task_id].append(str(reason))
+        insert_at = sum(1 for pending_id in self.pending if self._position[pending_id] < self._position[task_id])
+        self.pending.insert(insert_at, task_id)
 
     def _block_downstream(self, failed_task_id: str) -> None:
         """Move every transitive downstream dependent of a failed task to ``blocked``."""
@@ -427,8 +446,8 @@ class TaskQueue:
                 self.pending.remove(task_id)
                 self.blocked[task_id] = reason
             elif task_id in self.running:
-                # A well-behaved scheduler cannot reach this state, but blocking is still safer
-                # than pretending that a task downstream of a permanent failure can finish the DAG.
+                # Soft mode reaches this: a same-wave dependent is still running when its upstream fails for good.
+                # Blocking it is safer than pretending a task downstream of a permanent failure can finish the DAG.
                 del self.running[task_id]
                 self.blocked[task_id] = reason
             stack.extend(self._dependents[task_id])

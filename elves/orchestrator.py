@@ -1989,6 +1989,7 @@ def _execute_task_waves(
         )
         wave_completed: list[tuple[str, str, str]] = []
         final_failures: list[str] = []
+        outcomes: list[tuple[dict[str, Any], str | None]] = []
         for item in assignments:
             task_spec = item["task"]
             slot = item["slot"]
@@ -2013,6 +2014,31 @@ def _execute_task_waves(
                 branch=branch,
                 failure=failure_reason,
             )
+            outcomes.append((item, failure_reason))
+
+        # Soft handoffs: a dependent runs beside its upstream and merges the upstream's branch once READY arrives,
+        # so when the upstream's attempt fails, a dependent that finished may hold that attempt's commits or code
+        # against them. It runs again after the upstream's retry instead of being merged (transitively: a task
+        # built on such a dependent is stale too). A wave lists tasks in topological order, so an upstream's final
+        # failure has already blocked its running dependents when the loop below reaches them.
+        failed_now = {item["task"].id for item, reason in outcomes if reason is not None}
+        stale: dict[str, str] = {}  # task id -> the same-wave upstream whose failed attempt it may hold
+        grew = True
+        while grew:
+            grew = False
+            for item, reason in outcomes:
+                task_id = item["task"].id
+                if reason is None and task_id not in stale:
+                    upstream = next((dep for dep in item["task"].depends_on if dep in failed_now or dep in stale), None)
+                    if upstream is not None:
+                        stale[task_id] = stale.get(upstream, upstream)
+                        grew = True
+
+        for item, failure_reason in outcomes:
+            task_spec = item["task"]
+            slot = item["slot"]
+            branch = item["branch"]
+            brain_kind = item["brain"]
             if task_spec.id not in queue.running:
                 if task_spec.id in queue.blocked:
                     _update_board(
@@ -2025,6 +2051,31 @@ def _execute_task_waves(
                         title=task_spec.title,
                         brain=brain_kind,
                     )
+                continue
+
+            if failure_reason is None and task_spec.id in stale:
+                upstream = stale[task_spec.id]
+                queue.requeue(
+                    task_spec.id,
+                    f"{upstream}'s attempt in the same wave failed, so this attempt may hold or code against its work",
+                )
+                post_chat(
+                    run.disk,
+                    run.job_id,
+                    "santa",
+                    f"@{slot} {task_spec.id} finished beside {upstream}'s failed attempt, so I am not merging it: "
+                    f"it runs again on top of {upstream}'s retry.",
+                )
+                _update_board(
+                    run.disk,
+                    run.job_id,
+                    slot,
+                    "queued",
+                    f"re-running {task_spec.id} after {upstream}'s retry",
+                    task_id=task_spec.id,
+                    title=task_spec.title,
+                    brain=brain_kind,
+                )
                 continue
 
             if failure_reason is None:
