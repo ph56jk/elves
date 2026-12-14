@@ -18,6 +18,18 @@ In the CLI process, exported environment variables override `.env`. Brain proces
 
 Prints `elves <version>` and exits.
 
+## `elves demo [SNAPSHOT]`
+
+Start here when you have no Archil key yet: replays a recorded real run on your laptop with no sandbox and no LLM call. `SNAPSHOT` is a file written by `elves export` (default: the recorded live run bundled with Elves in `elves/demo_data/`, when this copy ships one). The demo serves the snapshot through a read-only, in-memory stand-in for the Archil disk and runs the same read paths as a finished job: the shared-disk layout (`elves disk`), the chronological dashboard replay (`elves watch --replay`), claim receipts (`elves receipts`), the HTML report (`elves report`, written locally instead of uploaded) and, with `--pull`, the hardened git-bundle import (`elves pull`). Nothing is executed and every number shown is read from the recorded objects; app, dashboard and share links inside a recording have expired.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `SNAPSHOT` | bundled recording | A job snapshot file from `elves export` (gzip-compressed JSON, validated and size-capped before use). |
+| `--speed MULTIPLIER` | auto | Replay speed multiplier (default: play the whole recorded run in about 30 seconds). |
+| `--no-replay` | off | Skip the animated replay; print the final dashboard frame. |
+| `--report PATH` | `elves-demo-report.html` | Where to write the HTML report. |
+| `--no-open` | off | Do not open the report in a browser (it is never opened when stdin is not a terminal). |
+| `--pull DIR` | none | Also import the code the elves wrote from the recorded git bundle into `DIR` (nothing runs). |
 ## `elves init`
 
 Creates the shared `elves-workshop` disk and writes its id to the `ELVES_DISK_ID=` line of the `.env` file. If `ELVES_DISK_ID` is already set, it only verifies that the disk can be opened.
@@ -148,6 +160,15 @@ Imports the finished repository from the shared disk git bundle (`jobs/<job>/exp
 | `DEST` | `./<job>` | Local destination directory (must not already contain files). If `result/PATCH_NOTES.md` exists on the disk and is not already in the repo, `elves pull` writes it to `DEST/PATCH_NOTES.md` and prints its path. |
 | `--env-file PATH` | `.env` | The `.env` file. |
 
+## `elves export JOB [OUT]`
+
+Saves a finished job from the shared workshop disk to one gzip-compressed JSON snapshot that `elves demo` can replay anywhere without a key. It only reads the disk (`disk.list_objects` and `disk.get_object`): every object under `jobs/<job>/` is copied except the bare `repo.git/` internals (`export/repo.bundle` keeps the same history). Text objects pass through the same secret redaction as logs and reports; binaries such as the git bundle are copied verbatim. Each object is capped at 64 MiB and the file is written atomically.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `OUT` | `./<job>.snapshot.json.gz` | Snapshot file to write. |
+| `--note TEXT` | none | A short note stored in the snapshot and shown by `elves demo`. |
+| `--env-file PATH` | `.env` | The `.env` file. |
 ## `elves doctor`
 
 Verifies brain isolation, auth safety, and sandbox bridge readiness (`claude`, `codex`, disabled CLIs). Exits with status 1 if any checked brain fails verification.

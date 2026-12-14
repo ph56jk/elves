@@ -90,6 +90,59 @@ def _checked_settings(env_file: Path) -> Settings:
 
 
 @app.command()
+def demo(
+    snapshot: Optional[Path] = typer.Argument(
+        None, help="A job snapshot from `elves export` (default: the recorded live run bundled with Elves)."
+    ),
+    speed: Optional[float] = typer.Option(
+        None, "--speed", help="Replay speed multiplier (default: play the whole run in about 30 seconds)."
+    ),
+    no_replay: bool = typer.Option(False, "--no-replay", help="Skip the animated replay; print the final dashboard frame."),
+    report_path: Path = typer.Option(Path("elves-demo-report.html"), "--report", help="Where to write the HTML report."),
+    no_open: bool = typer.Option(False, "--no-open", help="Do not open the report in a browser."),
+    pull_dest: Optional[Path] = typer.Option(
+        None, "--pull", help="Also import the code the elves wrote from the recorded git bundle into this folder."
+    ),
+) -> None:
+    """Start here: replay a recorded real run offline. No Archil key, no sandboxes, no LLM calls."""
+    from .demo import run_demo
+    from .snapshot import SnapshotError, bundled_snapshots, load_snapshot
+
+    if speed is not None and (not math.isfinite(speed) or speed <= 0):
+        _fail("--speed must be a positive number.", soft_wrap=True)
+        return
+    if snapshot is None:
+        bundled = bundled_snapshots()
+        if not bundled:
+            _fail(
+                "No recorded run is bundled with this copy of Elves. Export one from your workshop disk with "
+                "`elves export JOB` (needs ARCHIL_API_KEY) and pass the file: `elves demo FILE`.",
+                soft_wrap=True,
+            )
+            return
+        snapshot = bundled[0]
+        source_label = f"bundled recording {snapshot.name}"
+    else:
+        source_label = str(snapshot)
+    try:
+        recorded = load_snapshot(snapshot)
+        run_demo(
+            recorded,
+            console=console,
+            source_label=source_label,
+            speed=speed,
+            replay=not no_replay,
+            report_path=report_path,
+            open_browser=not no_open and _interactive(),
+            pull_dest=pull_dest,
+        )
+    except SnapshotError as exc:
+        _fail(str(exc), soft_wrap=True)
+    except Exception as exc:
+        _fail_friendly(exc, "Could not play the demo")
+
+
+@app.command()
 def init(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file.")) -> None:
     """Create the shared "elves-workshop" disk, reuse an existing one, or verify ELVES_DISK_ID."""
     from . import preflight
@@ -645,3 +698,39 @@ def disk(
 
 
 app.command(name="hands")(hands_command)
+
+
+@app.command(name="export")
+def export_job(
+    job: str = typer.Argument(..., help="Job id (see `elves jobs`)."),
+    out: Optional[Path] = typer.Argument(None, help="Snapshot file to write (default: ./<job>.snapshot.json.gz)."),
+    note: str = typer.Option("", "--note", help="A short note stored in the snapshot and shown by `elves demo`."),
+    env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
+) -> None:
+    """Save a finished job from the workshop disk to one file for `elves demo` (reads the disk only)."""
+    from .archil_client import open_workshop_disk
+    from .snapshot import SnapshotError, default_snapshot_name, export_job_snapshot, write_snapshot
+
+    try:
+        settings = _checked_settings(env_file)
+        target = out if out is not None else Path(default_snapshot_name(job))
+        recorded = export_job_snapshot(
+            open_workshop_disk(settings), job, source={"region": settings.archil_region}, note=note
+        )
+        size = write_snapshot(recorded, target)
+    except (ConfigError, SnapshotError) as exc:
+        _fail_friendly(exc)
+        return
+    except Exception as exc:
+        _fail_friendly(exc, "Could not export the job")
+        return
+    skipped = sum(recorded.skipped.values())
+    console.print(
+        safe_text(
+            f"Exported {job}: {len(recorded.objects)} object(s), {recorded.total_bytes} bytes -> {target} ({size} bytes"
+            f" compressed{f'; left out {skipped} repo.git object(s), the git bundle keeps the history' if skipped else ''}).",
+            style="bold green",
+        ),
+        soft_wrap=True,
+    )
+    console.print(safe_text(f"Replay it anywhere, no key needed: elves demo {target}", style="dim"), soft_wrap=True)

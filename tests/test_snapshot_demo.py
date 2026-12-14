@@ -1,0 +1,376 @@
+"""`elves export` and `elves demo`: a finished job saved to one file and replayed offline (no Archil, no LLM).
+
+The recorded job comes from the offline E2E harness (``tests/fakes.py``): the real orchestrator, bridge, planner, heal
+and QA code ran against a fake Archil account, so the snapshot has exactly the objects a real run leaves behind.
+"""
+
+from __future__ import annotations
+
+import base64
+import gzip
+import io
+import json
+import subprocess
+
+import pytest
+from rich.console import Console
+from typer.testing import CliRunner
+
+import elves.archil_client as archil_client
+import elves.cli as cli
+import elves.snapshot as snapshot_mod
+from elves.cli import app
+from elves.config import Settings
+from elves.demo import auto_speed, compact_disk_tree, run_demo
+from elves.pull import bundle_key
+from elves.report import collect_report_data
+from elves.watch import load_replay_data, replay_time_bounds
+from elves.snapshot import (
+    SNAPSHOT_FORMAT,
+    SNAPSHOT_VERSION,
+    JobSnapshot,
+    SnapshotDisk,
+    SnapshotError,
+    SnapshotReadOnlyError,
+    dump_snapshot,
+    export_job_snapshot,
+    load_snapshot,
+    parse_snapshot,
+    write_snapshot,
+)
+from fakes import E2EHarness, MemDisk
+
+runner = CliRunner()
+
+
+@pytest.fixture
+def story(monkeypatch):
+    """One full offline run of the scripted three-elf wish-list story (fork spawn)."""
+    h = E2EHarness(monkeypatch)
+    h.run()
+    h.assert_clean_exit("done")
+    return h
+
+
+def _console() -> Console:
+    return Console(file=io.StringIO(), width=140, color_system=None, force_terminal=False, record=True)
+
+
+def _gz(payload: object) -> bytes:
+    return gzip.compress(json.dumps(payload).encode("utf-8"))
+
+
+def _payload(**overrides: object) -> dict:
+    payload = {
+        "format": SNAPSHOT_FORMAT,
+        "version": SNAPSHOT_VERSION,
+        "job_id": "20261210-1611Z-demo",
+        "objects": {"task.md": base64.b64encode(b"# Task\n\nhi\n").decode()},
+    }
+    payload.update(overrides)
+    return payload
+
+
+# ------------------------------------------------------------------------------------------------ export + format
+def test_export_of_a_finished_run_round_trips_byte_for_byte(story):
+    recorded = export_job_snapshot(story.world.disk, story.job_id, exported_at="2026-12-14T00:00:00Z")
+    prefix = f"jobs/{story.job_id}/"
+    on_disk = {k[len(prefix):]: v for k, v in story.world.disk.store.items() if k.startswith(prefix)}
+    kept = {rel: data for rel, data in on_disk.items() if not rel.startswith("repo.git/")}
+    assert {"task.md", "plan.json", "meta.json", "result/summary.json", "result/report.html"} <= set(recorded.objects)
+    assert "export/repo.bundle" in recorded.objects
+    assert set(recorded.objects) == set(kept)
+    assert any(rel.startswith("chat/") for rel in recorded.objects) and any(rel.startswith("logs/") for rel in recorded.objects)
+
+    blob = dump_snapshot(recorded)
+    assert blob == dump_snapshot(recorded), "the file must be deterministic (sorted keys, no gzip timestamp)"
+    again = parse_snapshot(blob)
+    assert again.job_id == story.job_id and again.exported_at == "2026-12-14T00:00:00Z"
+    assert again.objects == recorded.objects
+
+
+def test_export_skips_the_bare_repo_and_redacts_text_but_copies_binaries_verbatim():
+    disk = MemDisk()
+    job = "20261210-1611Z-demo"
+    secret = "sk-ant-api03-abcdefghijklmnop"
+    disk.put_object(f"jobs/{job}/task.md", "# Task\n\nbuild it\n")
+    disk.put_object(f"jobs/{job}/chat/1-elf-1.json", json.dumps({"ts_ms": 1, "agent": "elf-1", "message": f"key {secret}"}))
+    disk.put_object(f"jobs/{job}/repo.git/objects/ab/cdef", b"\x00git")
+    disk.put_object(f"jobs/{job}/export/repo.bundle", b"\x00\xffbinary " + secret.encode())
+    disk.put_object(f"jobs/{job}/board/", b"")  # a directory marker is not an object of the job
+    disk.put_object("jobs/other-job/task.md", "# Task\n\nnot this one\n")
+
+    recorded = export_job_snapshot(disk, job)
+    assert set(recorded.objects) == {"task.md", "chat/1-elf-1.json", "export/repo.bundle"}
+    assert recorded.skipped == {"repo.git/": 1}
+    assert secret not in recorded.objects["chat/1-elf-1.json"].decode()
+    assert "[REDACTED]" in recorded.objects["chat/1-elf-1.json"].decode()
+    assert recorded.objects["export/repo.bundle"] == b"\x00\xffbinary " + secret.encode()
+
+
+def test_export_refuses_an_unknown_job_and_an_unsafe_job_id():
+    with pytest.raises(FileNotFoundError, match="No objects found"):
+        export_job_snapshot(MemDisk(), "20261210-1611Z-missing")
+    with pytest.raises(ValueError, match="Invalid job id"):
+        export_job_snapshot(MemDisk(), "../jobs")
+
+
+def test_write_snapshot_is_atomic_and_load_reads_it_back(tmp_path):
+    recorded = JobSnapshot(job_id="20261210-1611Z-demo", objects={"task.md": b"# Task\n\nhi\n"}, note="from a test")
+    target = tmp_path / "nested" / "demo.snapshot.json.gz"
+    size = write_snapshot(recorded, target)
+    assert size == target.stat().st_size
+    assert [p.name for p in target.parent.iterdir()] == ["demo.snapshot.json.gz"], "no temp file may be left behind"
+    loaded = load_snapshot(target)
+    assert loaded.objects == recorded.objects and loaded.note == "from a test"
+
+
+@pytest.mark.parametrize(
+    ("blob", "message"),
+    [
+        (b"not gzip at all", "Not a gzip-compressed"),
+        (gzip.compress(b"{not json"), "not valid JSON"),
+        (_gz({"format": "something-else"}), "not an Elves job snapshot"),
+        (_gz(_payload(version=99)), "Unsupported snapshot version"),
+        (_gz(_payload(job_id="../../etc")), "Invalid job id"),
+        (_gz(_payload(objects={})), "holds no objects"),
+        (_gz(_payload(objects={"../../.ssh/id_rsa": "AA=="})), "not a safe relative key"),
+        (_gz(_payload(objects={"/abs/path": "AA=="})), "not a safe relative key"),
+        (_gz(_payload(objects={"a//b": "AA=="})), "not a safe relative key"),
+        (_gz(_payload(objects={"a/./b": "AA=="})), "not a safe relative key"),
+        (_gz(_payload(objects={"a\\b": "AA=="})), "not a safe relative key"),
+        (_gz(_payload(objects={"task.md": "***"})), "not valid base64"),
+        (_gz(_payload(objects={"task.md": 7})), "not base64 text"),
+    ],
+)
+def test_load_refuses_foreign_or_hostile_files(blob, message):
+    with pytest.raises(SnapshotError, match=message):
+        parse_snapshot(blob)
+
+
+def test_load_refuses_a_gzip_bomb_and_oversized_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(snapshot_mod, "MAX_SNAPSHOT_JSON_BYTES", 1024)
+    with pytest.raises(SnapshotError, match="inflates to more than 1024 bytes"):
+        parse_snapshot(gzip.compress(b" " * 10_000))
+    monkeypatch.setattr(snapshot_mod, "MAX_SNAPSHOT_FILE_BYTES", 10)
+    big = tmp_path / "big.snapshot.json.gz"
+    big.write_bytes(b"x" * 11)
+    with pytest.raises(SnapshotError, match="larger than 10 bytes"):
+        load_snapshot(big)
+    with pytest.raises(SnapshotError, match="does not exist"):
+        load_snapshot(tmp_path / "missing.snapshot.json.gz")
+
+
+# ------------------------------------------------------------------------------------------------ the read-only disk
+def test_snapshot_disk_serves_the_object_api_read_only():
+    disk = SnapshotDisk("20261210-1611Z-demo", {"task.md": b"t", "chat/1-elf-1.json": b"{}", "chat/2-elf-2.json": b"{}"})
+    prefix = "jobs/20261210-1611Z-demo/"
+    assert disk.get_object(prefix + "task.md") == b"t"
+    assert disk.head_object(prefix + "task.md").size == 1
+    assert disk.head_object(prefix + "nope") is None
+    with pytest.raises(FileNotFoundError):
+        disk.get_object(prefix + "nope")
+    top = disk.list_objects(prefix)
+    assert [o.key for o in top.objects] == [prefix + "task.md"] and top.common_prefixes == [prefix + "chat/"]
+    assert [o.key for o in disk.list_objects(prefix + "chat/", recursive=True).objects] == [
+        prefix + "chat/1-elf-1.json",
+        prefix + "chat/2-elf-2.json",
+    ]
+    assert disk.list_objects("jobs/").common_prefixes == [prefix]
+    for write in (
+        lambda: disk.put_object(prefix + "x", b"y"),
+        lambda: disk.append_object(prefix + "logs/a.jsonl", b"y"),
+        lambda: disk.delete_object(prefix + "task.md"),
+        lambda: disk.share(prefix + "result/report.html", expires_in=60),
+    ):
+        with pytest.raises(SnapshotReadOnlyError):
+            write()
+
+
+# ------------------------------------------------------------------------------------------------ the demo
+def test_demo_replays_the_recorded_run_and_shows_the_same_numbers_as_the_live_disk(story, tmp_path):
+    expected = collect_report_data(story.world.disk, story.job_id).receipts.summary_line()
+    recorded = parse_snapshot(dump_snapshot(export_job_snapshot(story.world.disk, story.job_id)))
+    console = _console()
+    frames: list[float] = []
+    opened: list[str] = []
+    report = tmp_path / "demo.html"
+
+    result = run_demo(
+        recorded,
+        console=console,
+        source_label="test recording",
+        report_path=report,
+        sleep_fn=frames.append,
+        opener=lambda url: opened.append(url) or True,
+    )
+
+    out = console.export_text()
+    assert "Offline replay of a recorded run. Nothing executes here" in out
+    assert "1/3 The shared Archil disk" in out and f"jobs/{story.job_id}/" in out
+    assert "2/3 Live dashboard, replayed" in out and frames, "the dashboard must be animated frame by frame"
+    assert f"Receipts: {expected}" in out
+    assert result.receipts_line == expected
+    start_ms, end_ms = replay_time_bounds(load_replay_data(recorded.disk(), story.job_id))
+    assert result.speed == auto_speed((end_ms - start_ms) / 1000.0)
+    html = report.read_text(encoding="utf-8")
+    assert story.job_id in html and "Rebuilt offline by <code>elves demo</code>" in html
+    assert opened == [report.resolve().as_uri()] and result.opened
+    assert "uv run elves run --mock" in out
+
+
+def test_demo_without_replay_prints_the_final_frame_and_no_browser(story, tmp_path):
+    recorded = export_job_snapshot(story.world.disk, story.job_id)
+    console = _console()
+    result = run_demo(
+        recorded,
+        console=console,
+        replay=False,
+        report_path=tmp_path / "r.html",
+        open_browser=False,
+        sleep_fn=lambda _s: pytest.fail("no animation without replay"),
+        opener=lambda _url: pytest.fail("no browser"),
+    )
+    out = console.export_text()
+    assert "2/3 Final dashboard frame" in out and "done" in out
+    assert result.speed is None and not result.opened
+    assert (tmp_path / "r.html").exists()
+
+
+def test_demo_can_import_the_recorded_code_without_running_it(tmp_path):
+    git = subprocess.run(["git", "--version"], capture_output=True, check=False)
+    if git.returncode != 0:
+        pytest.skip("git is not installed")
+    repo = tmp_path / "src"
+    repo.mkdir()
+    for args in (
+        ["init", "-q", "-b", "main", str(repo)],
+        ["-C", str(repo), "config", "user.name", "santa"],
+        ["-C", str(repo), "config", "user.email", "santa@elves.local"],
+    ):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+    (repo / "server.js").write_text("console.log('wish list');\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "feat: server"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "bundle", "create", str(tmp_path / "b"), "--all"], check=True, capture_output=True)
+
+    job = "20261210-1611Z-demo"
+    disk = MemDisk()
+    disk.put_object(f"jobs/{job}/task.md", "# Task\n\nwish list\n")
+    disk.put_object(f"jobs/{job}/meta.json", json.dumps({"job_id": job, "task": "wish list", "created_at": "2026-12-10T16:11:00Z", "status": "done", "mode": "claude"}))
+    disk.put_object(bundle_key(job), (tmp_path / "b").read_bytes())
+    console = _console()
+    result = run_demo(
+        export_job_snapshot(disk, job),
+        console=console,
+        replay=False,
+        report_path=None,
+        open_browser=False,
+        pull_dest=tmp_path / "code",
+    )
+    assert (tmp_path / "code" / "server.js").read_text(encoding="utf-8") == "console.log('wish list');\n"
+    assert result.pulled_to == (tmp_path / "code").resolve()
+    assert "zero agent code was executed" in console.export_text()
+
+
+def test_compact_tree_folds_long_folders_and_says_what_each_part_is_for():
+    job = "20261210-1611Z-demo"
+    objects = {"task.md": b"t", "meta.json": b"{}", "export/repo.bundle": b"b", "board/elf-1.json": b"{}"}
+    objects.update({f"chat/{i:04d}-elf-1.json": b"{}" for i in range(10)})
+    tree = compact_disk_tree(SnapshotDisk(job, objects), job)
+    lines = tree.splitlines()
+    assert lines[0] == f"jobs/{job}/ (14 objects, 26 B)"
+    assert "chat/ (10 objects, 20 B)  · one object per message (a single atomic put each)" in tree
+    assert tree.count("-elf-1.json") == 3 and "└── … 7 more" in tree  # 3 of the 10 chat files
+    assert "export/ (1 object, 1 B)  · git bundle with every branch the elves pushed" in tree
+    assert lines[-1].startswith("    ") and "repo.bundle" in lines[-1]
+    with pytest.raises(FileNotFoundError):
+        compact_disk_tree(SnapshotDisk(job, objects), "20261210-1611Z-other")
+
+
+def test_demo_falls_back_to_ascii_on_a_cp1252_console(story):
+    raw = io.BytesIO()
+    stream = io.TextIOWrapper(raw, encoding="cp1252", errors="strict", newline="\n")
+    console = Console(file=stream, width=120, color_system=None, force_terminal=False)
+    assert console.encoding == "cp1252"
+    run_demo(export_job_snapshot(story.world.disk, story.job_id), console=console, replay=False, report_path=None,
+             open_browser=False)
+    stream.flush()
+    out = raw.getvalue().decode("cp1252")
+    assert "|-- meta.json" in out and "`-- " in out and "├" not in out
+    assert "3/3 Receipts and report (elves receipts · elves report)" in out  # cp1252 has the middle dot
+
+
+def test_demo_prints_hostile_snapshot_text_literally():
+    job = "20261210-1611Z-demo"
+    meta = {
+        "job_id": job,
+        "task": "[red]boom[/red] \x1b]52;c;aGVsbG8=\x07 done",
+        "created_at": "2026-12-10T16:11:00Z",
+        "status": "done",
+        "mode": "claude",
+    }
+    recorded = JobSnapshot(
+        job_id=job,
+        objects={"task.md": b"# Task\n\nboom\n", "meta.json": json.dumps(meta).encode()},
+        note="[bold]note[/bold]\x1b[2J",
+        source={"region": "[blink]x[/blink]"},
+    )
+    console = _console()
+    run_demo(recorded, console=console, replay=False, report_path=None, open_browser=False)
+    out = console.export_text()
+    assert "[red]boom[/red]" in out and "[bold]note[/bold]" in out and "[blink]x[/blink]" in out
+    assert "\x1b" not in out and "\x07" not in out
+
+
+@pytest.mark.parametrize(("duration", "speed"), [(300.0, 10.0), (921.7, 30.7), (0.0, 1.0), (5.0, 1.0), (10**7, 600.0)])
+def test_auto_speed_fits_the_run_into_about_thirty_seconds(duration, speed):
+    assert auto_speed(duration) == speed
+
+
+# ------------------------------------------------------------------------------------------------ the CLI
+def test_cli_demo_plays_a_snapshot_file(story, tmp_path):
+    target = tmp_path / "run.snapshot.json.gz"
+    write_snapshot(export_job_snapshot(story.world.disk, story.job_id), target)
+    report = tmp_path / "out.html"
+    res = runner.invoke(app, ["demo", str(target), "--no-replay", "--no-open", "--report", str(report)])
+    assert res.exit_code == 0, res.output
+    assert "Receipts:" in res.output and report.exists()
+
+
+def test_cli_demo_explains_how_to_get_a_recording_when_none_is_bundled(monkeypatch):
+    monkeypatch.setattr(snapshot_mod, "bundled_snapshots", lambda: [])
+    res = runner.invoke(app, ["demo"])
+    assert res.exit_code == 1
+    assert "No recorded run is bundled" in res.output and "elves export JOB" in res.output
+
+
+def test_cli_demo_rejects_bad_input(tmp_path):
+    bad = tmp_path / "bad.snapshot.json.gz"
+    bad.write_bytes(b"nope")
+    res = runner.invoke(app, ["demo", str(bad), "--no-open"])
+    assert res.exit_code == 1 and "Not a gzip-compressed" in res.output
+    res = runner.invoke(app, ["demo", str(bad), "--speed", "0"])
+    assert res.exit_code == 1 and "--speed must be a positive number" in res.output
+
+
+def test_cli_export_writes_a_snapshot_that_demo_can_read(monkeypatch, tmp_path):
+    job = "20261210-1611Z-demo"
+    disk = MemDisk()
+    disk.put_object(f"jobs/{job}/task.md", "# Task\n\nwish list\n")
+    disk.put_object(f"jobs/{job}/repo.git/HEAD", "ref: refs/heads/main\n")
+    monkeypatch.setattr(cli, "_checked_settings", lambda env_file: Settings(archil_api_key="key-offline", elves_disk_id="dsk-1"))
+    monkeypatch.setattr(archil_client, "open_workshop_disk", lambda settings: disk)
+    target = tmp_path / "x.snapshot.json.gz"
+    res = runner.invoke(app, ["export", job, str(target), "--note", "Run #0"])
+    assert res.exit_code == 0, res.output
+    assert "Exported" in res.output and "left out 1 repo.git object(s)" in res.output
+    loaded = load_snapshot(target)
+    assert set(loaded.objects) == {"task.md"} and loaded.note == "Run #0"
+    assert loaded.source == {"region": "aws-us-east-1"}
+
+
+def test_cli_export_needs_the_archil_key(tmp_path, monkeypatch):
+    monkeypatch.delenv("ARCHIL_API_KEY", raising=False)
+    res = runner.invoke(app, ["export", "20261210-1611Z-demo", "--env-file", str(tmp_path / "missing.env")])
+    assert res.exit_code == 1 and "ARCHIL_API_KEY" in res.output
