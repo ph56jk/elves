@@ -13,13 +13,9 @@
 
 **Brains on your laptop, hands in Archil sandboxes, one shared workbench.**
 
+Give Santa (the planner) one task. Santa writes a strict contract, forks its sandbox into parallel elves, coordinates merges and QA over a shared Archil disk, and ships a live HTTPS app without running a single tool locally.
+
 **Video:** `VIDEO_URL_HERE` · [Replay of real Run #10's team chat](https://ph56jk.github.io/elves/#replay) · [Live page](https://ph56jk.github.io/elves/) · [Benchmark results](docs/RESULTS.md) · [FAQ](docs/FAQ.md) · [Submission](SUBMISSION.md)
-
-| Reliability | Speed | Verification |
-|---|---|---|
-| 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s to stop Santa, fork 3 or 6 elves and restart him · 3.04× on Todo API #9 vs #6 (combined effect; like-for-like #7 → #8: 1.21×, n=1) | 109/109 elf-written app tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
-
-*Phase 5* is the series of 10 live Archil runs recorded on 2026-12-10 (`#1`–`#10`; the baseline ran earlier that day). *Wave 1 soft handoffs* (`cdb253d`): a task that needs another elf's code no longer waits for a later wave; it starts in the same wave, writes against `CONTRACT.md` and merges the teammate's branch once its READY message arrives. A *combined effect* compares runs from before and after two changes, Wave 1 and `2e45941` (which removed a four-minute idle wait).
 
 **No Archil key yet? Start here.** Replay the recorded live Run #10 (Santa + 6 elves on Archil) on your laptop: dashboard, claim receipts and HTML report, with no key, no sandboxes and no LLM calls.
 
@@ -27,7 +23,15 @@
 uvx --from git+https://github.com/ph56jk/elves elves demo
 ```
 
-In a clone it is `uv run elves demo`; `elves demo secret-santa` replays the shorter Run #8 (3 elves, 5 minutes). To run Elves for real:
+In a clone it is `uv run elves demo`; `elves demo secret-santa` replays the shorter Run #8 (3 elves, 5 minutes).
+
+| Reliability | Speed | Verification |
+|---|---|---|
+| 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s to stop Santa, fork 3 or 6 elves and restart him · Todo API run #9: 238 s vs 724 s for run #6, before two speed-ups (3.04×, combined effect; like-for-like #7 → #8: 1.21×, n=1) | 109/109 elf-written app tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
+
+*Phase 5* is the series of 10 live Archil runs recorded on 2026-12-10 (`#1`–`#10`; the baseline ran earlier that day). *Wave 1 soft handoffs* (`cdb253d`): a task that needs another elf's code no longer waits for a later wave; it starts in the same wave, writes against `CONTRACT.md` and merges the teammate's branch once its READY message arrives. A *combined effect* compares runs from before and after two changes, Wave 1 and `2e45941` (which removed a four-minute idle wait).
+
+**To run Elves for real:**
 
 ```bash
 uv sync

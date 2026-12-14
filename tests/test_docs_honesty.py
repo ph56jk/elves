@@ -372,3 +372,26 @@ def test_readme_watch_screenshot_is_the_run_10_replay_that_the_script_regenerate
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     width, _height = struct.unpack(">II", png[16:24])
     assert width == 1482  # Rich's SVG export of a 120-column terminal; the old screenshot was 1220 wide
+
+
+def test_readme_first_screen_says_what_elves_does_and_puts_the_zero_key_demo_before_the_stats() -> None:
+    """First-10-seconds judge, cycle 6: between the tagline and the demo command a reader met a stats table and a
+    glossary of internal terms before one plain sentence on what Elves does."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    site = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+    lede = "Santa writes a strict contract, forks its sandbox into parallel elves, coordinates merges and QA over a shared Archil disk, and ships a live HTTPS app without running a single tool locally."
+    assert f"Give Santa one task. {lede}" in site
+    order = [
+        "**Brains on your laptop, hands in Archil sandboxes, one shared workbench.**",
+        f"Give Santa (the planner) one task. {lede}",
+        "**No Archil key yet? Start here.**",
+        "uvx --from git+https://github.com/ph56jk/elves elves demo\n",
+        "| Reliability | Speed | Verification |",
+        "*Phase 5* is the series of 10 live Archil runs",
+        "**To run Elves for real:**",
+        "cp .env.example .env",
+        "## How it works",
+    ]
+    positions = [readme.index(marker) for marker in order]
+    assert positions == sorted(positions)
+    assert "Todo API run #9: 238 s vs 724 s for run #6, before two speed-ups (3.04×, combined effect" in readme
