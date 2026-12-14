@@ -2862,19 +2862,6 @@ def run_job(
             run.stage(f"Forking Santa into {len(slot_names)} elf sandbox(es) in parallel")
             try:
                 fork_s = _spawn_elves_via_fork(run, slot_names, elf_ttl, restart_dashboard=dashboard is not None)
-                spawned_via_fork = True
-                result.spawn_mode = "fork"
-                print_detail(
-                    console,
-                    f"forked Santa into {len(slot_names)} elf sandbox(es) in {fork_s:.1f}s",
-                    style=OK_STYLE,
-                )
-                post_chat(
-                    disk,
-                    job_id,
-                    "santa",
-                    f"Forked myself into {' '.join('@' + s for s in slot_names)} in {fork_s:.1f}s",
-                )
             except Exception as exc:
                 if isinstance(exc, SantaRestartError) or run.cancel.is_set():
                     raise
@@ -2888,6 +2875,23 @@ def run_job(
                 )
                 run.delete_elves()
                 _sweep_unreported_forks(run)
+            else:  # only a failed spawn falls back: the forks are healthy from here on
+                spawned_via_fork = True
+                result.spawn_mode = "fork"
+                print_detail(
+                    console,
+                    f"forked Santa into {len(slot_names)} elf sandbox(es) in {fork_s:.1f}s",
+                    style=OK_STYLE,
+                )
+                try:
+                    post_chat(
+                        disk,
+                        job_id,
+                        "santa",
+                        f"Forked myself into {' '.join('@' + s for s in slot_names)} in {fork_s:.1f}s",
+                    )
+                except Exception:
+                    pass  # an announcement only
         if not spawned_via_fork:
             result.spawn_mode = "create"
             run.stage(f"Spawning {len(slot_names)} elf sandbox(es) in parallel")

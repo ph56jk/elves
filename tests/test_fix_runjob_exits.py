@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from elves import orchestrator
 from fakes import E2EHarness
 
 
@@ -60,3 +61,20 @@ def test_ctrl_c_while_the_dashboard_starts_stops_its_writer(monkeypatch, setup):
     h.run()
     h.assert_clean_exit("cancelled")  # before the fix: threads left running: ['elves-live-...']
     assert h.world.fired and h.result.dashboard_url is None
+
+
+# A failed fork announcement ---------------------------------------------------------------------------------------
+def test_a_failed_fork_announcement_keeps_the_forks(monkeypatch):
+    h = E2EHarness(monkeypatch)
+    real = orchestrator.post_chat
+
+    def flaky(disk, job_id, agent, message):
+        if message.startswith("Forked myself"):
+            raise ConnectionError("archil: disk put failed (connection reset)")
+        return real(disk, job_id, agent, message)
+
+    monkeypatch.setattr(orchestrator, "post_chat", flaky)
+    h.run()
+    summary = h.assert_clean_exit("done")  # before the fix: failed, KeyError: 'elf-1' (forks deleted, no fallback)
+    assert summary["spawn_mode"] == "fork"
+    assert "falling back" not in h.console_text()
