@@ -12,7 +12,7 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://ph56jk.github.io/elves/">
 <meta property="og:title" content="Elves — One command. A team of AI elves. Zero code on your laptop.">
-<meta property="og:description" content="Brains on your laptop. Hands in Archil sandboxes. 10/10 verified live runs, 0 merge conflicts, 3.04× speedup, 51/51 HTTP checks (runs #8–#10).">
+<meta property="og:description" content="Brains on your laptop. Hands in Archil sandboxes. 10/10 Phase 5 live runs done (+1 baseline), 0 merge conflicts, 51/51 HTTP checks (runs #8–#10). Try it with no key: elves demo.">
 <meta property="og:image" content="https://ph56jk.github.io/elves/img/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -20,7 +20,7 @@
 <!-- Twitter Card -->
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Elves — One command. A team of AI elves. Zero code on your laptop.">
-<meta name="twitter:description" content="Brains on your laptop. Hands in Archil sandboxes. 10/10 verified live runs, 0 merge conflicts, 3.04× speedup, 51/51 HTTP checks (runs #8–#10).">
+<meta name="twitter:description" content="Brains on your laptop. Hands in Archil sandboxes. 10/10 Phase 5 live runs done (+1 baseline), 0 merge conflicts, 51/51 HTTP checks (runs #8–#10). Try it with no key: elves demo.">
 <meta name="twitter:image" content="https://ph56jk.github.io/elves/img/og.png">
 
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23090b0d'/%3E%3Crect x='1' y='1' width='30' height='30' rx='6' fill='none' stroke='%2334d399' stroke-width='1.5'/%3E%3Ccircle cx='16' cy='8.5' r='2.5' fill='%23f0f4f8'/%3E%3Cpath d='M16 11v5.5M16 16.5H8.5V21M16 16.5V21M16 16.5h7.5V21' fill='none' stroke='%2334d399' stroke-width='1.8' stroke-linecap='round'/%3E%3Ccircle cx='8.5' cy='23' r='2.2' fill='%2334d399'/%3E%3Ccircle cx='16' cy='23' r='2.2' fill='%2334d399'/%3E%3Ccircle cx='23.5' cy='23' r='2.2' fill='%237dd3fc'/%3E%3C/svg%3E">
@@ -950,16 +950,16 @@
         </div>
       </div>
 
-      <figure class="fork-card" aria-label="Live sandbox fork topology: santa forks into elf-1, elf-2 (claude) and elf-3 (codex) in 8.8 seconds with 0 local tools">
+      <figure class="fork-card" aria-label="Run #8 fork topology: Santa stops, forks into elf-1, elf-2 (claude, 0 local tools) and elf-3 (codex, contained in this run) and restarts, in 8.8 seconds">
         <div class="fork-head">
           <span class="fork-head-title">sandbox.fork() topology</span>
           <div class="fork-pills">
             <span class="pill mint">8.8 s</span>
-            <span class="pill">0 local tools</span>
+            <span class="pill">1 shared disk</span>
           </div>
         </div>
         <div class="fork-stage">
-          <svg class="fork-svg" viewBox="0 0 460 284" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Santa sandbox forks into elf-1 [claude], elf-2 [claude], and elf-3 [codex] in 8.8 seconds">
+          <svg class="fork-svg" viewBox="0 0 460 284" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Santa sandbox stops, forks into elf-1 [claude], elf-2 [claude], and elf-3 [codex], and restarts in 8.8 seconds">
             <!-- Santa root node -->
             <rect class="fork-node-ring" x="110" y="8" width="240" height="54" rx="8" fill="#13181e" stroke="#34d399" stroke-width="1.5"/>
             <circle cx="130" cy="27" r="4" fill="#34d399"/>
@@ -976,7 +976,7 @@
             <polygon points="381,126 386,134 391,126" fill="#34d399"/>
 
             <rect x="16" y="68" width="194" height="22" rx="5" fill="#13181e" stroke="#232c35"/>
-            <text x="113" y="83" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="11" font-weight="700" fill="#34d399">sandbox.fork() · 8.8 s</text>
+            <text x="113" y="83" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="11" font-weight="700" fill="#34d399">stop · fork · start 8.8 s</text>
 
             <!-- Elf-1 [claude] -->
             <g class="fork-elf-1">
@@ -1002,13 +1002,13 @@
               <text x="386" y="163" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="14" font-weight="700" fill="#f0f4f8">elf-3</text>
               <rect x="339" y="172" width="94" height="22" rx="5" fill="#0f2433" stroke="#234761"/>
               <text x="386" y="187" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="11" font-weight="700" fill="#7dd3fc">[codex]</text>
-              <text x="386" y="209" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="10.5" fill="#94a3b2">0 local tools</text>
+              <text x="386" y="209" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="10.5" fill="#94a3b2">contained in #8</text>
             </g>
 
             <!-- Shared mount bar -->
             <path d="M74 220 V238 M230 220 V238 M386 220 V238" fill="none" stroke="#34d399" stroke-width="1.4" stroke-dasharray="4 3"/>
             <rect x="8" y="238" width="444" height="38" rx="7" fill="#0c261d" stroke="#1f4f3c"/>
-            <text x="230" y="261" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="11.5" font-weight="700" fill="#34d399">mount /workshop · 9 MCP tools · 0 local tools</text>
+            <text x="230" y="261" text-anchor="middle" font-family="JetBrains Mono, JetBrainsMono Nerd Font, Adwaita Mono, monospace" font-size="11.5" font-weight="700" fill="#34d399">mount /workshop · 9 MCP tools per elf</text>
           </svg>
         </div>
         <div class="fork-cmd"><span class="p">$</span> uv run elves run --task-file examples/secret-santa.md --team claude:2,codex:1</div>
@@ -1017,10 +1017,10 @@
 
     <div class="stats" role="list" aria-label="Verified benchmark highlights">
       <div class="stat" role="listitem"><b class="mint">10/10</b><span>Phase 5 Archil runs done (+1 baseline)</span></div>
-      <div class="stat" role="listitem"><b>8.8 s</b><span>warm clone of Santa</span></div>
-      <div class="stat" role="listitem"><b class="mint">3.04×</b><span>Wave 1 Todo API speedup</span></div>
+      <div class="stat" role="listitem"><b>8.8 s</b><span>stop Santa, fork 3–6 elves, restart</span></div>
+      <div class="stat" role="listitem"><b class="mint">3.04×</b><span>faster Todo API, #9 vs #6 (combined)</span></div>
       <div class="stat" role="listitem"><b>51/51</b><span>HTTP checks (runs #8–#10)</span></div>
-      <div class="stat" role="listitem"><b class="mint">0</b><span>conflicts · 0 local tools</span></div>
+      <div class="stat" role="listitem"><b class="mint">0</b><span>merge conflicts in 11 runs</span></div>
     </div>
   </div>
 </section>
@@ -1094,9 +1094,9 @@
     <div class="grid-3">
       <article class="card">
         <span class="step-num">01 Plan &amp; Fork</span>
-        <h3>Contract first, instant fork</h3>
-        <p>Santa reads the prompt with all tools disabled (<code>claude -p --tools ""</code>), emits validated JSON defining <code>CONTRACT.md</code>, dependency waves, and disjoint file ownership, then commits to <code>/workshop/repo.git</code>. <code>sandbox.fork()</code> warm-clones Santa's <code>/work</code> checkout and <code>/workshop</code> mount into 3–6 elf sandboxes (cold empty sandboxes create in <code>0.73 s</code>).</p>
-        <div class="step-meta">8.8 s warm fork · pre-warmed /work</div>
+        <h3>Contract first, then one fork</h3>
+        <p>Santa reads the prompt with all tools disabled (<code>claude -p --tools ""</code>), emits validated JSON defining <code>CONTRACT.md</code>, dependency waves, and disjoint file ownership, then commits to <code>/workshop/repo.git</code>. Santa then stops once and <code>sandbox.fork()</code> copies his sandbox into 3–6 elf sandboxes: each starts on Santa's <code>/work</code> checkout and mounts the same <code>/workshop</code> folder. Archil forks a sandbox with a mounted disk only once it is stopped.</p>
+        <div class="step-meta">8.8 s stop → fork → restart · 3 or 6 elves</div>
       </article>
 
       <article class="card">
@@ -1131,7 +1131,7 @@
         <div class="compare-item">
           <div class="compare-top">
             <strong>Todo REST API (<code>examples/todo-api.md</code> · <code>claude:3</code>)</strong>
-            <span class="pill mint">3.04× speedup · 3.5× cheaper</span>
+            <span class="pill mint">3.04× faster · 3.5× cheaper (combined effect)</span>
           </div>
           <div class="bar-pair">
             <div class="bar-line"><span>#6 before soft handoffs</span><span class="bar-track"><span class="bar-fill" style="width: 37.8%"></span></span><span class="bar-val">724.0 s</span></div>
@@ -1142,7 +1142,7 @@
         <div class="compare-item">
           <div class="compare-top">
             <strong>North Pole Dashboard (<code>examples/north-pole.md</code> · <code>claude:3, codex:3</code> · 8 packages)</strong>
-            <span class="pill mint">2.07× speedup · 2.2× cheaper</span>
+            <span class="pill mint">2.07× faster · 2.2× cheaper (combined effect)</span>
           </div>
           <div class="bar-pair">
             <div class="bar-line"><span>#5 before soft handoffs</span><span class="bar-track"><span class="bar-fill" style="width: 100%"></span></span><span class="bar-val">1912.9 s</span></div>
@@ -1290,7 +1290,7 @@
     </div>
 
     <div class="honesty-note">
-      <strong>Isolation history, cost transparency &amp; verification scope:</strong> Both <strong>Claude</strong> and <strong>Codex</strong> are verified <code>isolated</code> (<code>0</code> local tools) via <code>elves doctor</code> today. Earlier Codex runs ran before catalog stripping upgraded Codex to <code>isolated</code>, and every Codex run recorded <code>contained_dir_clean=true</code> (<code>0</code> host files written). Across Runs <code>#8–#10</code>, the <code>sandbox.fork()</code> call took <code>8.8 s</code> within a <code>9.3–10.0 s</code> total spawn phase. Archil compute estimates (<code>~$0.054</code>, <code>~$0.041</code>, <code>~$0.312</code>, plus at most <code>~$0.006</code> for keep-alive) reflect sandbox minutes × hourly vCPU/GiB rates and exclude Claude/OpenAI subscription usage. Post-Run-<code>#10</code> additions: <code>Receipts</code> claim checks (<code>38</code> claims on Run <code>#8</code> and <code>93</code> on Run <code>#10</code>, <code>0</code> contradicted) and <code>PATCH_NOTES.md</code> ran read-only offline against archived disk/git-bundle artifacts; <code>elves say</code> ran live on Archil with mock elves (<a href="demo-run/say-watch-mock.txt" data-gh><code>say-watch-mock.txt</code></a>, zero Claude calls); and <code>--no-keep-awake</code>, <code>--notify</code>, <code>--review</code>, <code>--repo</code>, <code>--issue</code>, and Hypothesis fuzzing are verified offline only.
+      <strong>Isolation history, cost transparency &amp; verification scope:</strong> Both <strong>Claude</strong> and <strong>Codex</strong> are verified <code>isolated</code> (<code>0</code> local tools) via <code>elves doctor</code> today. Earlier Codex runs ran before catalog stripping upgraded Codex to <code>isolated</code>, and every Codex run recorded <code>contained_dir_clean=true</code> (<code>0</code> host files written). Across Runs <code>#8–#10</code>, stopping Santa, forking the elves and restarting Santa took <code>8.8 s</code> (the three <code>fork()</code> calls alone took <code>1.49 s</code> in the live spike) within a <code>9.3–10.0 s</code> total spawn phase. Archil compute estimates (<code>~$0.054</code>, <code>~$0.041</code>, <code>~$0.312</code>, plus at most <code>~$0.006</code> for keep-alive) reflect sandbox minutes × hourly vCPU/GiB rates and exclude Claude/OpenAI subscription usage. Post-Run-<code>#10</code> additions: <code>Receipts</code> claim checks (<code>38</code> claims on Run <code>#8</code> and <code>93</code> on Run <code>#10</code>, <code>0</code> contradicted) and <code>PATCH_NOTES.md</code> ran read-only offline against archived disk/git-bundle artifacts; <code>elves say</code> ran live on Archil with mock elves (<a href="demo-run/say-watch-mock.txt" data-gh><code>say-watch-mock.txt</code></a>, zero Claude calls); and <code>--no-keep-awake</code>, <code>--notify</code>, <code>--review</code>, <code>--repo</code>, <code>--issue</code>, and Hypothesis fuzzing are verified offline only.
     </div>
   </div>
 </section>
@@ -1312,7 +1312,7 @@
     <div class="sdk-grid" aria-label="Archil SDK primitives used by Elves">
       <div class="sdk-item">
         <code>sandbox.fork()</code>
-        <span>Warm-clones Santa's <code>/work</code> checkout and <code>/workshop</code> mount in <code>8.8 s</code> (vs <code>0.73 s</code> empty create), with fresh-sandbox fallback.</span>
+        <span>Stop Santa, fork every elf in parallel, start Santa: <code>8.8 s</code> for 3 elves and for 6 (Runs <code>#8–#10</code>). Each fork starts on Santa's <code>/work</code> checkout with <code>/workshop</code> mounted; a fresh-sandbox fallback covers a failed fork.</span>
       </div>
       <div class="sdk-item">
         <code>SandboxMountSpec</code>

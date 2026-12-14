@@ -44,7 +44,8 @@ def test_demo_guide_uses_exact_run_scope() -> None:
 
 def test_video_guide_uses_current_fork_and_north_pole_evidence() -> None:
     video = _doc("VIDEO.md")
-    assert "the `sandbox.fork()` call took `8.8 s` within a `9.3–10.0 s` total spawn phase" in video
+    assert "the whole stop, fork and restart took `8.8 s`" in video
+    assert "the `sandbox.fork()` call took `8.8 s`" not in video, "8.8 s times stop + fork + restart, not fork() alone"
     assert "Neither path has been timed on a live run yet" not in video
     assert "--team claude:3,codex:3" in video
     assert "This task ran live as Phase 5 `#10`" in video
@@ -65,3 +66,29 @@ def test_readme_and_submission_lead_with_the_demo_and_state_exact_run_scope() ->
     assert "10/10 Phase 5 live Archil runs + 1 baseline" in submission
     assert "`devin`, `pi`, `agy`, `opencode`, and `hermes` remain disabled" not in readme
 
+
+
+def test_fork_time_is_stop_fork_restart_and_run_8_codex_is_not_shown_isolated() -> None:
+    """The 8.8 s chat line times stop Santa + fork every elf + restart Santa (orchestrator._spawn_elves_via_fork).
+
+    Archil refused to fork a running or a paused Santa with the disk mounted (docs/ARCHIL_NOTES.md spike B and C), and
+    the three fork() calls alone took 1.49 s. Run #8, the site's fork figure, ran Codex contained (before 558ff5c).
+    """
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    index = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+    faq = _doc("FAQ.md")
+    for name, text in (("README.md", readme), ("index.html", index), ("FAQ.md", faq), ("brand.md", _doc("brand.md"))):
+        lowered = text.lower()
+        for wrong in ("pauses santa", "warm-clones", "warm clone", "fork call within", "sandbox.fork()</code> call took"):
+            assert wrong not in lowered, f"{name} still says {wrong!r}"
+        assert "0.73 s</code> empty create" not in text and "cold empty sandboxes" not in text, name
+    assert "Elves stops Santa once (Archil refuses to fork a running or paused sandbox that has a disk mounted" in readme
+    assert "the three `fork()` calls alone took `1.49 s`" in faq
+    assert "stop · fork · start 8.8 s" in index
+    figure = index[index.index('<figure class="fork-card"') : index.index("</figure>", index.index('<figure class="fork-card"'))]
+    assert "codex, contained in this run" in figure and ">contained in #8</text>" in figure
+    assert figure.count(">0 local tools</text>") == 2, "only the two Claude elves of Run #8 had no local tools"
+    meta = [line for line in index.splitlines() if 'name="twitter:description"' in line or 'property="og:description"' in line]
+    assert len(meta) == 2 and not any("verified live runs" in line or "speedup" in line for line in meta), meta
+    assert "× speedup" not in index, "3.04x and 2.07x are combined effects (2e45941 + Wave 1), see brand.md"
+    assert index.count("cheaper (combined effect)</span>") == 2

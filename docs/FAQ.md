@@ -12,7 +12,7 @@ Answers for hackathon judges and reviewers, verified directly against the codeba
 
 Elves uses Archil as both the execution sandbox boundary and the shared control plane:
 
-1. **`sandbox.fork()`:** After Santa commits `CONTRACT.md`, Santa's sandbox stops once and forks into K elf sandboxes in parallel (`8.8 s` fork call within a `9.3–10.0 s` total spawn phase across Runs `#8–#10` for 3–6 forks), pre-warming `/work` and inheriting per-job `/workshop` mounts.
+1. **`sandbox.fork()`:** After Santa commits `CONTRACT.md`, Santa's sandbox stops once (Archil forks a sandbox with a mounted disk only once it is stopped; forks of a running or paused Santa failed in our live spike), forks into K elf sandboxes in parallel and starts again. That stop, fork and restart took `8.8 s` in Runs `#8–#10`, for 3 forks and for 6, within a `9.3–10.0 s` total spawn phase; the three `fork()` calls alone took `1.49 s` in the live spike. Each fork starts on Santa's `/work` checkout and inherits the per-job `/workshop` mount.
 2. **Per-job mount isolation (`SandboxMountSpec`):** Every sandbox mounts only `jobs/<job_id>` at `/workshop` (`subdirectory=f"jobs/{job_id}"`), holding the bare remote (`/workshop/repo.git`), board, chat, logs, and reports — never exposing other jobs on the shared disk.
 3. **Dual disk access:** `elves watch` and `elves report` read only Archil's object API (`list_objects`, `get_object`) without entering any sandbox, while sandboxes use the mounted filesystem directly.
 4. **Live preview + 7-day sharing:** `Sandbox.expose_port()` publishes both the finished app (`port 3000`) and live dashboard (`port 8080`, `result/live.html`); `Disk.share()` publishes a 7-day bearer HTML report link (`SHARE_SECONDS = 604800`).

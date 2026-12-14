@@ -17,7 +17,7 @@
 
 | Reliability | Speed | Verification |
 |---|---|---|
-| 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s warm fork of Santa · 3.04× on Todo API #9 vs #6 (combined effect; like-for-like #7 → #8: 1.21×, n=1) | 109/109 tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
+| 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s to stop Santa, fork 3 or 6 elves and restart him · 3.04× on Todo API #9 vs #6 (combined effect; like-for-like #7 → #8: 1.21×, n=1) | 109/109 tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
 
 **No Archil key yet? Start here.** Replay the recorded live Run #10 (Santa + 6 elves on Archil) on your laptop: dashboard, claim receipts and HTML report, with no key, no sandboxes and no LLM calls.
 
@@ -54,7 +54,7 @@ Pass `--env-file /path/to/.env` when invoking `elves` outside a directory with `
 Elves separates the part that thinks from the part that executes. Agent brains (`claude` and `codex`, verified `isolated` with `0` local tools via `elves doctor`) stay on your laptop; every shell command, package install, test run, git commit, and HTTP server executes inside ephemeral per-agent Archil sandboxes.
 
 1. **Plan (`Santa`)** — Runs locally with built-in tools disabled (`--tools ""`, `--strict-mcp-config`) to emit a shared `CONTRACT.md`, disjoint file ownership, and a dependency DAG (`depends_on` / `provides`).
-2. **Fork & Build (`Elves`)** — `sandbox.fork()` warm-clones Santa's `/work` checkout and `/workshop` mount into `K` isolated elf sandboxes in `8.8 s` (`9.3–10.0 s` full spawn phase in Runs `#8–#10`; cold empty sandboxes `create` in `0.73 s`, see [ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md)). Each elf connects only to `elves bridge` over MCP stdio (`bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, `board_update`), coordinating cross-elf handoffs on the shared disk.
+2. **Fork & Build (`Elves`)** — Santa stops once and `sandbox.fork()` copies his sandbox into `K` isolated elf sandboxes in parallel: each starts on Santa's `/work` checkout (`CONTRACT.md` committed) and mounts the same per-job folder of the shared disk at `/workshop`. Stop, fork and restart took `8.8 s` in Runs `#8–#10`, for 3 elves and for 6 (`9.3–10.0 s` full spawn phase; the three `fork()` calls alone took `1.49 s` in the live spike, see [ARCHIL_NOTES.md](docs/ARCHIL_NOTES.md)). Each elf connects only to `elves bridge` over MCP stdio (`bash`, `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `chat_say`, `chat_read`, `board_update`), coordinating cross-elf handoffs on the shared disk.
 3. **Merge, Verify & Ship (`Orchestrator`)** — Deterministic Python code merges completed branches, runs `npm test` with up to 2 Santa repair rounds, exposes the live app and live dashboard, runs live-URL QA (`--no-qa` skips), publishes self-contained HTML/Markdown reports with a 7-day `disk.share()` link, and cleans up.
 
 ![Elves architecture](docs/img/architecture.svg)
@@ -65,7 +65,7 @@ Every sandbox mounts only `jobs/<job_id>` at `/workshop` (`SandboxMountSpec`), i
 
 Elves treats Archil as both the sandbox execution boundary and the shared control plane:
 
-- **Warm fork (`sandbox.fork()`):** After Santa commits `CONTRACT.md` in `/work`, Elves pauses Santa once and forks all elf sandboxes in parallel in `8.8 s` (`9.3–10.0 s` full spawn phase across Runs `#8–#10`, with fresh-sandbox fallback).
+- **Warm fork (`sandbox.fork()`):** After Santa commits `CONTRACT.md` in `/work`, Elves stops Santa once (Archil refuses to fork a running or paused sandbox that has a disk mounted; both failed in our live spike), forks all elf sandboxes in parallel, then starts Santa and his dashboard again: `8.8 s` for the whole sequence in Runs `#8–#10` (`9.3–10.0 s` full spawn phase), with fresh-sandbox fallback.
 - **Per-job shared mount (`SandboxMountSpec`):** Every sandbox mounts only `jobs/<job_id>` at `/workshop`, keeping `/workshop/repo.git`, board, chat, logs, and reports isolated per job on one `elves-workshop` disk.
 - **Sandbox execution & file transfer (`Sandbox.exec`, `Sandbox.run`, `Sandbox.files.upload_file`):** All git, package install, test runs, background HTTP servers, and bounded file reads/writes happen inside `node:24-bookworm` sandboxes—never on your laptop.
 - **Live HTTP exposure (`Sandbox.expose_port`):** Publishes HTTPS URLs for the live app on port `3000` and the auto-refreshing job dashboard on port `8080`.
@@ -172,7 +172,7 @@ Elves uses Archil as both the execution boundary and the shared control plane (`
 | `Sandbox.expose_port(port)` | Returns the public hostnames for the finished app (Elves adds `https://` and verifies that the URL responds) and for the live dashboard on port 8080. |
 | `Sandbox.set_timeout(...)` | Shortens Santa's remaining lifetime to the requested `--keep-alive` minutes after the app is live (best-effort; prints a warning on failure). Each forked elf gets `set_timeout(elf TTL)` too, and a fork whose `set_timeout` fails or whose `on_timeout` is not `delete` is rejected (Elves falls back to fresh sandboxes). |
 | `sandbox.stop()` / `sandbox.delete()` | Implements best-effort orchestrator cleanup, fork cleanup, and `elves cleanup`; Archil TTL deletion is the infrastructure backstop. |
-| `sandbox.fork()` | Stops Santa once after committing `CONTRACT.md`, forks all elf sandboxes in parallel with pre-warmed `/work` and per-job `/workshop` mount, then restarts Santa and the live dashboard (`spawn_mode="fork"`), falling back cleanly to `create_elf_sandbox` on a fork error (forks it never got back are found by label and deleted first); if Santa itself does not restart, the job stops before any elf works. |
+| `sandbox.fork()` | Stops Santa once after committing `CONTRACT.md`, forks all elf sandboxes in parallel, each starting on Santa's `/work` checkout with the per-job `/workshop` mount, then restarts Santa and the live dashboard (`spawn_mode="fork"`), falling back cleanly to `create_elf_sandbox` on a fork error (forks it never got back are found by label and deleted first); if Santa itself does not restart, the job stops before any elf works. |
 | `Disk.put_object(key, body, content_type)` | Writes task, plan, metadata, board entries, individual chat messages, result summaries, `result/report.html`, and `result/live.html` every few seconds; Santa's sandbox serves the same files through `/workshop/result`. |
 | `Disk.get_object(key)` | Reads task, plan, metadata, board, chat, logs, and summaries for the watcher, job list, and reports. |
 | `Disk.append_object(key, body)` | Appends redacted JSON-lines audit events to `logs/<agent>.jsonl`. |
