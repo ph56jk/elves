@@ -9,9 +9,13 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = ROOT / "docs" / "index.html"
@@ -169,7 +173,7 @@ def test_the_hero_video_button_opens_the_replay_until_a_video_url_exists():
     html = INDEX.read_text(encoding="utf-8")
     assert re.search(r'<a class="btn" href="VIDEO_URL_HERE" data-video>', html), "the coordinator fills this in"
     script = html[html.index("<script>") :]
-    assert 'a.setAttribute("href", "#replay")' in script
+    assert 'a.setAttribute("href", "#replay-card")' in script  # the card itself, so it is in view and plays
     assert "Demo video coming soon" not in html, "no disabled 'coming soon' button in the hero"
     assert html.count('id="replay"') == 1
 
@@ -196,3 +200,136 @@ def test_the_footer_explains_the_report_time_card_with_recorded_numbers():
     timings = next(row for row in rows if row["job_id"] == JOB)["step_timings"]
     assert (report_s, total_s) == (timings["report_s"], timings["total_s"])
     assert card == int(total_s - report_s), "the card is the total minus the report step"
+
+
+# ----------------------------------------------------------------------------- the player itself, run in Node.js
+# The page's replay script runs verbatim against a tiny stand-in DOM: fake timers and clock, and an
+# IntersectionObserver the test fires by hand (the card scrolling into view).
+
+_PLAYER_START = 'document.querySelectorAll("[data-replay]").forEach(function (card) {'
+_PLAYER_END = "  // Copy buttons for quickstart code blocks."
+_PLAYER_HARNESS = r"""
+const data = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let now = 0;
+let nextId = 1;
+const timers = new Map();
+globalThis.setTimeout = (fn, ms) => { const id = nextId++; timers.set(id, { fn, at: now + (ms || 0) }); return id; };
+globalThis.clearTimeout = (id) => { timers.delete(id); };
+Date.now = () => now;
+function advance(ms) {
+  const end = now + ms;
+  for (;;) {
+    let pick = null;
+    for (const [id, timer] of timers) if (timer.at <= end && (!pick || timer.at < pick[1].at)) pick = [id, timer];
+    if (!pick) break;
+    timers.delete(pick[0]);
+    now = pick[1].at;
+    pick[1].fn();
+  }
+  now = end;
+}
+class El {
+  constructor(attrs = {}) {
+    this.attrs = attrs; this.hidden = false; this.textContent = ""; this.className = ""; this.style = {};
+    this.scrollTop = 0; this.scrollHeight = 0; this.listeners = {};
+    const names = new Set();
+    this.classList = { add: (c) => names.add(c), remove: (c) => names.delete(c), toggle: (c, on) => (on ? names.add(c) : names.delete(c)) };
+  }
+  getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; }
+  addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+  click() { (this.listeners.click || []).forEach((fn) => fn({})); }
+}
+const rows = data.rows.map((attrs) => new El(attrs));
+const pkgs = data.pkgs.map((attrs) => { const li = new El(attrs); const span = new El(); li.querySelector = () => span; return li; });
+const log = new El();
+log.querySelectorAll = () => rows;
+const ui = {};
+for (const sel of ["[data-replay-clock]", "[data-replay-bar]", "[data-replay-toggle]", "[data-replay-ctl]",
+  "[data-replay-restart]", "[data-replay-all]"]) ui[sel] = new El();
+ui["[data-replay-log]"] = log;
+const card = new El();
+card.querySelector = (sel) => ui[sel] || null;
+card.querySelectorAll = (sel) => (sel === "[data-pkg]" ? pkgs : []);
+globalThis.document = { querySelectorAll: (sel) => (sel === "[data-replay]" ? [card] : []) };
+const observers = [];
+class FakeObserver {
+  constructor(cb, opts) { this.cb = cb; this.opts = opts; this.live = true; observers.push(this); }
+  observe() {}
+  disconnect() { this.live = false; }
+}
+globalThis.window = { matchMedia: () => ({ matches: false }), IntersectionObserver: FakeObserver };
+globalThis.IntersectionObserver = FakeObserver;
+const scrollIn = () => observers.filter((o) => o.live).forEach((o) => o.cb([{ isIntersecting: true }]));
+const click = (sel) => ui[sel].click();
+const state = () => ({ shown: rows.filter((r) => !r.hidden).length, clock: ui["[data-replay-clock]"].textContent,
+  toggle: ui["[data-replay-toggle]"].textContent, timers: timers.size });
+"""
+
+_SCENARIOS = {
+    # Nobody touches the controls: the replay starts when the card scrolls into view.
+    "autoplay": "out.before = state(); scrollIn(); advance(5000); out.after = state();",
+    # Play pressed while the card was still mostly below the fold, then the card scrolls in, then Pause.
+    "pause": (
+        'click("[data-replay-toggle]"); advance(500); scrollIn(); advance(1500);'
+        ' click("[data-replay-toggle]"); out.paused = state(); advance(3000); out.later = state();'
+    ),
+    # Show all pressed before the card scrolled in.
+    "show_all": 'click("[data-replay-all]"); scrollIn(); advance(3000); out.after = state();',
+}
+
+
+def _run_player(tmp_path: Path, scenario: str) -> dict:
+    html = INDEX.read_text(encoding="utf-8")
+    script = html[html.index("<script>") :]
+    player = script[script.index(_PLAYER_START) : script.index(_PLAYER_END)]
+    section, rows, chips = _site()
+    data = {"rows": [attrs for attrs, _ in rows], "pkgs": chips}
+    (tmp_path / "data.json").write_text(json.dumps(data), encoding="utf-8")
+    body = _PLAYER_HARNESS + player + "\nconst out = {};\n" + _SCENARIOS[scenario]
+    body += "\nout.threshold = observers.length ? observers[0].opts.threshold : null;\nconsole.log(JSON.stringify(out));\n"
+    (tmp_path / "player.cjs").write_text(body, encoding="utf-8")
+    res = subprocess.run(
+        [shutil.which("node"), str(tmp_path / "player.cjs"), str(tmp_path / "data.json")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js to run the page's player script")
+
+
+@needs_node
+def test_the_replay_autoplays_when_the_card_scrolls_into_view(tmp_path):
+    out = _run_player(tmp_path, "autoplay")
+    assert out["before"]["shown"] == 0 and out["before"]["toggle"] == "Play"
+    assert out["after"]["shown"] > 0 and out["after"]["toggle"] == "Pause", out
+    # A visitor who lands on the card sees most of it; 0.35 left the hero button's landing short of it.
+    assert out["threshold"] == 0.2
+
+
+@needs_node
+def test_pause_stops_a_replay_started_before_the_card_scrolled_in(tmp_path):
+    # The autoplay used to start a second timer chain beside the visitor's own: Pause cleared one, the other ran on.
+    out = _run_player(tmp_path, "pause")
+    assert out["paused"]["toggle"] == "Play" and out["paused"]["timers"] == 0, out
+    assert out["later"] == out["paused"], out
+
+
+@needs_node
+def test_show_all_survives_the_card_scrolling_into_view(tmp_path):
+    # The autoplay used to restart the replay, hiding every line the visitor had asked to see.
+    out = _run_player(tmp_path, "show_all")
+    rows = len(_site()[1])
+    assert out["after"] == {"shown": rows, "clock": out["after"]["clock"], "toggle": "Replay", "timers": 0}, out
+
+
+def test_the_hero_button_lands_on_the_card_clear_of_the_sticky_header():
+    # Landing on the section put the intro first: at 1366x657 and 390x844 only 13-31% of the card was on screen.
+    html = INDEX.read_text(encoding="utf-8")
+    assert html.count('id="replay-card"') == 1
+    assert re.search(r'<div class="replay-card" id="replay-card" data-replay>', html)
+    card_css = re.search(r"\n  \.replay-card \{([^}]*)\}", html).group(1)
+    margin = int(re.search(r"\n    scroll-margin-top: (\d+)px;", card_css).group(1))
+    header = int(re.search(r"\n  \.top \.wrap \{[^}]*\n    min-height: (\d+)px;", html).group(1))
+    assert margin > header, "the sticky header must not cover the top of the card"

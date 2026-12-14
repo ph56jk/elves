@@ -768,6 +768,7 @@
 
   /* Real-run replay (rows are verbatim from the recorded Run #10 chat) */
   .replay-card {
+    scroll-margin-top: 72px; /* the hero button lands on the card, clear of the sticky header */
     background: var(--bg);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);
@@ -1055,7 +1056,7 @@
     <h2 id="replay-title">Six elves, two models, one shared Archil disk</h2>
     <p class="intro">On 2026-12-10 Santa forked its sandbox into three Claude elves and three Codex elves (this run predates Codex isolation: its Codex elves ran contained, with no shell, in a read-only sandbox and an empty folder checked after each run; Elves now runs Codex MCP-only). They posted READY with commit ids, fetched each other&rsquo;s branches from the git remote on the shared disk, confirmed before Santa merged, and shipped a live app. Every line below is from that run&rsquo;s recorded team chat, played back at 20&times;, and at 160&times; through quiet stretches (&raquo; on the clock). The clock always shows the run&rsquo;s own time.</p>
 
-    <div class="replay-card" data-replay>
+    <div class="replay-card" id="replay-card" data-replay>
       <div class="replay-head">
         <span class="fork-head-title">team chat &middot; north-pole-workshop-dashboard</span>
         <div class="fork-pills">
@@ -1479,7 +1480,7 @@ uv run elves doctor --offline</pre>
   var placeholder = "VIDEO_" + "URL_HERE";
   document.querySelectorAll("a[data-video]").forEach(function (a) {
     if (a.getAttribute("href") !== placeholder) return;
-    a.setAttribute("href", "#replay");
+    a.setAttribute("href", "#replay-card");
     a.title = "The recorded team chat of real run #10, replayed at 20x";
     a.querySelectorAll("[data-video-label]").forEach(function (s) {
       s.textContent = "Replay a real run";
@@ -1506,6 +1507,7 @@ uv run elves doctor --offline</pre>
     var shown = rows.length;
     var frame = 0;
     var last = 0;
+    var used = false; // the visitor has used a control: autoplay never overrides what they chose
 
     function fmt(s) {
       s = Math.max(0, Math.floor(s));
@@ -1557,6 +1559,7 @@ uv run elves doctor --offline</pre>
     }
     function play() {
       if (t >= END) restart();
+      if (frame) clearTimeout(frame); // one timer chain only: a second one would outlive Pause
       last = 0;
       toggle.textContent = "Pause";
       frame = setTimeout(tick, 0);
@@ -1580,9 +1583,9 @@ uv run elves doctor --offline</pre>
       paint();
     }
 
-    toggle.addEventListener("click", function () { if (frame) stop("Play"); else play(); });
-    card.querySelector("[data-replay-restart]").addEventListener("click", function () { restart(); play(); });
-    card.querySelector("[data-replay-all]").addEventListener("click", showAll);
+    toggle.addEventListener("click", function () { used = true; if (frame) stop("Play"); else play(); });
+    card.querySelector("[data-replay-restart]").addEventListener("click", function () { used = true; restart(); play(); });
+    card.querySelector("[data-replay-all]").addEventListener("click", function () { used = true; showAll(); });
 
     var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (calm || !("IntersectionObserver" in window)) {
@@ -1594,8 +1597,8 @@ uv run elves doctor --offline</pre>
     var seen = new IntersectionObserver(function (entries) {
       if (!entries.some(function (e) { return e.isIntersecting; })) return;
       seen.disconnect();
-      play();
-    }, { threshold: 0.35 });
+      if (!used) play();
+    }, { threshold: 0.2 });
     seen.observe(card);
   });
 
