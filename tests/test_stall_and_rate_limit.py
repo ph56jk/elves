@@ -2,6 +2,11 @@
 
 Brains are tiny Python scripts printing Claude stream-json or Codex JSONL frames, so the real subprocess,
 reader thread and timers are exercised.
+
+The stall clock starts before the brain process exists, so its start-up counts against the window. On Windows a
+venv's python.exe is a launcher that starts a second process, and on a loaded machine that alone can take a few
+hundred milliseconds. So the stall windows here are 1 s (each tool call outlasts its window), and the rate-limit
+tests run with no stall window at all.
 """
 
 from __future__ import annotations
@@ -27,7 +32,11 @@ CODEX_STARTED = json.dumps({"type": "item.started", "item": {"id": "i1", "type":
 CODEX_DONE = json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "mcp_tool_call", "tool": "bash", "status": "completed"}})
 
 
-def brain(tmp_path, lines_and_sleeps, *, stall=0.3, timeout=20, parse_event=None, detect=None, exit_code=0):
+STALL = 1.0  # well above a cold Python start on a loaded Windows machine
+LONG_CALL = 1.5  # a tool call that outlasts the stall window
+
+
+def brain(tmp_path, lines_and_sleeps, *, stall=None, timeout=20, parse_event=None, detect=None, exit_code=0):
     """A brain that prints each line (str) or sleeps (float) in order, then exits."""
     steps = []
     for step in lines_and_sleeps:
@@ -55,34 +64,34 @@ def test_grace_matches_the_bridges_longest_tool_call():
 
 
 def test_long_running_tool_call_is_not_a_stall(tmp_path, monkeypatch):
-    """A 1 s `npm test` with a 0.3 s stall window: before the fix this brain was killed as stalled."""
+    """A 1.5 s `npm test` with a 1 s stall window: before the fix this brain was killed as stalled."""
     monkeypatch.setattr(brain_runner, "TOOL_CALL_GRACE_SECONDS", 5)
-    result = brain(tmp_path, [TOOL_USE, 1.0, TOOL_RESULT, RESULT_OK])
+    result = brain(tmp_path, [TOOL_USE, LONG_CALL, TOOL_RESULT, RESULT_OK], stall=STALL)
     assert result.ok, result.error
     assert not result.stalled and result.tool_calls == 1
 
 
 def test_tool_call_that_hangs_past_the_grace_is_a_stall(tmp_path, monkeypatch):
-    monkeypatch.setattr(brain_runner, "TOOL_CALL_GRACE_SECONDS", 0.3)
-    result = brain(tmp_path, [TOOL_USE, 10.0], stall=0.2)
+    monkeypatch.setattr(brain_runner, "TOOL_CALL_GRACE_SECONDS", 0.5)
+    result = brain(tmp_path, [TOOL_USE, 10.0], stall=STALL)
     assert result.stalled and not result.ok
-    assert result.error == "stalled: a tool call made no progress for 0.5s"
+    assert result.error == "stalled: a tool call made no progress for 1.5s"
     assert result.duration_seconds < 6
 
 
 def test_silence_after_a_finished_tool_call_is_still_a_stall(tmp_path, monkeypatch):
     monkeypatch.setattr(brain_runner, "TOOL_CALL_GRACE_SECONDS", 5)
-    result = brain(tmp_path, [TOOL_USE, TOOL_RESULT, 10.0], stall=0.3)
+    result = brain(tmp_path, [TOOL_USE, TOOL_RESULT, 10.0], stall=STALL)
     assert result.stalled
-    assert result.error == "stalled: no tool calls for 0.3s"
-    assert result.duration_seconds < 4  # the grace only applies while a call is in flight
+    assert result.error == "stalled: no tool calls for 1.0s"
+    assert result.duration_seconds < 5  # the grace (5 s) only applies while a call is in flight
 
 
 def test_codex_tool_in_flight_gets_the_grace_too(tmp_path, monkeypatch):
     monkeypatch.setattr(brain_runner, "TOOL_CALL_GRACE_SECONDS", 5)
     adapter = get_adapter("codex")
     done = json.dumps({"type": "turn.completed"})
-    result = brain(tmp_path, [CODEX_STARTED, 1.0, CODEX_DONE, done], parse_event=adapter.parse_event)
+    result = brain(tmp_path, [CODEX_STARTED, LONG_CALL, CODEX_DONE, done], stall=STALL, parse_event=adapter.parse_event)
     assert result.ok, result.error
     assert result.tool_calls == 1
 
