@@ -482,3 +482,22 @@ def test_default_examples_run_smallest_first(tmp_path):
     (tmp_path / "examples" / "small.md").write_text("# Small\n", encoding="utf-8")
     assert [p.name for p in bench.default_example_paths(tmp_path)] == ["small.md", "big.md"]
     assert HttpResponse(200, {}, "").status == 200
+
+
+def test_report_links_say_the_day_their_seven_day_share_ends(tmp_path):
+    """A share link is minted when the job ends: job id start + run time + report.SHARE_SECONDS (Run #8: 12-17 16:16Z)."""
+    url = "https://control.example.archil.com/api/shared/abc"
+    rows = [
+        BenchRow(example="a", title="A", job_id="20261210-1611Z-secret-santa", duration_seconds=300.7, report_url=url),
+        BenchRow(example="b", title="B", job_id="20261231-2350Z-late-job", duration_seconds=900.0, report_url=url),
+        BenchRow(example="c", title="C", job_id="not-a-dated-id", duration_seconds=10.0, report_url=url),
+        BenchRow(example="d", title="D", job_id="20261210-1611Z-no-link", duration_seconds=10.0, report_url=None),
+    ]
+    md = render_results_markdown(rows, out_dir=tmp_path)
+    assert f"[report]({url}) (until 2026-12-17)" in md
+    assert f"[report]({url}) (until 2027-01-08)" in md  # 23:50 + 15 min crosses midnight before the 7 days
+    assert f"[report]({url}) |" in md and md.count("(until ") == 2
+    assert "Archived copies" not in md
+    (tmp_path / "demo-run").mkdir()
+    (tmp_path / "demo-run" / "README.md").write_text("# copies\n", encoding="utf-8")
+    assert "[demo-run/](demo-run/README.md)" in render_results_markdown(rows, out_dir=tmp_path)

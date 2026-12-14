@@ -16,7 +16,7 @@ import shlex
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -292,6 +292,19 @@ def _link(label: str, url: Any) -> str:
     return f"[{label}]({url})" if isinstance(url, str) and _SAFE_URL.fullmatch(url) else "–"
 
 
+def _report_cell(row: BenchRow) -> str:
+    """The report's share link and the UTC day it stops working: job start (from the job id) + run time + 7 days."""
+    from .report import SHARE_SECONDS
+
+    link = _link("report", row.report_url)
+    started = re.match(r"(\d{8}-\d{4})Z-", row.job_id or "")
+    if link == "–" or not started or not is_number(row.duration_seconds):
+        return link
+    start = datetime.strptime(started.group(1), "%Y%m%d-%H%M").replace(tzinfo=timezone.utc)
+    ends = start + timedelta(seconds=float(row.duration_seconds) + SHARE_SECONDS)
+    return f"{link} (until {ends:%Y-%m-%d})"
+
+
 def _plural(count: int, word: str) -> str:
     return f"{count} {word}" + ("" if count == 1 else "s")
 
@@ -395,7 +408,8 @@ mock app's own checks run instead.
 - **QA bugs**: findings of the QA elf's first round, and how many were still open after its last round.
 - **Cost** is the Archil compute estimate of `elves/cost.py` (sandbox minutes x vCPU and GiB hourly rates), not a \
 bill; Claude usage is not included. Keep-alive is the most Santa's kept-up sandbox can add.
-- App links work while Santa's sandbox stays up (`--keep-alive`); report links are seven-day share links."""
+- App links work while Santa's sandbox stays up (`--keep-alive`); report links are seven-day share links, minted \
+when the job ends: the Report column gives the last day each one works."""
 
 
 def render_results_markdown(
@@ -465,9 +479,11 @@ def render_results_markdown(
             fmt_seconds(row.duration_seconds),
             _cost_cell(row.cost_usd, row.keep_alive_cost_usd),
             _link("app", row.app_url),
-            _link("report", row.report_url),
+            _report_cell(row),
         ]
         lines.append("| " + " | ".join(cells) + " |")
+    if out_dir is not None and (out_dir / "demo-run" / "README.md").is_file():
+        lines += ["", "Archived copies of the reports, readable after the links expire: [demo-run/](demo-run/README.md)."]
     lines += ["", "## Time per phase", "", _PHASE_HEADER]
     for row in rows:
         phases = [fmt_seconds(row.step_timings.get(key)) for key, _ in PHASES]
