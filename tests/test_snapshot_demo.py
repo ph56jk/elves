@@ -11,6 +11,7 @@ import gzip
 import io
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 from rich.console import Console
@@ -374,3 +375,23 @@ def test_cli_export_needs_the_archil_key(tmp_path, monkeypatch):
     monkeypatch.delenv("ARCHIL_API_KEY", raising=False)
     res = runner.invoke(app, ["export", "20261210-1611Z-demo", "--env-file", str(tmp_path / "missing.env")])
     assert res.exit_code == 1 and "ARCHIL_API_KEY" in res.output
+
+def test_cli_export_into_a_folder_writes_the_default_file_name(monkeypatch, tmp_path):
+    job = "20261210-1611Z-demo"
+    disk = MemDisk()
+    disk.put_object(f"jobs/{job}/task.md", "# Task\n\nwish list\n")
+    monkeypatch.setattr(cli, "_checked_settings", lambda env_file: Settings(archil_api_key="key-offline", elves_disk_id="dsk-1"))
+    monkeypatch.setattr(archil_client, "open_workshop_disk", lambda settings: disk)
+    res = runner.invoke(app, ["export", job, str(tmp_path)])
+    assert res.exit_code == 0, res.output
+    assert load_snapshot(tmp_path / f"{job}.snapshot.json.gz").job_id == job
+
+
+@pytest.mark.parametrize("path", snapshot_mod.bundled_snapshots(), ids=lambda p: p.name)
+def test_every_bundled_recording_is_a_real_job_listed_in_the_results(path):
+    recorded = load_snapshot(path)
+    root = Path(__file__).resolve().parents[1]
+    published = (root / "docs" / "RESULTS.md").read_text(encoding="utf-8") + (root / "README.md").read_text(encoding="utf-8")
+    assert recorded.job_id in published, "elves/demo_data may only hold recordings of published real runs"
+    assert recorded.note, "say which live run this is (`elves export --note`)"
+    assert path.name == f"{recorded.job_id}.snapshot.json.gz"

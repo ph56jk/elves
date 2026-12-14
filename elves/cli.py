@@ -714,6 +714,8 @@ def export_job(
     try:
         settings = _checked_settings(env_file)
         target = out if out is not None else Path(default_snapshot_name(job))
+        if target.is_dir():  # e.g. `elves export JOB elves/demo_data` writes <job>.snapshot.json.gz inside it
+            target = target / default_snapshot_name(job)
         recorded = export_job_snapshot(
             open_workshop_disk(settings), job, source={"region": settings.archil_region}, note=note
         )
