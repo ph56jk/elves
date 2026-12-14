@@ -12,6 +12,7 @@ laptop, where the security boundary is "zero agent code executes here":
   ``commondir``) is refused, in HEAD's tree and at every imported branch and tag: git honours such a folder's config the
   moment anyone runs git inside it, and ``core.fsmonitor`` there runs a command on a plain ``git status`` (a shell
   prompt or an editor runs that on its own);
+- a bundle without a HEAD commit is refused: it has no tree to inspect, yet its branches could be checked out later;
 - symlinks are checked out as plain files (they can never point outside the destination) and submodules are never
   fetched;
 - if anything fails, the destination is left exactly as it was found.
@@ -391,20 +392,23 @@ def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
                 target, "fetch", "-q", "--no-tags", "--no-recurse-submodules", str(bundle_file),
                 "+refs/remotes/origin/*:refs/remotes/origin/*", what="git fetch of the elf branches",
             )
-            has_head = git.run("rev-parse", "--verify", "-q", "HEAD^{commit}", repo=target).returncode == 0
-            if has_head:
-                problems, warnings, symlinks = inspect_tree(_tree_entries(git, target))
-                problems += _ref_tip_problems(git, target)
-                if problems:
-                    raise UnsafeBundleError(
-                        f"Refusing to check out job {job_id}: " + "; ".join(problems[:10])
-                        + ". Nothing was written."
-                    )
-                # Persist this beyond the initial checkout: a clean HEAD can hide symlink-bearing side branches.
-                git.must(target, "config", "core.symlinks", "false", what="git config")
-                if symlinks:
-                    warnings.append(_describe_symlinks(git, target, symlinks))
-                git.must(target, "reset", "-q", "--hard", "HEAD", what="git checkout")
+            # Persisted before anything else is decided: every branch checked out later gets plain-file symlinks too.
+            git.must(target, "config", "core.symlinks", "false", what="git config")
+            if git.run("rev-parse", "--verify", "-q", "HEAD^{commit}", repo=target).returncode != 0:
+                raise UnsafeBundleError(
+                    f"Refusing to import job {job_id}: its bundle has no HEAD commit, so there is no tree to inspect "
+                    "before a checkout (Santa's bundle always carries one; this one was replaced or damaged). "
+                    "Nothing was written."
+                )
+            problems, warnings, symlinks = inspect_tree(_tree_entries(git, target))
+            problems += _ref_tip_problems(git, target)
+            if problems:
+                raise UnsafeBundleError(
+                    f"Refusing to check out job {job_id}: " + "; ".join(problems[:10]) + ". Nothing was written."
+                )
+            if symlinks:
+                warnings.append(_describe_symlinks(git, target, symlinks))
+            git.must(target, "reset", "-q", "--hard", "HEAD", what="git checkout")
         except BaseException:
             _discard(target, created=created)
             raise
