@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -110,13 +111,37 @@ _SECRET_PREFIXES = (
 _SECRET_FRAGMENTS = ("API_KEY", "AUTH_TOKEN", "ACCESS_TOKEN", "BOT_TOKEN", "SECRET", "PASSWORD")
 
 
+def which_absolute(name: str, path: str | None = None) -> str | None:
+    """``shutil.which(name)``, searching only the absolute ``PATH`` entries: never the current folder.
+
+    ``shutil.which`` and Windows' own program search resolve an empty or relative entry ('.', '', 'tools', an
+    unexpanded '%LOCALAPPDATA%\\bin') against the current folder, and ``elves pull JOB .`` checks agent-written
+    files out there: a committed ``claude.exe`` or ``node.exe`` would run on the laptop. The CLI's
+    ``NoDefaultCurrentDirectoryInExePath`` guard only keeps the current folder itself out of the search.
+    """
+    if path is None:
+        path = os.environ.get("PATH")
+        if path is None:  # unset: the default search path, as exec and shutil.which use
+            try:
+                path = os.confstr("CS_PATH")
+            except (AttributeError, ValueError):
+                path = os.defpath
+    entries = (entry.strip().strip('"') for entry in (path or "").split(os.pathsep))
+    absolute = os.pathsep.join(entry for entry in entries if entry and os.path.isabs(entry))
+    found = shutil.which(name, path=absolute) if absolute else None
+    if found is None or os.path.dirname(found) == os.curdir:  # without the guard Windows tries '.' first
+        return None
+    return found
+
+
 def resolve_cli_binary(name: str) -> str:
     """Resolve ``.cmd`` / ``.exe`` CLI shims on Windows while keeping bare command names on POSIX.
 
-    A ``.cmd`` shim must still go through :func:`spawn_argv` before it is started.
+    Only absolute ``PATH`` entries count (:func:`which_absolute`). A ``.cmd`` shim must still go through
+    :func:`spawn_argv` before it is started.
     """
     if os.name == "nt":
-        return shutil.which(name) or name
+        return which_absolute(name) or name
     return name
 
 
@@ -152,7 +177,7 @@ def _shim_target(shim: Path, depth: int = 0) -> list[str] | None:
     if suffix in _BATCH_SUFFIXES:
         return _shim_target(target, depth + 1) if depth < 3 else None
     node = shim.parent / "node.exe"  # the shim prefers a node.exe next to itself, then node on PATH
-    interpreter = str(node) if node.is_file() else shutil.which("node")
+    interpreter = str(node) if node.is_file() else which_absolute("node")
     return [interpreter, str(target)] if interpreter else None
 
 
@@ -170,7 +195,18 @@ def spawn_argv(argv: Iterable[str]) -> list[str]:
     if os.name != "nt" or not args:
         return args
     program = args[0]
-    found = program if os.path.dirname(program) else (shutil.which(program) or program)
+    found = program if os.path.dirname(program) else which_absolute(program)
+    if found is None:
+        stray = shutil.which(program)
+        if stray is not None:  # reachable only through the current folder or a relative PATH entry
+            raise FileNotFoundError(
+                errno.ENOENT,
+                f"{program} is on PATH only through the current folder or a relative PATH entry ({stray}), "
+                f"and Elves does not start programs from there. Put the folder that holds {program} on PATH "
+                "as an absolute path.",
+                stray,
+            )
+        found = program  # not installed: Popen reports it
     if not found.lower().endswith(_BATCH_SUFFIXES):
         return [found, *args[1:]]
     target = _shim_target(Path(found))

@@ -415,9 +415,10 @@ def launch_interactive(command: list[str], *, cwd: str, env: dict[str, str]) -> 
 
     SIGTERM or SIGHUP to this process (turned into KeyboardInterrupt) stops the child before cleanup starts.
     """
-    from .brains.base import spawn_argv
+    from .brains.base import spawn_argv, which_absolute
 
-    executable = shutil.which(command[0], path=env.get("PATH")) or command[0]
+    # Absolute PATH entries only: the current folder may hold an agent-written claude.exe.
+    executable = which_absolute(command[0], path=env.get("PATH")) or command[0]
     # On Windows never through an npm claude.cmd: cmd.exe would cut a multi-line first message and drop the later
     # flags, --tools "" (no local tools) and --strict-mcp-config among them.
     argv = spawn_argv([executable, *command[1:]])

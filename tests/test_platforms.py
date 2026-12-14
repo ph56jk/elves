@@ -58,7 +58,7 @@ def test_resolve_cli_binary_uses_which_on_windows_only(monkeypatch: pytest.Monke
     assert brain_base.resolve_cli_binary("claude") == "claude"
 
     monkeypatch.setattr(brain_base.os, "name", "nt")
-    monkeypatch.setattr(brain_base.shutil, "which", lambda name: rf"C:\npm\{name}.CMD")
+    monkeypatch.setattr(brain_base.shutil, "which", lambda name, *args, **kwargs: rf"C:\npm\{name}.CMD")
     assert brain_base.resolve_cli_binary("claude") == r"C:\npm\claude.CMD"
     assert brain_runner.build_claude_brain_cmd("hi", Path("m.json"))[0] == r"C:\npm\claude.CMD"
 

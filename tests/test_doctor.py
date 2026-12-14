@@ -47,7 +47,7 @@ def auth_runner(command, *, env, timeout):
 
 @pytest.fixture
 def installed_binaries(monkeypatch):
-    monkeypatch.setattr(doctor.shutil, "which", lambda name: f"/fake/bin/{name}")
+    monkeypatch.setattr(doctor.shutil, "which", lambda name, *args, **kwargs: f"/fake/bin/{name}")
 
 
 class ProbeBox:
