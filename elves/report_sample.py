@@ -16,6 +16,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .brains import get_adapter
 from .models import (
     BoardEntry,
     ChatMessage,
@@ -48,10 +49,11 @@ _FOCUS = [
     ("api", "API routes", "Implement POST /api/groups, POST /api/groups/:id/people and GET /api/reveal/:token.",
      ["server.js", "src/routes.js"]),
     ("ui", "Festive UI", "Build the single-page UI: group form, participant list, draw button and reveal page.",
-     ["public/"]),
+     ["public/index.html", "public/app.js", "public/style.css"]),
     ("draw", "Draw algorithm", "Implement a derangement draw with exclusions and a seeded shuffle for tests.",
      ["src/draw.js"]),
-    ("tests", "Tests", "Write node:test suites for the API contract and the draw invariants.", ["test/"]),
+    ("tests", "Tests", "Write node:test suites for the API contract and the draw invariants.",
+     ["test/api.test.js", "test/draw.test.js"]),
     ("store", "Storage", "Keep groups in memory behind a small store module with TTL cleanup.", ["src/store.js"]),
 ]
 
@@ -77,8 +79,21 @@ def _task(index: int) -> TaskSpec:
     return TaskSpec(id=f"{focus_id}-{index}", agent=f"elf-{index}", title=title, instructions=instructions, owns=owns)
 
 
-def _events(rng: random.Random, agent: str, start: int, end: int, tools: list[str], count: int) -> list[LogEvent]:
-    """``count`` tool calls spread over ``[start, end]``; ``ts_ms`` is when each call finished, like the bridge."""
+def _events(
+    rng: random.Random,
+    agent: str,
+    start: int,
+    end: int,
+    tools: list[str],
+    count: int,
+    write_paths: tuple[str, ...] = (),
+) -> list[LogEvent]:
+    """``count`` tool calls spread over ``[start, end]``; ``ts_ms`` is when each call finished, like the bridge.
+
+    ``write_paths`` are the paths write_file/edit_file events may name: the files the agent owns, so the sample
+    never shows an elf writing outside its ownership. Agents whose tool list never writes (Santa, the QA elf)
+    need none.
+    """
     events = []
     cursor = start + rng.randint(300, 1500)
     gap = max(400, (end - start) // max(1, count))
@@ -96,17 +111,22 @@ def _events(rng: random.Random, agent: str, start: int, end: int, tools: list[st
             "board_update": rng.randint(50, 150),
         }[tool]
         finished = min(end, cursor + duration)
-        args = {
-            "bash": {"command": rng.choice(["node --test", "npm test", "node --check server.js", "git status --short"])},
-            "write_file": {"path": rng.choice(["server.js", "src/routes.js", "public/app.js", "src/draw.js"])},
-            "edit_file": {"path": rng.choice(["server.js", "public/index.html", "test/draw.test.js"])},
-            "read_file": {"path": rng.choice(["CONTRACT.md", "package.json", "src/store.js"])},
-            "list_files": {"path": "."},
-            "grep": {"pattern": rng.choice(["/api/groups", "reveal", "TODO"])},
-            "chat_say": {"message": "progress update"},
-            "chat_read": {},
-            "board_update": {"status": "working"},
-        }[tool]
+        if tool == "bash":
+            args = {"command": rng.choice(["node --test", "npm test", "node --check server.js", "git status --short"])}
+        elif tool in ("write_file", "edit_file"):
+            args = {"path": rng.choice(write_paths)}
+        elif tool == "read_file":
+            args = {"path": rng.choice(["CONTRACT.md", "package.json", "src/store.js"])}
+        elif tool == "list_files":
+            args = {"path": "."}
+        elif tool == "grep":
+            args = {"pattern": rng.choice(["/api/groups", "reveal", "TODO"])}
+        elif tool == "chat_say":
+            args = {"message": "progress update"}
+        elif tool == "board_update":
+            args = {"status": "working"}
+        else:  # chat_read
+            args = {}
         ok = not (tool == "bash" and rng.random() < 0.12)
         events.append(
             LogEvent(ts_ms=finished, agent=agent, tool=tool, duration_ms=duration, ok=ok, args=args,
@@ -125,7 +145,9 @@ def sample_report_data(elves: int = 4, *, long_message: bool = True, seed: int =
     phases = _phase_bounds()
     names = [f"elf-{i}" for i in range(1, elves + 1)]
     team = {name: _brain(i) for i, name in enumerate(names, start=1)}
-    contained = sorted({b for b in team.values() if b == "codex"})
+    # The sample team is claude/codex, and neither brain kind requires contained mode, so the report shows no
+    # containment notice. The derivation follows the real adapter rule, so it stays right if the mix changes.
+    contained = sorted({b for b in team.values() if get_adapter(b).requires_allow_contained})
     tasks = [_task(i) for i in range(1, elves + 1)]
     plan = WorkshopPlan(
         summary="Secret Santa app: an HTTP API, a festive single-page UI and node:test suites around a fair draw.",
@@ -152,8 +174,10 @@ def sample_report_data(elves: int = 4, *, long_message: bool = True, seed: int =
     }
     work_tools = ["read_file", "write_file", "write_file", "edit_file", "bash", "bash", "grep", "chat_say", "chat_read",
                   "board_update"]
-    for name in names:
-        tool_logs[name] = _events(rng, name, work_start, work_end, work_tools, rng.randint(14, 24))
+    for name, task in zip(names, tasks):
+        tool_logs[name] = _events(
+            rng, name, work_start, work_end, work_tools, rng.randint(14, 24), write_paths=tuple(task.owns)
+        )
 
     commits_by_agent = {name: [f"{rng.getrandbits(28):07x} feat: {task.title.lower()}"] for name, task in zip(names, tasks)}
     commits_by_agent["santa"] = [f"{rng.getrandbits(28):07x} Merge {name}" for name in names] + [
@@ -179,9 +203,15 @@ def sample_report_data(elves: int = 4, *, long_message: bool = True, seed: int =
         detail = (
             "Draw invariants I am testing: every participant gives exactly one gift and receives exactly one; nobody "
             "draws themselves; exclusions (couples) are respected when possible and the API answers 409 when they "
-            "cannot be; a seeded shuffle makes the tests repeatable. "
+            "cannot be; a seeded shuffle makes the tests repeatable. The tricky part turned out to be the retry "
+            "loop: naive redraw-until-valid is fine for small groups, but with many exclusions it can spin for a "
+            "while, so I build the derangement with a rejection cap and fall back to a constructive backtracking "
+            "pass. Edge cases covered so far: two participants, three with one exclusion pair, and a twenty-person "
+            "group with crossed exclusions. The API returns the pair count rather than the pairs themselves, since "
+            "the reveal links carry the actual assignments. I also checked that a reshuffle after adding a late "
+            "participant never reuses an old token. "
         )
-        chat_lines.append((work_start + 88_000, names[-1], f"@santa {detail * 4}Done for now, back to the board."))
+        chat_lines.append((work_start + 88_000, names[-1], f"@santa {detail}Done for now, back to the board."))
     chat_lines += [
         (work_end - 4_000, names[0], "@santa all my tests pass locally (node --test)."),
         (integrate_start + 6_000, "santa", "Merging branches. Conflict in server.js between elf-1 and elf-2; repairing."),
@@ -256,8 +286,8 @@ def sample_report_data(elves: int = 4, *, long_message: bool = True, seed: int =
         "team": team,
         "contained_brains": contained,
         "contained_dir_checks": [
-            {"agent": name, "brain": "codex", "clean": True, "unexpected_entries": []}
-            for name in names if team[name] == "codex"
+            {"agent": name, "brain": team[name], "clean": True, "unexpected_entries": []}
+            for name in names if team[name] in contained
         ],
         "ownership_checks": [
             {"agent": name, "branch": f"{name}/{task.id}", "touched": task.owns, "owned": task.owns,
