@@ -172,6 +172,11 @@ def _format_orchestrator_error(exc: OrchestratorError) -> tuple[str, str | None]
             "Run `claude` and type /login to log in with your claude.ai account (check with `claude auth status`), "
             "then retry; or use --mock."
         )
+    # Before the merge branch: install and test output may name packages such as merge-descriptors.
+    elif lower.startswith("integration install"):
+        hint = "Open the job report to see the install output (a misspelled or unpublished package fails the install)."
+    elif lower.startswith("integration tests timed out"):
+        hint = "The test command never exited: make the tests close every server, timer or watcher they start."
     elif "codex" in lower and "not installed" in lower:
         hint = (
             "Install Codex CLI (`npm install -g @openai/codex`), run `codex login` with your ChatGPT account, "

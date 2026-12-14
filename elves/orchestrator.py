@@ -2083,6 +2083,22 @@ def _pending_merge_scope(pending: list[str]) -> str:
     )
 
 
+# Archil stops an install or test command still running at its timeout_seconds (300 s in the loops below): the
+# result's status is "timed_out" and its exit code may be None, so its output can end in passing tests.
+_TIMED_OUT_NOTE = (
+    "The command was stopped after 300 s because it had not exited, even if its output looks like a success: "
+    "something it starts (a server, timer or watcher) probably keeps it running. Make it finish on its own."
+)
+
+
+def _integration_failure(install: Any, tested: Any) -> str:
+    """Name the integration step that failed: "install failed", "tests failed" or "<step> timed out (...)"."""
+    step, res = ("install", install) if install.exit_code != 0 else ("tests", tested)
+    if getattr(res, "status", None) == "timed_out":
+        return f"{step} timed out (still running after 300 s)"
+    return f"{step} failed"
+
+
 def _integrate(
     run: _Run,
     plan: WorkshopPlan,
@@ -2235,10 +2251,10 @@ def _integrate(
         result.test_counts = parse_test_counts((tested.stdout or "") + "\n" + (tested.stderr or ""))
         if result.tests_passed:
             break
+        what = _integration_failure(install, tested)
         if mock or result.integration_heal_rounds >= MAX_HEAL_ROUNDS:
-            raise OrchestratorError("integration tests failed:\n" + output[-800:])
-        what = "install failed" if install.exit_code != 0 else "tests failed"
-        heal(f"{what} after merging all branches", output)
+            raise OrchestratorError(f"integration {what}:\n" + output[-800:])
+        heal(f"{what} after merging all branches", output, _TIMED_OUT_NOTE if "timed out" in what else "")
     # Santa's merges and repairs only (the elves' own commits are listed under their names). Merges of
     # earlier waves were already pushed, so they are not in this range: keep them, oldest first.
     santa_commits = result.commits_by_agent.setdefault("santa", [])
@@ -2480,7 +2496,7 @@ def _run_qa_loop(
                 else install
             )
             if install.exit_code != 0 or tested.exit_code != 0:
-                print_warning(console, "QA repair left the integration tests failing")
+                print_warning(console, f"the integration {_integration_failure(install, tested)} after the QA repair")
                 break
             _sh(run.santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push QA repair")
             _export_bundle(run, result, console, when=" after the QA repairs")  # `elves pull` gets repaired code
