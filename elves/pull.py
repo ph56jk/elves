@@ -310,7 +310,7 @@ def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
             raise
 
         count_text = git.output(target, "rev-list", "--count", "HEAD")
-        commits = int(count_text) if count_text.isdigit() else 0
+        commits = int(count_text) if (count_text.isascii() and count_text.isdigit()) else 0
         branches_raw = git.output(target, "branch", "-a", "--format=%(refname:short)")
         branches = [line.strip() for line in branches_raw.splitlines() if line.strip()]
         graph = git.output(target, "log", "--graph", "--oneline", "--decorate", "--all", "-n", "25")

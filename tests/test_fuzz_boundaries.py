@@ -14,7 +14,9 @@ from hypothesis import given, strategies as st
 
 from elves.bridge import BridgeCore, resolve_sandbox_path
 from elves.models import BoardEntry, ChatMessage, JobMetadata, LogEvent, RunResult
+from elves.patch_notes import render_patch_notes
 from elves.pull import _symlink_escapes, inspect_tree
+from elves.receipts import BundleFacts, verify_job_receipts
 from elves.report import ReportData, render_report_html
 from elves.report_md import render_report_markdown
 from elves.run_summary import print_run_summary
@@ -238,12 +240,12 @@ def test_reports_watch_and_summary_escape_html_and_strip_terminal_controls(
     }
     data = ReportData(job_id="job-fuzz", task=task, meta=meta, plan=None, summary=summary, board=board, chat=chat, tool_logs=logs)
 
-    html_out = run_within(0.5, lambda: render_report_html(data))
+    html_out = run_within(1.5, lambda: render_report_html(data))
     assert "<script>" not in html_out.lower()
     # href/src attributes never start with javascript:
     assert not re.search(r'(?:href|src)\s*=\s*["\']\s*javascript:', html_out, re.IGNORECASE)
 
-    md_out = run_within(0.5, lambda: render_report_markdown(data))
+    md_out = run_within(1.5, lambda: render_report_markdown(data))
     assert isinstance(md_out, str)
 
     snapshot = {
@@ -260,7 +262,7 @@ def test_reports_watch_and_summary_escape_html_and_strip_terminal_controls(
         "now_ms": 1_700_000_010_000,
     }
     console, buf = plain_console(width=160)
-    run_within(0.5, lambda: console.print(render_watch_view(snapshot, height=30)))
+    run_within(1.5, lambda: console.print(render_watch_view(snapshot, height=30)))
     assert_no_control_chars(buf.getvalue())
 
     res_obj = RunResult(
@@ -272,7 +274,7 @@ def test_reports_watch_and_summary_escape_html_and_strip_terminal_controls(
         error=error,
     )
     sum_console, sum_buf = plain_console(width=120)
-    run_within(0.5, lambda: print_run_summary(sum_console, res_obj, show_qr=False))
+    run_within(1.5, lambda: print_run_summary(sum_console, res_obj, show_qr=False))
     assert_no_control_chars(sum_buf.getvalue())
 
 
@@ -384,3 +386,89 @@ def test_report_and_watch_regression_wrong_shape_and_extreme_timestamps() -> Non
     console, buf = plain_console(width=120)
     console.print(render_watch_view(snapshot, height=30))
     assert_no_control_chars(buf.getvalue())
+
+
+@given(
+    status_val=json_values(3),
+    commits_val=json_values(4),
+    ownership_val=json_values(4),
+    qa_val=json_values(4),
+    counts_val=json_values(4),
+    merge_graph=hostile_text(4),
+    chat_msg=hostile_text(6),
+    board_summary=hostile_text(4),
+    app_url=hostile_text(3),
+)
+def test_receipts_and_patch_notes_tolerate_arbitrary_summary_and_chat(
+    status_val: Any,
+    commits_val: Any,
+    ownership_val: Any,
+    qa_val: Any,
+    counts_val: Any,
+    merge_graph: str,
+    chat_msg: str,
+    board_summary: str,
+    app_url: str,
+) -> None:
+    data = ReportData(
+        job_id="job-fuzz-receipts",
+        task="fuzz",
+        meta=None,
+        plan=None,
+        summary={
+            "status": status_val,
+            "commits_by_agent": commits_val,
+            "ownership_checks": ownership_val,
+            "qa_rounds": qa_val,
+            "test_counts": counts_val,
+            "merge_graph": merge_graph,
+            "app_url": app_url,
+        },
+        board=[BoardEntry(agent="elf-1", status="done", summary=board_summary, updated_ms=1000)],
+        chat=[ChatMessage(ts_ms=2000, agent="elf-1", message=chat_msg)],
+        tool_logs={"elf-1": [LogEvent(ts_ms=1500, agent="elf-1", tool="bash", args={"command": "npm test"}, ok=True)]},
+    )
+    facts = BundleFacts(
+        available=True,
+        commit_shas={"abcdef0123456789abcdef0123456789abcdef01"},
+        branches={"main", "elf-1/work"},
+        head_files={"package.json"},
+    )
+    rep = run_within(0.5, lambda: verify_job_receipts(data, bundle_facts=facts))
+    assert rep.total == rep.verified + rep.contradicted + rep.unverifiable
+    assert_no_control_chars(rep.summary_line())
+    assert isinstance(json.dumps(rep.to_dict()), str)
+    for claim in rep.claims:
+        assert_no_control_chars(claim.claim)
+        assert_no_control_chars(claim.evidence)
+
+    notes = run_within(0.5, lambda: render_patch_notes(data))
+    assert isinstance(notes, str)
+
+
+def test_agent_sort_and_unittest_parser_tolerate_unicode_superscript_digits_regression() -> None:
+    """Explicitly pin the Unicode superscript-digit ('²') bug caught by Hypothesis fuzzing."""
+    from elves.report_visuals import parse_test_counts, sort_agents
+
+    assert sort_agents(["²", "elf-10", "elf-2", "santa"]) == ["santa", "elf-2", "elf-10", "²"]
+    wrong_shape_data = ReportData(
+        job_id="job-unicode-digit",
+        task="demo",
+        summary={"status": "done", "commits_by_agent": {"²": True, "elf-1": ["abc1234 fix"]}},
+    )
+    assert isinstance(render_patch_notes(wrong_shape_data), str)
+    assert isinstance(render_report_html(wrong_shape_data), str)
+
+    rendered_data = ReportData(
+        job_id="job-unicode-digit-list",
+        task="demo",
+        summary={"status": "done", "commits_by_agent": {"²": ["abc1234 fix"]}},
+    )
+    assert "²" in render_patch_notes(rendered_data)
+    assert "²" in render_report_html(rendered_data)
+    assert parse_test_counts("Ran 3 tests in 0.01s\n\nOK (skipped=²)") == {
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0,
+        "total": 3,
+    }

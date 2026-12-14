@@ -56,13 +56,15 @@ def _esc(value: Any) -> str:
 
 # --------------------------------------------------------------------------- agent order and colors
 
-_NUMBER_RUN = re.compile(r"(\d+)")
+_NUMBER_RUN = re.compile(r"([0-9]+)")
 SANTA_HUE = 2
 _BASE_HUES = (205, 145, 38, 285, 175, 325, 100, 15)
 
 
 def _natural(name: str) -> tuple[Any, ...]:
-    return tuple(int(part) if part.isdigit() else part.lower() for part in _NUMBER_RUN.split(name))
+    return tuple(
+        int(part) if (part.isascii() and part.isdigit()) else part.lower() for part in _NUMBER_RUN.split(name)
+    )
 
 
 def agent_sort_key(name: str) -> tuple[Any, ...]:
@@ -263,8 +265,9 @@ def _unittest_blocks(text: str) -> list[dict[str, int]]:
         details: dict[str, int] = {}
         for part in (result.group(2) or "").split(","):
             name, _, value = part.partition("=")
-            if value.strip().isdigit():
-                details[name.strip()] = int(value)
+            cleaned = value.strip()
+            if cleaned.isascii() and cleaned.isdigit():
+                details[name.strip()] = int(cleaned)
         total = int(ran.group(1))
         failed = details.get("failures", 0) + details.get("errors", 0) + details.get("unexpected successes", 0)
         skipped = details.get("skipped", 0) + details.get("expected failures", 0)

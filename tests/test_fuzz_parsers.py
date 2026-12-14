@@ -15,11 +15,17 @@ from hypothesis import given, strategies as st
 from pydantic import ValidationError
 
 from elves.acceptance import Check, CheckSyntaxError, checks_from_markdown, parse_check
-from elves.models import IntegrationConfig, TaskSpec, WorkshopPlan
+from elves.config import Settings
+from elves.models import ChatMessage, IntegrationConfig, TaskSpec, WorkshopPlan
+from elves.notify import NotifyTarget, parse_notify_target
+from elves.preflight import PreflightError, check_archil_key
+from elves.repo_inspect import RepoProfile, detect_repo_profile, validate_repo_url
 from elves.report_visuals import format_test_counts, parse_test_counts
+from elves.review import ReviewParseError, ReviewResult, parse_review_output
 from elves.santa import PlanningError, _loads_loose, extract_structured_json, validate_plan
+from elves.say import MAX_SAY_CHARS, format_operator_notes_for_santa, sanitize_say_message
 from elves.task_loader import resolve_task
-from fuzz_strategies import hostile_text, json_values, run_within
+from fuzz_strategies import assert_no_control_chars, hostile_text, json_values, run_within
 
 
 # ----------------------------------------------------------------------------- Santa plan parsing & validation
@@ -210,3 +216,108 @@ def test_checks_from_markdown_only_returns_list_or_syntax_error_fast(markdown: s
         assert all(isinstance(c, Check) for c in checks)
 
     run_within(0.25, call)
+
+
+# ----------------------------------------------------------------------------- Phase 6-8 parsers & validators
+
+
+@given(url=hostile_text(6))
+def test_validate_repo_url_only_accepts_clean_git_urls(url: str) -> None:
+    def call() -> None:
+        try:
+            cleaned = validate_repo_url(url)
+        except ValueError:
+            return
+        assert cleaned == cleaned.strip() and cleaned
+        assert not cleaned.startswith("-")
+        assert not cleaned.lower().startswith("ext::")
+        assert "\0" not in cleaned and "\n" not in cleaned and "\r" not in cleaned
+
+    run_within(0.25, call)
+
+
+@given(
+    files=st.lists(hostile_text(3), max_size=25),
+    pkg=st.one_of(
+        st.none(),
+        hostile_text(6),
+        json_values(5).map(lambda val: json.dumps(val, allow_nan=True)),
+    ),
+    url=hostile_text(3),
+    branch=hostile_text(2),
+)
+def test_detect_repo_profile_tolerates_arbitrary_manifests_and_paths(
+    files: list[str], pkg: str | None, url: str, branch: str
+) -> None:
+    manifests = {"package.json": pkg} if pkg is not None else None
+    profile = run_within(
+        0.5,
+        lambda: detect_repo_profile(files, manifests=manifests, url=url, default_branch=branch, shallow=True, size_kb=10),
+    )
+    assert isinstance(profile, RepoProfile)
+    assert isinstance(profile.to_dict(), dict)
+
+
+@given(
+    raw_key=st.one_of(
+        st.none(),
+        hostile_text(4),
+        st.just("sk-ant-fuzzsecret00001234"),
+        st.just("sk-proj-fuzzsecret00001234"),
+    )
+)
+def test_check_archil_key_never_crashes_or_leaks_pasted_sk_keys(raw_key: str | None) -> None:
+    try:
+        check_archil_key(Settings(archil_api_key=raw_key))
+    except PreflightError as exc:
+        combined = f"{exc} {exc.hint or ''}"
+        assert "fuzzsecret00001234" not in combined
+
+
+@given(
+    text=hostile_text(10),
+    agent=st.sampled_from(["you", "elf-1", "santa"]),
+)
+def test_say_sanitizers_strip_controls_and_bound_output(text: str, agent: str) -> None:
+    try:
+        cleaned = sanitize_say_message(text)
+    except ValueError:
+        cleaned = None
+    if cleaned is not None:
+        assert 1 <= len(cleaned) <= MAX_SAY_CHARS
+        assert_no_control_chars(cleaned)
+
+    notes = format_operator_notes_for_santa([ChatMessage(ts_ms=1000, agent=agent, message=text)])
+    assert len(notes) <= 2000
+    assert_no_control_chars(notes)
+
+
+@given(spec=hostile_text(5))
+def test_parse_notify_target_returns_target_or_value_error(spec: str) -> None:
+    try:
+        target = parse_notify_target(spec)
+    except ValueError:
+        return
+    assert isinstance(target, NotifyTarget)
+    assert target.kind in {"ntfy", "telegram"}
+
+
+@given(
+    raw=st.one_of(
+        hostile_text(8),
+        json_values(6).map(lambda val: json.dumps(val, allow_nan=True)),
+    )
+)
+def test_parse_review_output_returns_clean_result_or_parse_error(raw: str) -> None:
+    def call() -> None:
+        try:
+            res = parse_review_output(raw)
+        except ReviewParseError:
+            return
+        assert isinstance(res, ReviewResult)
+        assert res.verdict in {"approve", "request_changes"}
+        for finding in res.findings:
+            assert_no_control_chars(finding.file)
+            assert_no_control_chars(finding.summary)
+
+    run_within(0.5, call)
