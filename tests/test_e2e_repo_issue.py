@@ -364,6 +364,28 @@ def test_repo_whose_head_names_a_missing_branch_builds_on_the_existing_one(monke
     assert {"src/legacy.js", "src/store.js", "src/api.js"} <= set(h.main_tree())
 
 
+# ------------------------------------------------------------------------------------- --repo: CONTRACT.md
+CONTRACT_COMMIT = "git add CONTRACT.md && git commit -q -m 'chore: add CONTRACT.md' && git push -q origin main"
+
+
+def test_repo_whose_gitignore_covers_the_contract_still_commits_it(monkeypatch):
+    """The upstream ignores `*.md` (except README.md): `git add CONTRACT.md` refuses an ignored path, so the --repo
+    CONTRACT.md step must force it in."""
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    seed_upstream(h.world, REPO_URL, {**JS_FILES, ".gitignore": "node_modules/\n.env\n*.md\n!README.md\n"})
+    h.run(repo_url=REPO_URL)
+    h.assert_clean_exit("done")
+    assert "CONTRACT: Holiday wish list" in h.main_tree()["CONTRACT.md"]
+    assert CONTRACT_COMMIT.replace("git add ", "git add -f ") in santa(h).commands
+
+
+def test_fresh_run_commits_the_contract_with_the_same_command_as_ever(monkeypatch):
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    h.run()
+    h.assert_clean_exit("done")
+    assert CONTRACT_COMMIT in santa(h).commands
+
+
 class AnsweringSandbox:
     """Answers each command with the first ``answers`` entry whose key it contains; anything else succeeds."""
 
@@ -622,3 +644,17 @@ def test_real_git_head_naming_a_missing_branch_falls_back_to_an_existing_one(rea
     assert (main_branch, info["file_count"], "package.json" in tree) == ("trunk", 3, True), real.sb.commands
     assert git(real, "symbolic-ref", "--short", "HEAD", cwd=real.work).strip() == "trunk"
     assert git(real, "ls-files", cwd=real.work).split() == ["README.md", "history.txt", "package.json"]
+
+
+@needs_git
+def test_real_git_adds_an_ignored_contract_only_with_force(real):
+    """What the fake git models for the CONTRACT.md step of a --repo run whose .gitignore covers CONTRACT.md."""
+    from elves.orchestrator import _clone_and_inspect_repo
+
+    url = make_upstream(real, files={".gitignore": "*.md\n!README.md\n", "README.md": "# legacy\n"})
+    _clone_and_inspect_repo(real.sb, real.repo, url)
+    (real.work / "CONTRACT.md").write_text("# CONTRACT\n", encoding="utf-8")
+    refused = real.sb.exec("git add CONTRACT.md", cwd="work")
+    assert refused.exit_code == 1, refused.stderr
+    assert "The following paths are ignored by one of your .gitignore files:\nCONTRACT.md\n" in refused.stderr
+    assert real.sb.exec("git add -f CONTRACT.md && git commit -q -m 'chore: add CONTRACT.md'", cwd="work").exit_code == 0

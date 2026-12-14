@@ -22,7 +22,8 @@ You can also pair `--repo` with `--issue` when extending a project from a GitHub
    - **Monorepos:** `workspaces`, `pnpm-workspace.yaml`, `turbo.json`, `nx.json`, or multiple nested manifests under `packages/`, `apps/`, `services/`.
    - **Missing tests:** flags repositories with no test files or placeholder `"no test specified"` scripts so Santa assigns test creation explicitly.
    - **No forced `package.json` creation:** Santa's plan validator switches to `require_package_json=False` for `--repo` jobs so non-Node repositories or repos with pre-existing manifests pass validation without spurious ownership rules.
-7. **Report telemetry.** The detected `RepoProfile` (`url` redacted, branch, shallow/full clone mode, stack, monorepo workspaces, commands, notes) is stored on `meta.json` / `summary.json` (`repo_info`) and rendered in both the HTML and Markdown **Repository** sections.
+7. **The contract lands on the default branch.** Santa commits the plan's `CONTRACT.md` on top of the upstream code before the elves branch from it. It is added with `git add -f`, so a repository whose `.gitignore` covers it (for example `*.md`) still gets the contract.
+8. **Report telemetry.** The detected `RepoProfile` (`url` redacted, branch, shallow/full clone mode, stack, monorepo workspaces, commands, notes) is stored on `meta.json` / `summary.json` (`repo_info`) and rendered in both the HTML and Markdown **Repository** sections.
 
 ## Limitations on existing repositories
 

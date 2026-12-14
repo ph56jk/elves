@@ -2951,9 +2951,10 @@ def run_job(
         result.sandboxes_used = 1 + elves_count
         write_plan(disk, job_id, plan)
         santa_core.write_file("CONTRACT.md", plan.contract)
+        add_contract = "git add -f CONTRACT.md" if repo_url else "git add CONTRACT.md"  # --repo: may be gitignored
         _sh(
             run.santa,
-            f"git add CONTRACT.md && git commit -q -m 'chore: add CONTRACT.md' && git push -q origin {shlex.quote(main_branch)}",
+            f"{add_contract} && git commit -q -m 'chore: add CONTRACT.md' && git push -q origin {shlex.quote(main_branch)}",
             cwd=WORK,
             what="santa: commit CONTRACT.md",
             rerun_safe=False,
