@@ -25,7 +25,7 @@ from rich.table import Table
 from rich.text import Text
 
 from .models import BoardEntry
-from .pull import _download_bundle, _Git
+from .pull import _download_bundle, _Git, _git_executable
 from .report_visuals import public_text
 from .review import is_reviewer_identity
 from .term import safe_text, terminal_safe
@@ -580,7 +580,7 @@ def _list_head_files(git: _Git, repo: Path) -> list[str] | None:
     import threading  # only this streamed listing needs a watchdog thread
 
     proc = subprocess.Popen(
-        ["git", *git.config, "-C", str(repo), "ls-tree", "-r", "--name-only", "-z", "HEAD"],
+        [git.executable, *git.config, "-C", str(repo), "ls-tree", "-r", "--name-only", "-z", "HEAD"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -634,7 +634,12 @@ def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
             work = Path(tmpdir)
             bundle_path = work / "repo.bundle"
             bundle_path.write_bytes(bundle_bytes)
-            git = _Git(work)
+            # By its absolute path, as pull does: Windows looks for a bare "git" in the current folder first, and
+            # `elves receipts` may well run inside a pulled job folder holding a git.exe an agent committed.
+            git_exe = _git_executable()
+            if git_exe is None:
+                raise RuntimeError("git was not found on PATH")
+            git = _Git(work, executable=git_exe)
 
             heads_raw = git.output(None, "bundle", "list-heads", str(bundle_path))
             branches: set[str] = set()
