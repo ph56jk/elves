@@ -1781,6 +1781,17 @@ def _run_wave_reviews(
             if run.cancel.is_set():
                 raise KeyboardInterrupt() from None
             print_warning(run.console, f"Revision skipped for {branch}: {redact_secrets(str(exc))[:160]}")
+        # The revision brain's own board_update drops the task from the row: show the finished task again.
+        _update_board(
+            run.disk,
+            run.job_id,
+            slot,
+            "done",
+            f"{task_id} committed and pushed",
+            task_id=task_id,
+            title=task_spec.title,
+            brain=author_brain,
+        )
         entry["duration_s"] = round(time.monotonic() - started, 1)
         result.reviews.append(entry)
 

@@ -13,9 +13,32 @@ import json
 from types import SimpleNamespace
 
 from fakes import FakeArchil, MemDisk, ScriptedClient
-from fakes_review import CodexSession, NoBrainCLIs, ReviewSession, parse_bridge_args
+from fakes_review import (
+    CodexSession,
+    NoBrainCLIs,
+    ReviewHarness,
+    ReviewScenario,
+    ReviewSession,
+    parse_bridge_args,
+)
 
 from elves.brains.base import bridge_args
+
+BRANCHES = {"elf-1": "elf-1/store", "elf-2": "elf-2/api", "elf-3": "elf-3/ui"}
+TASK_IDS = {"elf-1": "store", "elf-2": "api", "elf-3": "ui"}
+DONE_ROWS = {agent: ("done", task, "claude", f"{task} committed and pushed") for agent, task in TASK_IDS.items()}
+
+
+def run_review(monkeypatch, scenario: ReviewScenario | None = None, **options) -> ReviewHarness:
+    h = ReviewHarness(monkeypatch, scenario=scenario or ReviewScenario())
+    h.run(enable_review=True, **options)
+    return h
+
+
+def elf_rows(h: ReviewHarness) -> dict[str, tuple]:
+    """Every non-Santa board row as ``(status, task_id, brain, summary)``."""
+    return {agent: (row["status"], row.get("task_id"), row.get("brain"), row["summary"])
+            for agent, row in h.board().items() if agent != "santa"}
 
 # ----------------------------------------------------------------------------------------------- the harness itself
 
@@ -107,3 +130,24 @@ def test_mock_run_with_review_starts_no_reviewer_brain_and_warns_once(monkeypatc
     assert clis.calls == []  # no reviewer brain (nor any other CLI) was started
     assert result.reviews == []
     assert out.getvalue().count("--review is ignored with --mock") == 1, out.getvalue()
+
+
+# ---------------------------------------------------------------------------------------------- the shared board
+
+
+def test_reviewers_cannot_rewrite_the_board_and_a_revised_author_ends_done(monkeypatch):
+    """A reviewer runs under another slot's name: its board_update would overwrite that slot's finished row."""
+    h = run_review(monkeypatch, ReviewScenario(reviewer_side_effects=True, reviews={"elf-2": "request_changes"}))
+    h.assert_clean_exit("done")
+
+    # board_update is refused like every tool the read-only bridge does not register, and no longer offered...
+    assert [e["board_update"] for e in h.scen.review_log] == ["Unknown tool: board_update"] * 3
+    assert all("board_update" not in e["offered"] + e["registered"] for e in h.scen.review_log)
+    # ...while the chat stays open to reviewers
+    assert [(m["agent"], m["message"]) for m in h.chat() if "I am reviewing" in m["message"]] == [
+        ("elf-2", "@elf-1 I am reviewing elf-1/store now."), ("elf-1", "@elf-2 I am reviewing elf-2/api now."),
+        ("elf-1", "@elf-3 I am reviewing elf-3/ui now.")]
+    # every slot shows its own finished task, also elf-2, whose revision brain rewrote its row without the task
+    (revision,) = h.scen.revision_log
+    assert revision["agent"] == "elf-2" and revision["pushed"]
+    assert elf_rows(h) == DONE_ROWS

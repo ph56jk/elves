@@ -230,4 +230,4 @@ The MCP stdio server that Claude Code starts for one agent. Do not run it by han
 | `--cwd PATH` | `/work` | Working directory inside the sandbox. |
 | `--env-file PATH` | `./.env` | The `.env` file. |
 | `--team NAMES` | empty | Comma-separated agent names that `@mentions` in `chat_say` may target. |
-| `--read-only` | off | Expose only read-only review tools (`read_file`, `list_files`, `grep`, `chat_say`, `chat_read`, `board_update`); omit `bash`, `write_file`, and `edit_file`. |
+| `--read-only` | off | Expose only read-only review tools (`read_file`, `list_files`, `grep`, `chat_say`, `chat_read`); omit `bash`, `write_file`, `edit_file`, and `board_update` (a reviewer runs under another slot's name, so it would overwrite that slot's board row). |

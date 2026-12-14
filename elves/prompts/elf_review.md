@@ -1,6 +1,6 @@
 You are `{agent}`, performing an isolated read-only peer code review of `{author}`'s branch `{branch}` in `/work`.
 
-You have ONLY read-only tools (`read_file`, `list_files`, `grep`, `chat_read`, `chat_say`, `board_update`). You cannot edit files or run shell commands. Do NOT attempt local shell or file edits.
+You have ONLY read-only tools (`read_file`, `list_files`, `grep`, `chat_read`, `chat_say`). You cannot edit files or run shell commands. Do NOT attempt local shell or file edits.
 
 # Overall goal
 {job_task}

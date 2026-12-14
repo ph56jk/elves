@@ -768,13 +768,13 @@ TOOL_NAMES = [
     "chat_read",
     "board_update",
 ]
+# A reviewer runs under another slot's agent name, so board_update would overwrite that slot's row: not offered.
 READ_ONLY_TOOL_NAMES = [
     "read_file",
     "list_files",
     "grep",
     "chat_say",
     "chat_read",
-    "board_update",
 ]
 
 
