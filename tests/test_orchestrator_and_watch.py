@@ -129,7 +129,11 @@ def test_brains_run_concurrently_and_logs_are_redacted():
     disk = MemDisk()
     start = time.monotonic()
     results = run_brains_parallel([spec("elf-1", STREAM_SCRIPT), spec("elf-2", STREAM_SCRIPT)], disk, "j1")
-    assert time.monotonic() - start < 1.9  # two 1 s brains overlapped
+    elapsed = time.monotonic() - start
+    # Each brain sleeps 1 s, and its duration also counts its own start-up, which a loaded Windows machine stretches
+    # well past a fixed bound. One after the other they would take at least the sum; overlapped, about the longest.
+    durations = [r.duration_seconds for r in results.values()]
+    assert elapsed < sum(durations) - 0.25, (elapsed, durations)
     assert all(r.ok and r.tool_calls == 1 for r in results.values())
     raw = disk.store["jobs/j1/logs/elf-1.jsonl"].decode()
     assert "ABCDEFGH12345" not in raw and "bash" in raw and '"kind": "stream"' in raw
