@@ -129,3 +129,22 @@ def test_docs_say_the_recorded_runs_typed_commit_ids_because_attach_commit_was_r
     assert "with a commit id the bridge verified on `origin`" not in _doc("VIDEO.md")
     for name, text in (("FAQ.md", faq), ("README.md", readme), ("DEMO.md", _doc("DEMO.md")), ("VIDEO.md", _doc("VIDEO.md"))):
         assert "2f2c0e4" in text and "git ls-remote" in text, name
+
+
+def test_architecture_security_and_say_docs_match_the_code_and_the_capture() -> None:
+    arch = _doc("ARCHITECTURE.md")
+    tree = arch[arch.index("## Exact shared-disk layout") :]
+    tree = tree[: tree.index("### Object contents")]
+    served = tree[tree.index("└── result/") :]
+    assert "repo.bundle" not in served, "pull.BUNDLE_DIR is export/: result/ is served on a public port"
+    assert "├── export/\n│   └── repo.bundle" in tree and "shared-reports/<id>/report.html" in tree
+    assert "signs that second copy" in arch  # report.publish_report shares SHARED_REPORTS_PREFIX, not result/
+    security = _doc("SECURITY.md")
+    assert "best effort, and ignores a failure" not in security  # orchestrator._bound_fork_lifetime raises
+    assert "(`write_file`/`edit_file` do not)" not in security  # bridge.edit_file calls _reject_symlink_escape
+    capture = (DOCS / "demo-run" / "say-watch-mock.txt").read_text(encoding="utf-8")
+    assert "acknowledg" not in capture and "(3 still running)" in capture
+    for name in ("FAQ.md", "CLI.md"):
+        assert "acknowledged" not in _doc(name), f"{name}: say-watch-mock.txt shows no acknowledgement"
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "verify_quickstart" not in ci and "`verify_quickstart.sh`)" not in _doc("PLATFORMS.md")

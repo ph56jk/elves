@@ -195,7 +195,7 @@ Success, failure and cancellation all attempt to leave a report (after cleanup, 
 
 1. The cost estimate is computed and `summary.json` (with a `cost_estimate` block) and final metadata are written.
 2. `publish_report()` reads task, metadata, plan, summary, board, chat and tool logs back from the disk.
-3. It renders a self-contained HTML report, writes it to `jobs/<id>/result/report.html`, creates a `disk.share(..., expires_in=604800)` URL (seven days), and stores that URL in both `meta.json` and `summary.json`.
+3. It renders a self-contained HTML report and writes it twice: to `jobs/<id>/result/report.html` for the dashboard, and to `shared-reports/<id>/report.html`, outside the prefix every sandbox of the job mounts, so no elf can swap the published page. `disk.share(..., expires_in=604800)` signs that second copy (seven days), and the URL is stored in both `meta.json` and `summary.json`.
 4. Report failure is non-fatal.
 5. Final `summary.json` (now including `report_s`, `total_s` and `remaining_sandboxes`) and `meta.json` are written, then `live.html` is replaced by the final report without the refresh tag. `brain_dir` (`child.env` + MCP configs) is removed last, in a `finally` that also runs when a second Ctrl+C or a SIGTERM ends the cleanup early.
 6. `elves run` prints the summary box (`print_run_summary`): status, app URL, dashboard URL, report link, time and the cost estimate. URLs to a deleted Santa are marked offline.
@@ -247,12 +247,15 @@ jobs/<id>/
 │   ├── santa.jsonl                 # append-only JSON Lines audit/stream events
 │   ├── elf-1.jsonl
 │   └── elf-N.jsonl
+├── export/
+│   └── repo.bundle                 # git bundle of every ref in Santa's /work (elves pull); kept out of the served result/
 └── result/                         # served on port 8080 by Santa's sandbox while it is alive
     ├── summary.json                # machine-readable final outcome
     ├── report.html                 # self-contained human-readable report
     ├── live.html                   # live dashboard page; the final report once the job ends
-    ├── index.html                  # redirects the bare dashboard URL to live.html
-    └── repo.bundle                 # git bundle of Santa's /work after a green integration (elves pull)
+    └── index.html                  # redirects the bare dashboard URL to live.html
+
+shared-reports/<id>/report.html     # the copy disk.share() signs; outside jobs/<id>/, so no sandbox mounts it
 ```
 
 ### Object contents
