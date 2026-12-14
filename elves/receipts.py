@@ -780,15 +780,22 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
             agent_branch = agent.lower()
             has_branch = any(
                 b == agent_branch or b.startswith(f"{agent_branch}/") or b.startswith(f"{agent_branch}-")
-                for b in known_branches
+                for b in map(str.lower, known_branches)
             )
             has_commits = bool(commits_by_agent.get(agent))
             if any(not r.get("clean", True) for r in agent_rows) or violations:
                 verdict = "contradicted"
                 evidence = f"ownership guard violations: {', '.join(violations) or 'out-of-scope edits'}"
-            elif has_commits or has_branch:
+            elif has_commits:
                 verdict = "verified"
-                evidence = f"{len(commits_by_agent.get(agent, []))} commit(s) / branch present"
+                evidence = (
+                    f"{len(commits_by_agent[agent])} commit(s) / branch present"
+                    if has_branch
+                    else f"{len(commits_by_agent[agent])} commit(s) attributed to {agent}"
+                )
+            elif has_branch:
+                verdict = "consistent"
+                evidence = f"branch present but no commits attributed to {agent}"
             elif commit_truth_available or branch_truth_available or ownership_rows:
                 verdict = "contradicted"
                 evidence = f"no commits or branch recorded for {agent}"

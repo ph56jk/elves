@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from elves.models import ChatMessage
+from elves.models import BoardEntry, ChatMessage
 from elves.receipts import BundleFacts, verify_job_receipts
 from elves.report import ReportData, collect_report_data
 from tests.fakes import E2EHarness
@@ -142,3 +142,35 @@ def test_a_passed_qa_round_without_a_recorded_check_count_is_only_consistent():
         ("verified", "QA round 1 passed (15 checks recorded)")
     ]
     assert _qa_claims({"round": 1, "passed": True, "checks_run": 14})[0][0] == "contradicted"
+
+
+# ---------------------------------------------------------------------------------------------- board done claims
+
+
+def _done_claims(*agents: str, branches: list[str], commits: dict[str, list[str]], **summary) -> dict[str, tuple[str, str]]:
+    data = ReportData(
+        job_id="20261214-board-done",
+        summary={"merged_branches": branches, "commits_by_agent": commits, **summary},
+        board=[BoardEntry(agent=agent, status="done", summary="done") for agent in agents],
+    )
+    return {c.agent: (c.verdict, c.evidence) for c in verify_job_receipts(data).claims if c.kind == "done"}
+
+
+def test_board_done_is_verified_only_by_attributed_commits_and_knows_every_branch_shape():
+    claims = _done_claims(
+        "elf-1", "elf-2", "elf-3", "elf-4", "elf-5", "elf-6",
+        branches=["elf-1", "elf-2-api", "elf-3/ui", "Elf-4/Docs"],
+        commits={"elf-1": ["1a2b3c4 feat: store"], "elf-5": ["5e6f7a8 feat: docs"]},
+    )
+    assert claims == {
+        "elf-1": ("verified", "1 commit(s) / branch present"),  # the legacy bare branch, named after the elf
+        "elf-2": ("consistent", "branch present but no commits attributed to elf-2"),  # the flat <agent>-<task> shape
+        "elf-3": ("consistent", "branch present but no commits attributed to elf-3"),
+        "elf-4": ("consistent", "branch present but no commits attributed to elf-4"),  # compared lower-cased
+        "elf-5": ("verified", "1 commit(s) attributed to elf-5"),
+        "elf-6": ("contradicted", "no commits or branch recorded for elf-6"),
+    }
+    # Other elves' branches never count: elf-12/x and elf-10-api are not elf-1's.
+    assert _done_claims("elf-1", branches=["elf-12/x", "elf-10-api"], commits={"elf-12": ["9b8c7d6 feat: x"]}) == {
+        "elf-1": ("contradicted", "no commits or branch recorded for elf-1")
+    }

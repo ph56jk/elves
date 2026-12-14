@@ -478,8 +478,10 @@ def test_board_done_accepts_every_scheduler_branch_shape(branch: str) -> None:
 
     done = [item for item in report.claims if item.kind == "done"]
     assert len(done) == 1
-    assert done[0].verdict == "verified"
-    assert done[0].evidence.strip()
+    # Every scheduler shape is the elf's own branch; with no commits attributed to the elf a branch alone is
+    # indirect evidence that the work is done, so it is consistent (verified needs attributed commits).
+    assert done[0].verdict == "consistent"
+    assert done[0].evidence == f"branch present but no commits attributed to {agent}"
 
 
 @given(phrase=count_phrases(), prefix=hostile_text(3), suffix=hostile_text(3))
