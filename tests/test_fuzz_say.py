@@ -74,6 +74,19 @@ def test_sanitize_say_message_accepts_exactly_up_to_max_chars(length: int) -> No
             sanitize_say_message(message)
 
 
+@given(message=st.text(max_size=MAX_SAY_CHARS + 100))
+def test_sanitize_say_message_only_returns_control_free_text_within_bounds_or_raises(message: str) -> None:
+    try:
+        cleaned = sanitize_say_message(message)
+    except ValueError as exc:
+        assert "empty" in str(exc) or "maximum length" in str(exc)
+        return
+
+    assert_no_control_chars(cleaned)
+    assert 0 < len(cleaned) <= MAX_SAY_CHARS
+    assert cleaned == cleaned.strip()
+
+
 # ----------------------------------------------------------------------------- post_human_message on a fake disk
 
 
@@ -120,6 +133,35 @@ def test_post_human_message_parses_mentions_once_and_stores_the_sanitized_messag
     stored = read_chat(disk, "job-fuzz-say")
     assert len(stored) == 1
     assert stored[0] == posted
+
+
+@given(
+    left=st.sampled_from(["", " ", "\n", "\t", "(", "\""]),
+    right=st.sampled_from(["", " ", "\n", "\t", ")", ",", "."]),
+    mention=st.sampled_from(["all", "santa", "elf-1", "elf-2"]),
+)
+def test_post_human_message_parses_mentions_after_token_boundaries(left: str, right: str, mention: str) -> None:
+    disk = MemDisk()
+    _write_active_job(disk)
+
+    posted = post_human_message(disk, "job-fuzz-say", f"{left}@{mention}{right} please")
+
+    assert posted.mentions == [mention]
+
+
+@given(
+    local_part=st.text(
+        alphabet="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_", min_size=1, max_size=12
+    ),
+    mention=st.sampled_from(["all", "santa", "elf-1", "elf-2"]),
+)
+def test_post_human_message_does_not_parse_email_addresses_as_mentions(local_part: str, mention: str) -> None:
+    disk = MemDisk()
+    _write_active_job(disk)
+
+    posted = post_human_message(disk, "job-fuzz-say", f"contact {local_part}@{mention}.example please")
+
+    assert posted.mentions == []
 
 
 @given(noise=hostile_text(4), marker=st.text(alphabet="abcxyz", min_size=1, max_size=8))

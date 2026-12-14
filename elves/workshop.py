@@ -25,7 +25,7 @@ from typing import Any
 from .archil_client import redact_secrets
 from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent, WorkshopPlan
 
-_MENTION = re.compile(r"@([a-zA-Z0-9_-]+)")
+_MENTION = re.compile(r"(?<!\w)@([a-zA-Z0-9_-]+)")
 _ts_lock = threading.Lock()
 _last_ts = 0
 
