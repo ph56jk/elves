@@ -154,3 +154,49 @@ def test_the_link_scan_helper_reports_the_mode_through_a_symlink(tmp_path):
     (tmp_path / "link.sh").symlink_to("run.sh")
 
     assert run_scan(tmp_path / "link.sh") == [[{"index": 0, "target": "run.sh"}], 0o755]
+
+
+# ------------------------------------------------- a link target whose ".." follows a link (final-review finding)
+class KernelLikeSandbox(SdkLikeSandbox):
+    """Resolves links one component at a time, as the kernel does: in ``sub/../b.txt`` the link ``sub`` is
+    followed before ``..`` applies, so the bridge's resolution on paper (normpath of the joined target) differs."""
+
+    def follow(self, path: str) -> str:
+        parts = [part for part in path.split("/") if part]
+        resolved, hops = "/", 0
+        while parts:
+            part = parts.pop(0)
+            if part == "..":
+                resolved = posixpath.dirname(resolved) or "/"
+            elif part != ".":
+                candidate = posixpath.join(resolved, part)
+                if candidate in self.links:
+                    hops += 1
+                    assert hops < 40, "symlink loop"
+                    target = self.links[candidate]
+                    parts = [p for p in target.split("/") if p] + parts
+                    resolved = "/" if target.startswith("/") else resolved
+                else:
+                    resolved = candidate
+        return resolved
+
+
+def _layout_where_paper_and_kernel_disagree() -> KernelLikeSandbox:
+    box = KernelLikeSandbox()
+    box.links["/work/sub"] = "x/y"  # a directory link
+    box.links["/work/a"] = "sub/../b.txt"  # the kernel reaches /work/x/b.txt; normpath on paper says /work/b.txt
+    box.data["/work/x/b.txt"], box.modes["/work/x/b.txt"] = b"the real target\n", 0o755
+    box.data["/work/b.txt"], box.modes["/work/b.txt"] = b"an unrelated file\n", 0o644
+    return box
+
+
+def test_a_link_whose_target_climbs_out_of_another_link_never_edits_an_unrelated_file():
+    box = _layout_where_paper_and_kernel_disagree()
+    core = make_core(box)
+
+    assert "1 replacement" in core.edit_file("a", "the real target", "edited")
+    assert core.write_file("a", "written\n").startswith("Wrote")
+
+    assert box.data["/work/b.txt"] == b"an unrelated file\n"  # never the file the resolution on paper names
+    assert box.modes["/work/b.txt"] == 0o644
+    assert box.data["/work/a"] == b"written\n" and box.modes["/work/a"] == 0o755  # as before: at the path itself

@@ -436,15 +436,28 @@ class BridgeCore:
         resolved = posixpath.normpath(posixpath.join(base, *parts[index + 1 :]))
         return resolved
 
-    def _resolve_remote_symlinks(self, remote: str) -> tuple[str, int | None]:
-        """``remote`` with every symlink resolved, and the permission bits of the regular file it names."""
+    def _resolve_remote_symlinks(self, remote: str) -> tuple[str, int | None, bool]:
+        """``remote`` with every symlink resolved on paper, the permission bits of the regular file it names, and
+        whether that resolution is exactly the kernel's.
+
+        The mode comes from the first scan, which stats ``remote`` itself with the kernel following its links. The
+        resolution normalises each joined link target, so a target with a ``..`` after a component that is itself a
+        link (``sub/../b.txt``) can name another file than the kernel reaches: it is then good for the escape check
+        only, and reads and writes must go through ``remote`` itself.
+        """
         current = remote
-        for _ in range(40):
-            links, mode = self._remote_symlink_scan(current)
+        mode: int | None = None
+        exact = True
+        for step in range(40):
+            links, scanned_mode = self._remote_symlink_scan(current)
+            if step == 0:
+                mode = scanned_mode
             if not links:
-                return current, mode
+                return current, mode, exact
             first = links[0]
-            current = self._apply_remote_link(current, int(first.get("index", -1)), str(first.get("target", "")))
+            target = str(first.get("target", ""))
+            exact = exact and ".." not in target.split("/")
+            current = self._apply_remote_link(current, int(first.get("index", -1)), target)
         raise ValueError(f"too many symlink levels resolving {remote}")
 
     def _reject_symlink_escape(self, remote: str) -> tuple[str, int | None]:
@@ -456,10 +469,10 @@ class BridgeCore:
         containing = next((root for root in roots if _within_root(remote, root)), None)
         if containing is None:  # resolve_sandbox_path has already rejected this
             raise ValueError(f"path {remote!r} is outside the allowed working roots")
-        real, mode = self._resolve_remote_symlinks(remote)
+        real, mode, exact = self._resolve_remote_symlinks(remote)
         if not _within_root(real, containing):
             raise ValueError(f"symlink target for {remote!r} escapes {containing}")
-        return real, mode
+        return (real if exact else remote), mode
 
     def _write_target(self, remote: str) -> tuple[str, int | None]:
         """Where a rewrite of ``remote`` must land, and the permission bits to keep.
@@ -468,9 +481,10 @@ class BridgeCore:
         root containing ``remote`` is written through, as a shell redirect would; a link that leaves it (or a path
         outside every root) is replaced at ``remote`` as before, so no write leaves its root through a link.
         """
-        real, mode = self._resolve_remote_symlinks(remote)
+        real, mode, exact = self._resolve_remote_symlinks(remote)
         containing = next((root for root in allowed_sandbox_roots(self.cwd) if _within_root(remote, root)), None)
-        return (real if containing is not None and _within_root(real, containing) else remote), mode
+        inside = exact and containing is not None and _within_root(real, containing)
+        return (real if inside else remote), mode
 
     # --------------------------------------------------------------------- tools
     def bash(self, command: str, timeout_seconds: int = 120) -> str:
