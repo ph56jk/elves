@@ -12,6 +12,7 @@ import io
 import json
 from types import SimpleNamespace
 
+import pytest
 from fakes import FakeArchil, MemDisk, ScriptedClient
 from fakes_review import (
     EMPTY_WISH_FINDING,
@@ -225,3 +226,21 @@ def test_a_revision_that_pushes_nothing_is_not_reported_as_revised(monkeypatch):
     assert [c.split(" ", 1)[1] for c in summary["commits_by_agent"]["elf-2"]] == ["feat: http api server"]
     assert REVIEW_MARK not in h.main_tree()["server.js"]
     assert "elf-2/api" in summary["merged_branches"]
+
+
+@pytest.mark.parametrize(("outcome", "error"), [("crash", "exit code 139: "), ("fail", "exit code 1: ")])
+def test_a_failed_revision_is_reported_and_the_author_row_is_restored(monkeypatch, outcome, error):
+    """The revision brain set its row to working, then crashed or gave up: say so, and show the finished task."""
+    h = run_review(monkeypatch, ReviewScenario(reviews={"elf-2": "request_changes"}, revisions={"elf-2": outcome}))
+    summary = h.assert_clean_exit("done")
+
+    assert f"Revision failed for elf-2/api: {error}" in h.console_text()
+    entry = h.reviews()["elf-2"]
+    assert entry["verdict"] == "request_changes" and entry["revised"] is False
+    assert entry["revision_reason"].startswith(error)
+    (said,) = [m["message"] for m in h.chat() if m["agent"] == "santa" and "revision of elf-2/api" in m["message"]]
+    assert said == f"@elf-2 your revision of elf-2/api failed: {entry['revision_reason']}. Santa merges the branch as it stands."
+    (proc,) = h.revision_procs()
+    assert proc.returncode == int(error.split()[2].rstrip(":"))
+    assert elf_rows(h)["elf-2"] == DONE_ROWS["elf-2"]  # not the "working" row the revision brain left
+    assert "elf-2/api" in summary["merged_branches"] and REVIEW_MARK not in h.main_tree()["server.js"]

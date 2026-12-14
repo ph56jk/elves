@@ -1747,6 +1747,7 @@ def _run_wave_reviews(
                 if run.cancel.is_set():
                     raise KeyboardInterrupt()
                 rev_ok = not isinstance(rev_res, BrainRunResult) or (rev_res.ok and not rev_res.cancelled)
+                rev_error = rev_res.error if isinstance(rev_res, BrainRunResult) else None
                 if isinstance(rev_res, BrainRunResult) and rev_res.cancelled:
                     raise KeyboardInterrupt()
             else:
@@ -1788,15 +1789,17 @@ def _run_wave_reviews(
                 if rev_brain.cancelled or run.cancel.is_set():
                     raise KeyboardInterrupt()
                 rev_ok = rev_brain.ok
-            if rev_ok:
-                try:
-                    _sh(run.santa, f"git fetch -q origin {shlex.quote(branch)}", cwd=WORK, timeout=60, what="review fetch")
-                except Exception:
-                    pass
-                head_after = origin_head(branch)
-                entry["revised"] = bool(head_after) and head_after != head_before
-                if not entry["revised"]:
-                    entry["revision_reason"] = f"the revision pushed no new commit to origin/{branch}"
+                rev_error = rev_brain.error
+            if not rev_ok:
+                raise RuntimeError(rev_error or "the revision brain failed")
+            try:
+                _sh(run.santa, f"git fetch -q origin {shlex.quote(branch)}", cwd=WORK, timeout=60, what="review fetch")
+            except Exception:
+                pass
+            head_after = origin_head(branch)
+            entry["revised"] = bool(head_after) and head_after != head_before
+            if not entry["revised"]:
+                entry["revision_reason"] = f"the revision pushed no new commit to origin/{branch}"
         except KeyboardInterrupt:
             keep_cancelled_revision(entry, started)
             raise
@@ -1804,7 +1807,18 @@ def _run_wave_reviews(
             if run.cancel.is_set():
                 keep_cancelled_revision(entry, started)
                 raise KeyboardInterrupt() from None
-            print_warning(run.console, f"Revision skipped for {branch}: {redact_secrets(str(exc))[:160]}")
+            reason = redact_secrets(str(exc))[:200] or type(exc).__name__
+            entry["revision_reason"] = reason
+            print_warning(run.console, f"Revision failed for {branch}: {reason}")
+            try:
+                post_chat(
+                    run.disk,
+                    run.job_id,
+                    "santa",
+                    f"@{slot} your revision of {branch} failed: {reason}. Santa merges the branch as it stands.",
+                )
+            except Exception:
+                pass
         # The revision brain's own board_update drops the task from the row: show the finished task again.
         _update_board(
             run.disk,

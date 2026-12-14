@@ -387,7 +387,8 @@ def test_revision_crash_is_a_warning_and_the_wave_continues(tmp_path):
     entry = result.reviews[0]
     assert entry["verdict"] == "request_changes"
     assert entry["revised"] is False
-    assert "Revision skipped for elf-1/api" in run.console.file.getvalue()
+    assert entry["revision_reason"] == "author brain exploded"
+    assert "Revision failed for elf-1/api: author brain exploded" in run.console.file.getvalue()
 
 
 # ----------------------------------------------------------------------------- scheduler, integration, and QA failures
