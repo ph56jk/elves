@@ -54,6 +54,7 @@ def doctor_capture(monkeypatch, offline_settings):
 
     doctor_module.run_doctor = fake_run_doctor
     doctor_module.format_doctor_table = lambda doctor_report: "doctor table"
+    doctor_module.doctor_next_steps = lambda doctor_report: []
     monkeypatch.setitem(sys.modules, "elves.doctor", doctor_module)
     captured["report"] = report
     captured["module"] = doctor_module

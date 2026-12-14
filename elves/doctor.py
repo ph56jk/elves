@@ -560,6 +560,82 @@ def _redacted_text(value: Any) -> Text:
     return safe_text(redact_secrets(str(value)))
 
 
+_ISOLATION_WORDS = {
+    "not_installed": "not installed",
+    "not_logged_in": "not logged in",
+    "blocked_billing_risk": "blocked: billing risk",
+}
+
+
+def _tools_cell(result: BrainDoctorResult) -> str:
+    """MCP / local tool-call counts, or "not probed" when no live isolation probe ran (``--offline``, or a failed check)."""
+    if not result.live_probed and not result.mcp_tool_calls and not result.local_tool_calls:
+        return "not probed"
+    return f"{result.mcp_tool_calls} / {result.local_tool_calls}"
+
+
+def doctor_next_steps(report: DoctorReport) -> list[str]:
+    """One line per thing to do next, in the same words as the `elves run` error hints (Claude required, Codex optional)."""
+    from .preflight import CLAUDE_INSTALL_COMMAND
+
+    steps: list[str] = []
+    for result in report.results:
+        if result.ok or not result.enabled:
+            continue
+        if result.brain == "claude":
+            if result.isolation == "not_installed":
+                steps.append(
+                    f"Install Claude Code (`{CLAUDE_INSTALL_COMMAND}`), run `claude` and log in with your claude.ai "
+                    "account. Santa always plans with Claude, so every real run needs it."
+                )
+            elif "auth status failed" in result.detail:
+                steps.append(
+                    "Elves could not run `claude auth status` (see Detail). Run it yourself: if it says you are "
+                    "logged out, run `claude` and type /login with your claude.ai account."
+                )
+            elif result.billing_risk or result.auth_method not in (None, "claude.ai"):
+                steps.append(
+                    "Claude Code is not using a claude.ai login: run `claude` and type /login with your claude.ai "
+                    "account. Elves never uses API keys."
+                )
+            elif not result.logged_in:
+                steps.append(
+                    "Run `claude` and type /login to log in with your claude.ai account (check with "
+                    "`claude auth status`). Santa always plans with Claude, so every real run needs it."
+                )
+        elif result.brain == "codex":
+            if result.isolation == "not_installed":
+                steps.append(
+                    "Codex is optional (only for codex elves, e.g. --team claude:2,codex:1): install it with "
+                    "`npm install -g @openai/codex`, then run `codex login`."
+                )
+            elif "login status failed" in result.detail:
+                steps.append(
+                    "Codex is optional (only for codex elves). Elves could not run `codex login status` "
+                    "(see Detail); run it yourself, and `codex login` if it says you are logged out."
+                )
+            elif not result.logged_in:
+                steps.append(
+                    "Codex is optional (only for codex elves): run `codex login` with your ChatGPT subscription "
+                    "(check with `codex login status`)."
+                )
+    claude_ready = any(result.brain == "claude" and result.ok for result in report.results)
+    if claude_ready and report.offline:
+        steps.append(
+            "Next: `elves init` (needs ARCHIL_API_KEY in .env), then `elves run --mock \"a tiny app\"`. Without "
+            "--offline, `elves doctor` also proves isolation live in an Archil sandbox."
+        )
+    try:
+        from .snapshot import bundled_snapshots
+
+        recorded = bool(bundled_snapshots())
+    except Exception:
+        recorded = False
+    if recorded:
+        steps.append("No Archil key yet? `elves demo` replays a recorded real run offline (no sandbox, no LLM).")
+    return steps
+
+
 def format_doctor_table(report: DoctorReport) -> Table:
     table = Table("Brain", "Enabled", "Auth", "Env Clean", "Isolation", "Tools (MCP / Local)", "Detail")
     for result in report.results:
@@ -578,8 +654,8 @@ def format_doctor_table(report: DoctorReport) -> Table:
             _redacted_text("yes" if result.enabled else "no"),
             _redacted_text(auth),
             _redacted_text("yes" if result.env_clean else "no"),
-            _redacted_text(result.isolation),
-            _redacted_text(f"{result.mcp_tool_calls} / {result.local_tool_calls}"),
+            _redacted_text(_ISOLATION_WORDS.get(result.isolation, result.isolation)),
+            _redacted_text(_tools_cell(result)),
             _redacted_text(result.detail),
         )
     return table

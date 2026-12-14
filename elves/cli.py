@@ -538,7 +538,7 @@ def doctor(
         else:
             settings = _checked_settings(env_file)
             require_disk_id(settings)
-        from .doctor import format_doctor_table, run_doctor
+        from .doctor import doctor_next_steps, format_doctor_table, run_doctor
 
         report = run_doctor(
             settings,
@@ -550,6 +550,8 @@ def doctor(
             console.out(json.dumps(report.to_dict(), indent=2), highlight=False)
         else:
             console.print(format_doctor_table(report))
+            for step in doctor_next_steps(report):
+                console.print(Text(f"- {step}"), soft_wrap=True)
         if not report.ok:
             raise typer.Exit(1)
     except typer.Exit:
