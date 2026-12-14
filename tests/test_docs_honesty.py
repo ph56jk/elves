@@ -611,7 +611,8 @@ def test_readme_shows_the_real_report_where_the_video_loop_was_and_says_what_run
     assert all(f">{name}" in source for name in sections)
     assert "with no key, no sandboxes and no LLM calls. It needs [uv](https://docs.astral.sh/uv/) and git." in readme
     real = readme[readme.index("**To run Elves for real**"): readme.index("**Run without cloning")]
-    assert real.index("git clone https://github.com/ph56jk/elves && cd elves") < real.index("uv sync") < real.index(
+    # One command per line: `&&` is a parse error in Windows PowerShell 5.1 (tests/test_powershell_copy_paste.py).
+    assert real.index("git clone https://github.com/ph56jk/elves\ncd elves\n") < real.index("uv sync") < real.index(
         "cp .env.example .env")
     assert "(#prerequisites--configuration-env)" in real and "### Prerequisites & configuration (`.env`)" in readme
     hands = (DOCS / "SAFE_HANDS.md").read_text(encoding="utf-8")

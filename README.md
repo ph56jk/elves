@@ -44,7 +44,8 @@ In a clone it is `uv run elves demo`; `elves demo secret-santa` replays the shor
 **To run Elves for real** (an Archil API key and `claude` logged in; see [Prerequisites](#prerequisites--configuration-env)):
 
 ```bash
-git clone https://github.com/ph56jk/elves && cd elves
+git clone https://github.com/ph56jk/elves
+cd elves
 uv sync
 cp .env.example .env               # add ARCHIL_API_KEY
 uv run elves init
@@ -287,7 +288,7 @@ Example `elves run` summary output (from live Run `#8`; interactive terminals al
 | `ARCHIL_API_KEY is not set` / `… still has the placeholder value` | Edit `.env` in the repository root or export `ARCHIL_API_KEY` |
 | `ARCHIL_REGION='…' is not an Archil region` | Set `ARCHIL_REGION` to one of the listed Archil regions |
 | `Workshop disk ELVES_DISK_ID=… was not found` | Match `ARCHIL_REGION` to where the disk was created, or clear `ELVES_DISK_ID=` and run `uv run elves init` |
-| ``Claude Code (`claude`) is not installed`` | Install Claude Code (`curl -fsSL https://claude.ai/install.sh \| bash`), or use `--mock` |
+| ``Claude Code (`claude`) is not installed`` | Install Claude Code (`curl -fsSL https://claude.ai/install.sh \| bash`; in Windows PowerShell `irm https://claude.ai/install.ps1 \| iex`), or use `--mock` |
 | `Claude Code is not logged in with a claude.ai account` | Run `claude`, type `/login` with your `claude.ai` subscription (`ANTHROPIC_*` env keys are ignored) |
 | `Could not reach Archil` / `Timed out talking to Archil` | Check network/proxy settings and run `uv run elves cleanup --job JOB_ID` |
 

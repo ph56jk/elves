@@ -303,7 +303,7 @@ Elves already does this in `expose_port_url()`. If you use the Archil SDK direct
 - Remove leftovers from one job:
 
   ```bash
-  uv run elves cleanup --job <job-id>
+  uv run elves cleanup --job JOB_ID
   ```
 
 - Remove every sandbox labelled `app=elves` in the configured region:
@@ -333,7 +333,7 @@ Reports are shared with `expires_in=604800` seconds, exactly seven days. Expiry 
 Create a fresh seven-day link without rerunning the job:
 
 ```bash
-uv run elves report <job-id>
+uv run elves report JOB_ID
 ```
 
 This rebuilds `jobs/<job>/result/report.html` from the task, plan, board, chat, logs, and summary still stored on the shared disk, uploads it again, and prints a new share URL.
