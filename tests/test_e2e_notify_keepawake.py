@@ -279,3 +279,29 @@ def test_cli_ctrl_c_during_the_failure_bundle_export_still_prints_the_summary_an
     assert f"Elves run summary: {h.job_id}" in out.stdout
     assert len(http.requests) == 1 and http.requests[0].headers["Title"] == f"Elves failed: {h.job_id}"
     assert "Traceback" not in out.output
+
+
+# ======================================================================= the alert keeps Elves' own identifiers
+
+
+# ==================================================================== a mistyped --notify never echoes a token
+
+
+# ============================================================== keep-awake warnings are printed literally
+@pytest.mark.parametrize(
+    "stderr",
+    [b"Failed to inhibit: Access denied [/org/freedesktop/login1]", b"Failed to inhibit: [bold]policy[/bold] says no"],
+    ids=["closing-tag", "markup-pair"],
+)
+def test_a_keep_awake_warning_prints_the_inhibitors_error_literally(monkeypatch, tmp_path, stderr):
+    """The warning quotes the inhibitor's own stderr. Parsed as Rich markup, a '[/...]' raised MarkupError, which
+    keep_awake swallows (the user never learned that sleep was not inhibited), and '[bold]...' was eaten."""
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    ka = KeepAwakeSpy(monkeypatch, "linux", exit_at_once=1, stderr=stderr)
+    out = cli_run(monkeypatch, tmp_path, h)
+    assert out.exit_code == 0, out.output
+    h.assert_clean_exit("done")
+    expected = f"Warning: systemd-inhibit could not hold idle lock: {stderr.decode()}; continuing anyway."
+    assert expected in out.stderr, out.stderr
+    assert out.stderr.count("Warning:") == 1 and "Warning" not in out.stdout
+    assert not ka.held

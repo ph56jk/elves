@@ -477,7 +477,8 @@ def run(
         with keep_awake(
             "Elves run waiting on agents and Archil sandboxes",
             enabled=not no_keep_awake,
-            on_warning=lambda msg: err.print(f"[yellow]Warning:[/yellow] {msg}"),
+            # The message quotes the inhibitor's own stderr: print it literally, never as Rich markup.
+            on_warning=lambda msg: err.print(Text.assemble(("Warning:", "yellow"), " ", terminal_safe(msg)), soft_wrap=True),
         ):
             result = run_job(
                 settings,
