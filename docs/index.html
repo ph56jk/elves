@@ -1380,10 +1380,12 @@
 
     <div class="qs-grid">
       <article class="qs-card">
-        <h3><span class="step-idx">01</span> Install &amp; create workshop disk</h3>
+        <h3><span class="step-idx">01</span> Clone, install &amp; create workshop disk</h3>
         <p>Add your <code>ARCHIL_API_KEY</code> inside <code>.env</code>; <code>elves init</code> updates only <code>ELVES_DISK_ID=</code> safely.</p>
         <div class="code-block">
-          <pre data-copy>uv sync
+          <pre data-copy>git clone https://github.com/ph56jk/elves
+cd elves
+uv sync
 cp .env.example .env
 uv run elves init</pre>
         </div>
@@ -1400,7 +1402,7 @@ uv run elves doctor --offline</pre>
 
       <article class="qs-card">
         <h3><span class="step-idx">03</span> Rehearse with mock elves</h3>
-        <p>Uses real Archil sandboxes, <code>sandbox.fork()</code>, and shared disk with deterministic scripted elves and zero LLM quota.</p>
+        <p>Uses real Archil sandboxes, <code>sandbox.fork()</code>, and shared disk with deterministic scripted elves and zero LLM quota. <code>demo.sh</code> needs bash (macOS, Linux or WSL); in Windows PowerShell run <code>uv run elves run --task-file examples/secret-santa.md --elves 3 --keep-alive 10 --mock</code>.</p>
         <div class="code-block">
           <pre data-copy>./demo.sh --mock</pre>
         </div>
@@ -1408,7 +1410,7 @@ uv run elves doctor --offline</pre>
 
       <article class="qs-card">
         <h3><span class="step-idx">04</span> Launch a real AI team</h3>
-        <p>Runs the real pipeline and opens a live dashboard on port 8080 and live app on port 3000.</p>
+        <p>Runs the real pipeline and opens a live dashboard on port 8080 and live app on port 3000. In Windows PowerShell: <code>uv run elves run --task-file examples/secret-santa.md --elves 3 --keep-alive 10</code>.</p>
         <div class="code-block">
           <pre data-copy>./demo.sh</pre>
         </div>
