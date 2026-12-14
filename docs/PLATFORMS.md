@@ -24,14 +24,22 @@ Elves runs the local CLI, terminal watcher, and coding-agent brain processes on 
 
 ## Windows quickstart (PowerShell)
 
-`demo.sh` is a Bash script; on Windows without Git Bash or WSL, run the underlying CLI commands directly in PowerShell:
+No Archil key yet? Replay the recorded live Run #10 with no clone, no key, no sandbox and no LLM call (it needs [uv](https://docs.astral.sh/uv/) and git):
 
 ```powershell
+uvx --from git+https://github.com/ph56jk/elves elves demo
+```
+
+To run Elves for real: `demo.sh` is a Bash script; on Windows without Git Bash or WSL, run the underlying CLI commands directly in PowerShell, one per line (`&&` is a parse error in Windows PowerShell 5.1):
+
+```powershell
+git clone https://github.com/ph56jk/elves
+cd elves
 uv sync
 Copy-Item .env.example .env
 # Edit .env and set ARCHIL_API_KEY=key-...
+uv run elves doctor --offline
 uv run elves init
-uv run elves doctor --offline --json
 uv run elves run --task-file examples/secret-santa.md --mock --elves 3
 ```
 

@@ -63,6 +63,17 @@ def test_readme_run_for_real_block_clones_then_changes_directory_on_separate_lin
     assert lines[clone + 1] == "cd elves"
 
 
+def test_platforms_windows_quickstart_starts_with_the_zero_key_demo_then_a_clone() -> None:
+    """Its first line was `uv sync`, which stops in an empty folder ("No `pyproject.toml` found"), and it never
+    named the zero-key demo."""
+    text = (ROOT / "docs" / "PLATFORMS.md").read_text(encoding="utf-8")
+    section = text[text.index("## Windows quickstart (PowerShell)") : text.index("## Known platform caveats")]
+    lines = [line.strip() for _, line in shell_block_lines(section) if line.strip() and not line.strip().startswith("#")]
+    assert lines[:4] == ["uvx --from git+https://github.com/ph56jk/elves elves demo", "git clone https://github.com/ph56jk/elves",
+                         "cd elves", "uv sync"]
+    assert lines.index("Copy-Item .env.example .env") < lines.index("uv run elves init")
+
+
 @pytest.mark.parametrize(
     ("block", "expected"),
     [
