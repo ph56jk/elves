@@ -12,7 +12,6 @@ sandbox runs it, inside a clone of a local bare repository.
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -23,20 +22,9 @@ from elves.bridge import BridgeCore
 from fakes import FakeResult, MemDisk
 
 
-def _posix_shell() -> str | None:
-    if os.name != "nt":
-        return shutil.which("sh")
-    git = shutil.which("git")
-    if git is None:
-        return None
-    for base in Path(git).resolve().parents[:3]:  # <root>/cmd/git.exe, <root>/mingw64/bin/git.exe, ...
-        for shell in (base / "bin" / "sh.exe", base / "usr" / "bin" / "sh.exe"):
-            if shell.is_file():
-                return str(shell)
-    return None
+from posix_shell import posix_shell
 
-
-SHELL = _posix_shell()
+SHELL = posix_shell()
 pytestmark = pytest.mark.skipif(shutil.which("git") is None or SHELL is None, reason="needs git and a POSIX shell")
 
 

@@ -25,27 +25,39 @@ from elves.receipts import _is_plausible_sha, inspect_bundle_facts, verify_job_r
 from elves.report import ReportData
 
 from fakes import FakeResult, MemDisk
+from posix_shell import posix_shell
 
-pytestmark = pytest.mark.skipif(
-    shutil.which("git") is None or os.name != "posix",
-    reason="real git and a POSIX shell are not available",
-)
+SHELL = posix_shell()
+pytestmark = pytest.mark.skipif(shutil.which("git") is None or SHELL is None, reason="needs git and a POSIX shell")
 
-_GIT_ENV = {
-    **os.environ,
+_GIT_IDENTITY = {
     "GIT_AUTHOR_NAME": "Elves Test",
     "GIT_AUTHOR_EMAIL": "elves@example.invalid",
     "GIT_COMMITTER_NAME": "Elves Test",
     "GIT_COMMITTER_EMAIL": "elves@example.invalid",
-    # Machine-independent repos: a developer ~/.gitconfig (gpgsign, hooks, aliased init) must not leak in.
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_CONFIG_GLOBAL": os.devnull,
 }
+
+
+@pytest.fixture(autouse=True)
+def _git_isolation(tmp_path, monkeypatch):
+    """Machine-independent repos: a developer ~/.gitconfig (gpgsign, hooks, aliased init) must not leak in.
+
+    An empty file rather than os.devnull: ``nul`` is not a path MSYS git reads portably on Windows.
+    """
+    empty = tmp_path / "gitconfig-empty"
+    empty.write_bytes(b"")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+def _git_env() -> dict[str, str]:
+    # Built per call so the per-test isolation fixture above is picked up.
+    return {**os.environ, **_GIT_IDENTITY}
 
 
 def _git(*args: str, cwd: Path | None = None) -> str:
     done = subprocess.run(
-        ["git", *args], cwd=cwd, env=_GIT_ENV, capture_output=True, text=True, check=True
+        ["git", *args], cwd=cwd, env=_git_env(), capture_output=True, text=True, check=True
     )
     return done.stdout.strip()
 
@@ -66,7 +78,7 @@ class LocalShellSandbox:
         if env:
             merged.update({k: str(v) for k, v in env.items()})
         done = subprocess.run(
-            ["sh", "-c", command],
+            [SHELL, "-c", command],
             cwd=cwd,
             env=merged,
             capture_output=True,
@@ -80,9 +92,9 @@ class LocalShellSandbox:
 def _clone_with_pushed_branch(tmp_path: Path, branch: str = "elf-1/draw") -> tuple[Path, Path]:
     """``(bare_origin, clone)`` where ``branch`` has one commit pushed and fetched."""
     origin = tmp_path / "origin.git"
-    subprocess.run(["git", "init", "-q", "--bare", str(origin)], env=_GIT_ENV, check=True, capture_output=True)
+    subprocess.run(["git", "init", "-q", "--bare", str(origin)], env=_git_env(), check=True, capture_output=True)
     clone = tmp_path / "clone"
-    subprocess.run(["git", "clone", "-q", str(origin), str(clone)], env=_GIT_ENV, check=True, capture_output=True)
+    subprocess.run(["git", "clone", "-q", str(origin), str(clone)], env=_git_env(), check=True, capture_output=True)
     _git("checkout", "-q", "-b", branch, cwd=clone)
     (clone / "lib").mkdir()
     (clone / "lib" / "draw.js").write_text("export function draw() {}\n", encoding="utf-8")
@@ -130,7 +142,7 @@ def test_attach_commit_refuses_when_origin_branch_is_behind_or_ahead(tmp_path):
     origin, clone = _clone_with_pushed_branch(tmp_path)
     # Move origin ahead through a second clone so our pushed-at-checkout HEAD no longer matches.
     other = tmp_path / "other"
-    subprocess.run(["git", "clone", "-q", str(origin), str(other)], env=_GIT_ENV, check=True, capture_output=True)
+    subprocess.run(["git", "clone", "-q", str(origin), str(other)], env=_git_env(), check=True, capture_output=True)
     _git("checkout", "-q", "elf-1/draw", cwd=other)
     (other / "other.js").write_text("// someone else\n", encoding="utf-8")
     _git("add", "-A", cwd=other)

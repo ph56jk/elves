@@ -482,7 +482,8 @@ class BridgeCore:
         """
         roots = allowed_sandbox_roots(self.cwd)
         containing = next((root for root in roots if _within_root(remote, root)), None)
-        if containing is None:  # resolve_sandbox_path has already rejected this
+        if containing is None:  # resolve_sandbox_path returns absolute paths unchanged (/etc/passwd,
+            # /dev/zero): nothing has rejected them yet, so this branch is what rejects them
             raise ValueError(f"path {remote!r} is outside the allowed working roots")
         real, mode, exact = self._resolve_remote_symlinks(remote)
         if not _within_root(real, containing):
