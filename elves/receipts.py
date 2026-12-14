@@ -620,11 +620,15 @@ def _extract_test_claims_with_totals(message: str) -> list[tuple[str, int | None
     """Like ``_extract_test_claims``, plus the stated total (``None`` when the phrase states none)."""
     if re.search(r"\bnot\s+run\b", message, re.IGNORECASE) and not any(p.search(message) for p in _TEST_PATTERNS):
         return []
-    occupied: list[tuple[int, int]] = []
+    # The spans taken so far, disjoint and sorted, so their ends are sorted too: a new span overlaps one iff the
+    # last span that starts before its end also ends after its start (two bisections, not a scan of every span).
+    starts: list[int] = []
+    ends: list[int] = []
     out: list[tuple[str, int | None, int | None, bool, int | None]] = []
 
     def overlaps(start: int, end: int) -> bool:
-        return any(not (end <= a or start >= b) for a, b in occupied)
+        i = bisect.bisect_left(starts, end)
+        return i > 0 and ends[i - 1] > start
 
     for pattern in _TEST_PATTERNS:
         for match in pattern.finditer(message):
@@ -647,7 +651,9 @@ def _extract_test_claims_with_totals(message: str) -> list[tuple[str, int | None
                 failed = max(0, total - passed)
             if failed is None:
                 failed = 0
-            occupied.append((s, e))
+            i = bisect.bisect_left(starts, s)
+            starts.insert(i, s)
+            ends.insert(i, e)
             out.append((match.group(0), passed, failed, impossible, total))
 
     if not out:

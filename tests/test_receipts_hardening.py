@@ -639,3 +639,25 @@ def test_branch_and_commit_claims_keep_their_own_after_word_rule(message, expect
     facts = BundleFacts(available=True, branches=frozenset({"elf-2/api"}), head_files=FILE_FACTS.head_files)
     rep = _receipts(message, agent="elf-2", facts=facts)
     assert [(c.claim, c.verdict) for c in rep.claims if c.kind in {"branch", "commit"}] == expected
+
+
+# ----------------------------------------------------------------------------- test-claim extraction time
+
+
+def test_one_long_message_of_test_counts_is_scanned_in_linear_time():
+    # Round 3 (verifier of 9a22dbb): every match was checked against every earlier one, so one 256 KiB chat message
+    # of "1 pass, 0 fail" took 17.8 s here, on every live-dashboard refresh.
+    from elves.receipts import _extract_test_claims_with_totals
+
+    message = "1 pass, 0 fail " * 17466  # 262 KB, about the 256 KiB a chat object may hold
+    started = time.perf_counter()
+    claims = _extract_test_claims_with_totals(message)
+    seconds = time.perf_counter() - started
+    assert len(claims) == 17466
+    assert seconds < 2.0
+    mixed = "Ran 12 tests: 10 passed, 2 failed; 5 pass, 0 fail. tests passed 20/20, 30 passing, 0 failing "
+    assert _extract_test_claims_with_totals(mixed * 3) == [
+        ("10 passed, 2 failed", 10, 2, False, None),
+        ("5 pass, 0 fail", 5, 0, False, None),
+        ("30 passing, 0 failing", 30, 0, False, None),
+    ] * 3 + [("tests passed 20/20", 20, 0, False, 20)] * 3
