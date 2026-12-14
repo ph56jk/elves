@@ -8,6 +8,7 @@ or a prefix cut at a word that ends in "…". The package chips only change stat
 from __future__ import annotations
 
 import re
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -170,3 +171,13 @@ def test_the_hero_video_button_opens_the_replay_until_a_video_url_exists():
     assert 'a.setAttribute("href", "#replay")' in script
     assert "Demo video coming soon" not in html, "no disabled 'coming soon' button in the hero"
     assert html.count('id="replay"') == 1
+
+
+def test_the_stated_playback_speeds_are_the_ones_the_player_uses():
+    html = INDEX.read_text(encoding="utf-8")
+    speed, fast, quiet = (int(re.search(rf"var {name} = (\d+);", html).group(1)) for name in ("SPEED", "FAST", "QUIET"))
+    section = html[html.index('id="replay"') : html.index('id="how-it-works"')]
+    intro = _norm(unescape(re.sub(r"<[^>]+>", " ", section.split('<p class="intro">', 1)[1].split("</p>", 1)[0])))
+    assert f"played back at {speed}\u00d7, and at {fast}\u00d7 through quiet stretches (\u00bb on the clock)" in intro, intro
+    assert "The clock always shows the run\u2019s own time." in intro
+    assert 0 < speed < fast and quiet > 0

@@ -781,6 +781,7 @@
     font-size: 0.74rem;
   }
   .replay-ctl { display: flex; gap: 6px; flex-wrap: wrap; }
+  [data-replay-clock].is-fast::after { content: " \00bb"; color: var(--accent-strong); }
   .replay-ctl[hidden] { display: none; }
   .replay-ctl button {
     font: 700 0.74rem var(--font-mono);
@@ -1026,7 +1027,7 @@
   <div class="wrap">
     <p class="kicker">Real run #10 &middot; replayed from the log</p>
     <h2 id="replay-title">Six elves, two models, one shared Archil disk</h2>
-    <p class="intro">On 2026-12-10 Santa forked its sandbox into three Claude elves and three Codex elves. They posted READY with commit ids, fetched each other&rsquo;s branches from the git remote on the shared disk, confirmed before Santa merged, and shipped a live app. Every line below is from that run&rsquo;s recorded team chat, played back at 20&times;.</p>
+    <p class="intro">On 2026-12-10 Santa forked its sandbox into three Claude elves and three Codex elves. They posted READY with commit ids, fetched each other&rsquo;s branches from the git remote on the shared disk, confirmed before Santa merged, and shipped a live app. Every line below is from that run&rsquo;s recorded team chat, played back at 20&times;, and at 160&times; through quiet stretches (&raquo; on the clock). The clock always shows the run&rsquo;s own time.</p>
 
     <div class="replay-card" data-replay>
       <div class="replay-head">
@@ -1463,6 +1464,8 @@ uv run pytest -q</pre>
     if (!rows.length || !clock || !bar || !toggle) return;
     card.querySelector("[data-replay-ctl]").hidden = false;
     var SPEED = 20;
+    var FAST = 160; // while nobody posts for more than QUIET seconds of run time
+    var QUIET = 30;
     var START = 60;
     var END = Number(rows[rows.length - 1].getAttribute("data-t")) + 3;
     var t = END;
@@ -1500,11 +1503,16 @@ uv run pytest -q</pre>
     function stop(label) {
       if (frame) clearTimeout(frame);
       frame = 0;
+      clock.classList.remove("is-fast");
       toggle.textContent = label;
     }
     function tick() {
       var now = Date.now();
-      if (last) t = Math.min(END, t + (now - last) / 1000 * SPEED);
+      var next = shown < rows.length ? Number(rows[shown].getAttribute("data-t")) : END;
+      var fast = next - t > QUIET;
+      if (last) t = Math.min(END, t + (now - last) / 1000 * (fast ? FAST : SPEED));
+      if (fast) t = Math.min(t, next - QUIET); // land QUIET seconds early, then the next line arrives at 20x
+      clock.classList.toggle("is-fast", fast && t < END);
       last = now;
       var before = shown;
       while (shown < rows.length && Number(rows[shown].getAttribute("data-t")) <= t) reveal(rows[shown++], true);
