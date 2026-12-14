@@ -188,6 +188,44 @@ def test_cost_rates_cite_archils_price_list() -> None:
     assert "Santa plus up to 4 elves fits that cap (`--elves 4` or fewer; the QA elf runs in Santa's sandbox)" in readme
 
 
+def test_readme_archil_bullets_are_grounded_in_run_10_public_qa_and_ttl_records() -> None:
+    """The two Archil bullets name only behavior and numbers visible in bundled Run #10."""
+    import json
+
+    import elves.snapshot as snapshot_mod
+
+    snap = snapshot_mod.load_snapshot(snapshot_mod.find_bundled_snapshot("north-pole"))
+    assert snap.job_id == "20261210-1622Z-north-pole-workshop-dashboard"
+    objects = snap.objects
+    meta = json.loads(objects["meta.json"])
+    summary = json.loads(objects["result/summary.json"])
+    qa_log = objects["logs/qa-elf.jsonl"].decode("utf-8", "replace")
+    chats = [json.loads(objects[key]) for key in objects if key.startswith("chat/")]
+    qa_chat = next(message for message in chats if message["agent"] == "qa-elf")
+
+    app_url = summary["app_url"]
+    assert app_url.startswith("https://3000-") and app_url.endswith(".archil.app")
+    assert app_url in qa_log
+    assert "npm i playwright@latest" in qa_log
+    assert "npx playwright install --with-deps chromium" in qa_log
+    assert "import {chromium} from 'playwright'" in qa_log
+    assert "QA round 1 passed (138 checks)" in qa_chat["message"]
+    assert "headless Chromium" in qa_chat["message"]
+    assert all(sandbox["agent"] != "qa-elf" for sandbox in meta["sandboxes"])
+
+    ttl_caps = {sandbox["agent"]: sandbox["max_ttl_seconds"] for sandbox in meta["sandboxes"]}
+    assert ttl_caps["elf-5"] == 3189
+    assert all(ttl_caps[f"elf-{index}"] == 3000 for index in (1, 2, 3, 4, 6))
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "the QA elf's MCP tool calls execute in Santa's sandbox (no separate QA sandbox)" in readme
+    assert "test the app's own `expose_port` URL, never localhost" in readme
+    assert "passed `138` checks with API requests and Playwright headless Chromium" in readme
+    assert "before each dependency wave Elves extends Santa and elf TTLs" in readme
+    assert "Run `#10` records `elf-5` at `3189 s`" in readme
+    assert "the other elf caps stayed at the `3000 s` one-round size" in readme
+
+
 def test_submission_counts_of_the_property_and_fault_suites_match_the_tests() -> None:
     import re
     import subprocess
