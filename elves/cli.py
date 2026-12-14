@@ -284,6 +284,29 @@ def _stdout_gone() -> bool:
     return True
 
 
+def _print_after_the_run(print_it: Callable[[], None]) -> tuple[bool, Exception | None]:
+    """Call ``print_it``, which writes to stdout once a run has finished: ``(stdout gone, other error)``.
+
+    A reader that left (a pager quit, a ``head -n`` that ended inside the summary) is no failed run. On Linux and
+    macOS Rich answers the closed pipe itself: it mutes ``console``, points stdout at the null device and raises
+    SystemExit(1). On Windows the write raises OSError EINVAL, which Rich lets through. Either way ``console`` ends
+    muted and stdout is gone. Any other error is returned for a warning. Rich keeps what it could not write and writes
+    it again on its next print, so after such an error nothing more may go to ``console``."""
+    was_quiet = console.quiet
+    try:
+        print_it()
+    except SystemExit:
+        if was_quiet or not console.quiet:
+            raise
+        return True, None
+    except Exception as exc:
+        if (console.quiet and not was_quiet) or _stdout_gone():
+            console.quiet = True  # nobody reads stdout any more: drop the rest of it
+            return True, None
+        return False, exc
+    return False, None
+
+
 @app.command(rich_help_panel="Start")
 def init(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file.")) -> None:
     """Create the shared "elves-workshop" disk, reuse an existing one, or verify ELVES_DISK_ID."""
@@ -524,17 +547,16 @@ def run(
             console.print(safe_text(f"Tip: pass --repo {loaded_issue.repo_url} to start from that repository.", style="dim"), soft_wrap=True)
 
     from .archil_client import redact_secrets
+    from .keep_awake import keep_awake
     from .run_summary import print_run_summary
 
-    try:
-        from .keep_awake import keep_awake
-
-        with keep_awake(
-            "Elves run waiting on agents and Archil sandboxes",
-            enabled=not no_keep_awake,
-            # The message quotes the inhibitor's own stderr: print it literally, never as Rich markup.
-            on_warning=lambda msg: err.print(Text.assemble(("Warning:", "yellow"), " ", terminal_safe(msg)), soft_wrap=True),
-        ):
+    with keep_awake(
+        "Elves run waiting on agents and Archil sandboxes",
+        enabled=not no_keep_awake,
+        # The message quotes the inhibitor's own stderr: print it literally, never as Rich markup.
+        on_warning=lambda msg: err.print(Text.assemble(("Warning:", "yellow"), " ", terminal_safe(msg)), soft_wrap=True),
+    ):
+        try:
             result = run_job(
                 settings,
                 task_text,
@@ -552,33 +574,53 @@ def run(
                 source_issue=source_issue,
                 enable_review=review,
             )
-            # Still inside the keep-awake block: an idle laptop must not sleep before the summary is printed and
-            # the alert (the one network call a walk-away user is waiting for) has gone out.
-            print_run_summary(console, result, show_qr=_interactive())
-            if notify_target is not None:
-                try:
-                    notify_mod.send_notification(notify_target, result, env_file=env_file)
-                except KeyboardInterrupt:  # Ctrl+C on a hung alert skips it, like a failed delivery: same exit status
-                    err.print(
-                        safe_text(f"Warning: {notify_target.display} notification skipped (interrupted).", style="yellow"),
-                        soft_wrap=True,
-                    )
-                except Exception as exc:
-                    err.print(
-                        safe_text(
-                            f"Warning: could not send {notify_target.display} notification ({redact_secrets(str(exc))}).",
-                            style="yellow",
-                        ),
-                        soft_wrap=True,
-                    )
-                else:
-                    console.print(safe_text(f"Sent completion alert via {notify_target.display}.", style="dim"))
-    except (ConfigError, OrchestratorError) as exc:
-        _fail_friendly(exc)
-        return
-    except Exception as exc:
-        _fail_friendly(exc)
-        return
+        except (ConfigError, OrchestratorError) as exc:
+            _fail_friendly(exc)
+            return
+        except Exception as exc:
+            _fail_friendly(exc)
+            return
+        # Still inside the keep-awake block: an idle laptop must not sleep before the summary is printed and
+        # the alert (the one network call a walk-away user is waiting for) has gone out. Outside run_job's handler:
+        # failing to print the summary is no failed Archil or brain run, so it gets no "try again" hint (a paid
+        # rerun), and the alert still goes out first.
+        stdout_gone, summary_error = _print_after_the_run(
+            lambda: print_run_summary(console, result, show_qr=_interactive())
+        )
+        if notify_target is not None:
+            try:
+                notify_mod.send_notification(notify_target, result, env_file=env_file)
+            except KeyboardInterrupt:  # Ctrl+C on a hung alert skips it, like a failed delivery: same exit status
+                err.print(
+                    safe_text(f"Warning: {notify_target.display} notification skipped (interrupted).", style="yellow"),
+                    soft_wrap=True,
+                )
+            except Exception as exc:
+                err.print(
+                    safe_text(
+                        f"Warning: could not send {notify_target.display} notification ({redact_secrets(str(exc))}).",
+                        style="yellow",
+                    ),
+                    soft_wrap=True,
+                )
+            else:
+                sent = safe_text(f"Sent completion alert via {notify_target.display}.", style="dim")
+                sent_error = summary_error  # then stdout's console would write what it could not write again, and fail
+                if sent_error is None and not stdout_gone:
+                    stdout_gone, sent_error = _print_after_the_run(lambda: console.print(sent))
+                if sent_error is not None:
+                    err.print(sent)
+    if stdout_gone:
+        raise typer.Exit(1)  # the reader left: nobody to tell anything more, as for `elves demo | head`
+    if summary_error is not None:
+        err.print(
+            safe_text(
+                f"Warning: could not print the run summary ({type(summary_error).__name__}: "
+                f"{redact_secrets(str(summary_error))}); the run itself finished: {result.status}.",
+                style="yellow",
+            ),
+            soft_wrap=True,
+        )
     if result.status != "done":
         raise typer.Exit(1)
 

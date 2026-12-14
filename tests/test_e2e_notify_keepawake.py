@@ -1,13 +1,15 @@
 """`elves run --notify ...` and keep-awake end to end, offline, through the real CLI.
 
 typer's ``CliRunner`` drives the real ``elves run`` command; it calls the real ``run_job`` on ``FakeArchil`` with
-scripted ``FakeClaude`` brains (``tests/fakes.py``: ``E2EHarness``). Two more fakes sit at the laptop's edges:
+scripted ``FakeClaude`` brains (``tests/fakes.py``: ``E2EHarness``). Three more fakes sit at the laptop's edges:
 
 * ``KeepAwakeSpy`` runs the REAL ``keep_awake`` context manager with a fake platform backend: ``FakeInhibitor``
   objects instead of ``systemd-inhibit`` / ``caffeinate`` processes, or a recording ``SetThreadExecutionState``.
   Nothing ever inhibits this machine's sleep. ``spy.held`` says whether the lock is held at this very moment.
 * ``FakeNotifyHTTP`` makes ``elves.notify`` post every alert to an in-memory ``httpx.MockTransport`` handler and
   refuses any real ``httpx`` request, so no test can reach ntfy.sh, Telegram or anything else.
+* ``ClosedPipe`` is stdout once its reader has left (a pager quit, a ``head -n`` that ended inside the summary): a
+  write fails as on Linux and macOS (BrokenPipeError) or on Windows (OSError EINVAL), through the real Rich console.
 
 Ctrl+C is pressed deterministically: from a brain thread (``WishListScenario`` ``ctrl_c`` faults), from a
 ``FakeArchil.on(...)`` hook, or by a patched step that raises ``KeyboardInterrupt``; never by timing.
@@ -15,9 +17,13 @@ Ctrl+C is pressed deterministically: from a brain thread (``WishListScenario`` `
 
 from __future__ import annotations
 
+import errno
+import io
 import json
+import os
 import signal
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import httpx
@@ -189,6 +195,50 @@ class FakeNotifyHTTP:
 
     def body(self, index: int = 0) -> str:
         return self.requests[index].content.decode("utf-8")
+
+
+class ClosedPipe(io.TextIOBase):
+    """stdout once the reader of a pipe has left: every write and flush raises ``error`` until os.dup2 points its
+    descriptor at the null device (what Rich and elves.cli._stdout_gone do); from then on writes are discarded, as by
+    the null device. ``swap_in()`` makes it the stdout that ``elves.cli.console`` writes to."""
+
+    FD = 2**20  # never a real descriptor: an os.dup2 onto it is intercepted
+
+    def __init__(self, monkeypatch, error: OSError) -> None:
+        super().__init__()
+        self.error, self.on_devnull, self.refused = error, False, 0
+        real_dup2 = os.dup2
+
+        def dup2(fd: int, fd2: int, inheritable: bool = True) -> int:
+            if fd2 != self.FD:
+                return real_dup2(fd, fd2, inheritable)
+            self.on_devnull = True
+            return fd2
+
+        monkeypatch.setattr(os, "dup2", dup2)
+
+    def swap_in(self) -> None:
+        self.runner_stdout = sys.stdout  # keep CliRunner's stdout alive: a dropped TextIOWrapper closes its buffer
+        sys.stdout = self  # CliRunner puts its own stdout back afterwards
+
+    def fileno(self) -> int:
+        return self.FD
+
+    def isatty(self) -> bool:
+        return False
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        if not self.on_devnull:
+            self.refused += 1
+            raise self.error
+        return len(text)
+
+    def flush(self) -> None:
+        if not self.on_devnull:
+            raise self.error
 
 
 def cli_run(monkeypatch, tmp_path, h: E2EHarness, *args: str, task: str | None = None, env_extra: str = "",
@@ -668,6 +718,123 @@ def test_ctrl_c_during_the_summary_exits_130_with_keep_awake_released_and_no_ale
     assert f"Elves run summary: {h.job_id}" in out.stdout
     assert not http.requests
     assert ka.events == ["enter enabled=True", "set-required", "set-continuous"] and not ka.held
+
+
+@pytest.mark.parametrize("error", [BrokenPipeError(errno.EPIPE, "Broken pipe"), OSError(errno.EINVAL, "Invalid argument")],
+                         ids=["broken-pipe-rich-exits", "windows-einval"])
+def test_a_closed_stdout_pipe_after_the_run_still_sends_the_alert_and_exits_1(monkeypatch, tmp_path, error):
+    """The reader of `elves run --notify ...` leaves as the summary prints (a pager quit, a `head -n` that ends inside
+    the summary). A closed pipe raises BrokenPipeError on Linux and macOS (Rich then mutes its console, points stdout
+    at the null device and raises SystemExit(1)) and OSError EINVAL on Windows (which Rich lets through). The run is
+    done either way: no friendly network error with its "try again" (a paid rerun), no traceback, the --notify alert
+    still goes out, sleep inhibition is released, and the command exits 1, as `elves demo | head` does."""
+    import elves.cli
+    import elves.run_summary
+
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    ka = KeepAwakeSpy(monkeypatch, "win32")
+    http = FakeNotifyHTTP(monkeypatch)
+    pipe = ClosedPipe(monkeypatch, error)
+    monkeypatch.setattr(elves.cli.console, "quiet", elves.cli.console.quiet)  # Rich mutes the module's console
+    real_print_run_summary = elves.run_summary.print_run_summary
+
+    def summary_into_a_closed_pipe(*args, **kwargs):
+        pipe.swap_in()
+        real_print_run_summary(*args, **kwargs)
+
+    monkeypatch.setattr(elves.run_summary, "print_run_summary", summary_into_a_closed_pipe)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    h.assert_clean_exit("done")
+    assert pipe.refused and pipe.on_devnull  # the summary hit the closed pipe, then stdout went to the null device
+    assert out.exit_code == 1, out.output
+    assert "try again" not in out.output and "Traceback" not in out.output, out.output
+    assert [str(r.url) for r in http.requests] == [f"https://ntfy.sh/{TOPIC}"]
+    assert ka.events == ["enter enabled=True", "set-required", "set-continuous"] and not ka.held
+
+
+def test_a_summary_bug_is_a_warning_and_the_run_keeps_its_exit_status(monkeypatch, tmp_path):
+    """The run is done; printing its summary fails for another reason (a bug). That is no Archil or brain failure: no
+    "try again", the --notify alert still goes out, a warning names the error, and the run's exit status (0) stands."""
+    import elves.run_summary
+
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    ka = KeepAwakeSpy(monkeypatch, "win32")
+    http = FakeNotifyHTTP(monkeypatch)
+
+    def summary_bug(*_args, **_kwargs):
+        raise ValueError("a summary bug")
+
+    monkeypatch.setattr(elves.run_summary, "print_run_summary", summary_bug)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    h.assert_clean_exit("done")
+    assert out.exit_code == 0 and "try again" not in out.output, out.output
+    assert "Warning: could not print the run summary (ValueError: a summary bug); the run itself finished: done." \
+        in " ".join(out.stderr.split()), out.stderr
+    assert [str(r.url) for r in http.requests] == [f"https://ntfy.sh/{TOPIC}"]
+    assert ka.events == ["enter enabled=True", "set-required", "set-continuous"] and not ka.held
+
+@pytest.mark.parametrize("error", [BrokenPipeError(errno.EPIPE, "Broken pipe"), OSError(errno.EINVAL, "Invalid argument")],
+                         ids=["broken-pipe-rich-exits", "windows-einval"])
+def test_a_reader_that_leaves_while_the_alert_goes_out_gets_no_traceback_and_exit_1(monkeypatch, tmp_path, error):
+    """The summary prints; the reader leaves while the --notify alert goes out, so the "Sent completion alert" line
+    meets the closed pipe. Like a closed pipe in the summary: no traceback (on Windows an unhandled EINVAL also failed
+    Python's final flush of stdout, exit 120), sleep inhibition released, exit 1."""
+    import elves.cli
+    import elves.notify
+
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    ka = KeepAwakeSpy(monkeypatch, "win32")
+    http = FakeNotifyHTTP(monkeypatch)
+    pipe = ClosedPipe(monkeypatch, error)
+    monkeypatch.setattr(elves.cli.console, "quiet", elves.cli.console.quiet)  # Rich mutes the module's console
+    real_send_notification = elves.notify.send_notification
+
+    def send_then_the_reader_leaves(*args, **kwargs):
+        real_send_notification(*args, **kwargs)
+        pipe.swap_in()
+
+    monkeypatch.setattr(elves.notify, "send_notification", send_then_the_reader_leaves)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    h.assert_clean_exit("done")
+    assert pipe.refused and pipe.on_devnull
+    assert out.exit_code == 1, out.output
+    assert "Elves run summary" in out.stdout and "Traceback" not in out.output, out.output
+    assert [str(r.url) for r in http.requests] == [f"https://ntfy.sh/{TOPIC}"]
+    assert ka.events == ["enter enabled=True", "set-required", "set-continuous"] and not ka.held
+
+
+def test_a_summary_stdout_cannot_encode_is_a_warning_and_the_alert_is_confirmed_on_stderr(monkeypatch, tmp_path):
+    """`elves run --notify ... > out.txt` on Windows: stdout is a cp1252 file, and the failed run's error row carries
+    the repair brain's "✓", which cp1252 cannot encode, so the real Rich console raises UnicodeEncodeError in the
+    summary. Rich keeps what it could not write and writes it again on its next print, so the "Sent completion alert"
+    line goes to stderr, a warning names the error, and the run's own exit status (1, failed) stands."""
+    import elves.run_summary
+
+    h = E2EHarness(monkeypatch, faults={("santa", 1): "fail"}, fail_text="I could not repair this ✓")
+    ka = KeepAwakeSpy(monkeypatch, "win32")
+    http = FakeNotifyHTTP(monkeypatch)
+    cp1252 = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+    real_print_run_summary = elves.run_summary.print_run_summary
+
+    def summary_into_a_cp1252_file(*args, **kwargs):
+        cp1252.runner_stdout = sys.stdout  # keep CliRunner's stdout alive: a dropped TextIOWrapper closes its buffer
+        sys.stdout = cp1252  # CliRunner puts its own stdout back afterwards
+        real_print_run_summary(*args, **kwargs)
+
+    monkeypatch.setattr(elves.run_summary, "print_run_summary", summary_into_a_cp1252_file)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    summary = h.assert_clean_exit("failed")
+    assert "I could not repair this ✓" in summary["error"]
+    assert out.exit_code == 1 and "Traceback" not in out.output, out.output
+    cp1252.flush()
+    assert "Elves run summary" in cp1252.buffer.getvalue().decode("cp1252")  # the rows before the error row
+    stderr = " ".join(out.stderr.split())
+    assert f"Sent completion alert via ntfy:{TOPIC}." in stderr, out.stderr
+    assert "Warning: could not print the run summary (UnicodeEncodeError: " in stderr, out.stderr
+    assert "the run itself finished: failed." in stderr, out.stderr
+    assert [str(r.url) for r in http.requests] == [f"https://ntfy.sh/{TOPIC}"]
+    assert ka.events == ["enter enabled=True", "set-required", "set-continuous"] and not ka.held
+
 
 
 def test_ctrl_c_while_keep_awake_is_released_comes_after_the_summary_and_the_alert(monkeypatch, tmp_path):

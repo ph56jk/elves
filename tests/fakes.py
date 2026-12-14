@@ -3105,11 +3105,12 @@ class WishListScenario:
 
     ``faults`` maps ``(agent, invocation)`` to a fault: ``"crash"``, ``"rate_limit"``, ``"stall"``, ``"zero_tools"``,
     ``"ctrl_c"`` (the brain presses Ctrl+C: ``_thread.interrupt_main()``), ``"ctrl_c_on_start"`` (Ctrl+C just as
-    ``Popen`` returns) or ``"fail"`` (a repair that gives up).
+    ``Popen`` returns) or ``"fail"`` (a repair that gives up, saying ``fail_text``).
     Agents are ``planner``, ``elf-N``, ``santa`` (repair brains, in order) and ``qa-elf``.
     """
 
     faults: dict = field(default_factory=dict)
+    fail_text: str = "I could not repair this."
     plan_rejections: int = 0
     qa_bug: bool = True
     conflict: bool = True
@@ -3198,7 +3199,7 @@ class WishListScenario:
             return 130
         if fault == "fail":
             s.ok("board_update", status="working", summary="looking at the problem")
-            return s.finish("I could not repair this.", is_error=True)
+            return s.finish(self.fail_text, is_error=True)
         return body(s)
 
     # -------------------------------------------------------------------------------------------------- elves
