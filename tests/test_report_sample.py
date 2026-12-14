@@ -39,6 +39,16 @@ def test_committed_sample_report_is_up_to_date():
     assert committed == render_sample_report(), "regenerate it with: uv run python -m elves.report_sample"
 
 
+def test_sample_merge_graph_uses_the_same_santa_hashes_as_agent_activity():
+    data = sample_report_data(4)
+    santa_commits = data.summary["commits_by_agent"]["santa"]
+    merge_graph = data.summary["merge_graph"]
+    for index, name in enumerate(("elf-1", "elf-2", "elf-3", "elf-4")):
+        line = next((line for line in merge_graph.splitlines() if line.endswith(f" Merge {name}")), "")
+        assert line, name
+        assert line.split()[1] == santa_commits[index][:7]
+
+
 def test_sample_report_is_self_contained_and_labelled_as_fake():
     page = SAMPLE_PATH.read_text(encoding="utf-8")
     assert page.startswith("<!doctype html>")

@@ -257,9 +257,10 @@ def sample_report_data(elves: int = 4, *, long_message: bool = True, seed: int =
     graph_lines = [
         f"* {commits_by_agent['santa'][-1][:7]} (HEAD -> main, origin/main) fix: resolve route conflict in server.js",
     ]
+    merge_commits = dict(zip(names, commits_by_agent["santa"][: len(names)]))
     for name in names[::-1][:5]:
         graph_lines += [
-            f"*   {rng.getrandbits(28):07x} Merge {name}",
+            f"*   {merge_commits[name][:7]} Merge {name}",
             "|\\  ",
             f"| * {commits_by_agent[name][0][:7]} ({name}) {commits_by_agent[name][0][8:]}",
             "|/  ",
