@@ -25,6 +25,8 @@ uv run elves run --task-file examples/existing-repo.md --repo https://github.com
 
 The QA elf and `elves bench` run these checks, in order, against the live app URL. Copy this section into CONTRACT.md unchanged.
 
+Each line is a request and what must come back, like a `curl` call: `METHOD /path [JSON body] -> STATUS [assertions]`. `.a.b[0]` reads the JSON response as `jq` would and must exist (not null); `==`, `!=`, `>=`, `<=`, `>`, `<`, `contains` and `matches` (a regular expression) compare it with a JSON value; `| length` counts items; `json` and `html` check the `Content-Type`; `header <name>` and `body` read the raw response; `.x as $x` saves a value that later lines use as `$x`; `$RUN` is a fresh token for each run.
+
 ```acceptance
 GET    /api/health -> 200 header content-type == "application/json; charset=utf-8" .status == "ok"
 POST   /api/notes {"text": "  Audit existing routes $RUN  ", "tag": "ops"} -> 201 json .note.text == "Audit existing routes $RUN" .note.tag == "ops" .note.id as $id
