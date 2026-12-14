@@ -251,7 +251,7 @@ def test_demo_replays_the_recorded_run_and_shows_the_same_numbers_as_the_live_di
     out = console.export_text()
     assert "Offline replay of a recorded run. Nothing executes here" in out
     assert "1/3 The shared Archil disk" in out and f"jobs/{story.job_id}/" in out
-    assert "2/3 Dashboard replay" in out and frames, "the dashboard must be animated frame by frame"
+    assert "2/3 Replay (" in out and frames, "the dashboard must be animated frame by frame"
     assert f"Receipts: {expected}" in out
     assert result.receipts_line == expected
     start_ms, end_ms = replay_time_bounds(load_replay_data(recorded.disk(), story.job_id))
@@ -324,9 +324,9 @@ def test_compact_tree_folds_long_folders_and_says_what_each_part_is_for():
     tree = compact_disk_tree(SnapshotDisk(job, objects), job)
     lines = tree.splitlines()
     assert lines[0] == f"jobs/{job}/ (14 objects, 26 B)"
-    assert "chat/ (10 objects, 20 B)  · one object per message (a single atomic put each)" in tree
+    assert "chat/ (10 objects, 20 B)  · one object per message, one atomic put" in tree
     assert tree.count("-elf-1.json") == 3 and "└── … 7 more" in tree  # 3 of the 10 chat files
-    assert "export/ (1 object, 1 B)  · git bundle with every branch the elves pushed" in tree
+    assert "export/ (1 object, 1 B)  · git bundle of every branch the elves pushed" in tree
     assert lines[-1].startswith("    ") and "repo.bundle" in lines[-1]
     with pytest.raises(FileNotFoundError):
         compact_disk_tree(SnapshotDisk(job, objects), "20261210-1611Z-other")
@@ -365,10 +365,22 @@ def test_demo_piped_in_a_legacy_code_page_prints_only_ascii_and_survives_any_cha
 
 
 @pytest.mark.parametrize("sep", [" · ", " - "])
-def test_the_replay_step_title_fits_an_80_column_terminal(sep):
+@pytest.mark.parametrize(
+    ("duration_s", "speed"),
+    # Run #10 at its auto speed (the judges saw "Ctrl+C ski…" here), the longest minutes-and-seconds text, a long run
+    [(921.7, 30.7), (3599.0, 99.9), (9999.0, 29.9), (300.7, 10.0), (35999.0, 600.0)],
+)
+def test_the_replay_step_title_fits_an_80_column_terminal(sep, duration_s, speed):
     console = Console(file=io.StringIO(), width=80, color_system=None, force_terminal=True, record=True)
-    console.rule(replay_title(9999.0, 29.9, sep))  # a 2 h 47 min run at its auto speed
+    console.rule(replay_title(duration_s, speed, sep))
     assert console.export_text().rstrip("─- \n").endswith("Ctrl+C skips")
+
+
+@pytest.mark.parametrize("name", ["north-pole", "secret-santa"])
+def test_the_disk_tree_of_each_bundled_run_fits_an_80_column_terminal(name):
+    snap = load_snapshot(snapshot_mod.find_bundled_snapshot(name))
+    tree = compact_disk_tree(snap.disk(), snap.job_id)
+    assert max(len(line) for line in tree.splitlines()) <= 79, tree
 
 
 def test_ascii_text_keeps_meaning():
@@ -389,7 +401,7 @@ def test_the_replayed_dashboard_ends_on_one_full_frame_even_in_a_short_window_or
         console = Console(file=io.StringIO(), width=140, height=12, color_system=None, force_terminal=True)
         run_demo(recorded, console=console, report_path=None, open_browser=False, sleep_fn=sleep_fn)
         out = _screen(console.file.getvalue())
-        frame = out.split("2/3 Dashboard replay", 1)[1].split("3/3 Receipts", 1)[0]
+        frame = out.split("2/3 Replay (", 1)[1].split("3/3 Receipts", 1)[0]
         assert frame.count("Elves workshop") == 1, "only the full final frame is left, not the cut one as well"
         assert "taller terminal" not in frame and all(agent in frame for agent in agents)
         assert "3/3 Receipts and report" in out
@@ -454,6 +466,20 @@ def test_receipts_show_contradicted_claims_first_or_two_verified_examples():
     assert claim_samples(None) == [] and claim_samples(SimpleNamespace(claims=[_claim("x", "unverifiable")])) == []
     long = claim_samples(SimpleNamespace(claims=[_claim("elf-1", "contradicted", claim="word " * 40)]))[0]
     assert long.endswith("-> checked") and "word..." in long and len(long) < 110
+
+
+def test_a_receipt_sample_ends_on_a_whole_clause():
+    """Run #10's consistent sample is the example the legend under it explains: it is shown whole (84 characters),
+    and longer evidence stops after its last whole clause instead of mid-word (judges, cycle 7)."""
+    run10 = "own-branch claim; final integration run passed (51 passed); elf-2 ran a test command"
+    sample = _claim("elf-2", "consistent", "tests", "8 pass, 0 fail", run10)
+    assert claim_samples(SimpleNamespace(claims=[sample]), "->") == [f"  consistent   elf-2: 8 pass, 0 fail -> {run10}"]
+    longer = run10 + "; and then it also explained at length why the other suites were skipped"
+    (row,) = claim_samples(SimpleNamespace(claims=[_claim("elf-2", "consistent", evidence=longer)]), "->")
+    assert row.endswith("-> own-branch claim; final integration run passed (51 passed); ...")
+    one_clause = "x" * 120
+    (row,) = claim_samples(SimpleNamespace(claims=[_claim("elf-2", "consistent", evidence=one_clause)]), "->")
+    assert row.endswith("...") and len(row) < 130  # no clause to keep: cut as before
 
 
 def test_demo_prints_the_receipts_behind_the_counts(story):
@@ -875,3 +901,15 @@ def test_the_final_frame_names_the_share_link_without_its_token(name, until, tmp
     assert short_share_link(Meta, SHARE_SECONDS) == "control.example/api/shared/... (7-day share link)"
     Meta.report_url = "https://3000-app.example/"  # not a share link: the frame shows it as recorded
     assert short_share_link(Meta, SHARE_SECONDS) is None
+
+
+def test_the_demo_report_says_its_disk_counts_leave_out_the_git_objects(tmp_path):
+    """The terminal ledger says "snapshot objects"; the report the demo writes says why its disk counts are smaller
+    than the run's: the snapshot left repo.git/ out (126 git objects for Run #10), the bundle has the history."""
+    snap = load_snapshot(snapshot_mod.find_bundled_snapshot("north-pole"))
+    run_demo(snap, console=Console(file=io.StringIO(), width=120), replay=False, report_path=tmp_path / "r.html",
+             open_browser=False)
+    html = (tmp_path / "r.html").read_text(encoding="utf-8")
+    prefix, count = next(iter(sorted(snap.skipped.items())))
+    assert count == 126 and prefix.endswith("repo.git/")
+    assert f"it left out {prefix} (126 git objects); export/repo.bundle holds the same history." in html

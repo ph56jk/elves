@@ -18,6 +18,7 @@ import webbrowser
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
@@ -54,10 +55,10 @@ _NOTES = {
     "plan.json": "Santa's plan: contract, owners, dependency DAG",
     "meta.json": "team, sandboxes, timings, status",
     "board/": "one status object per agent",
-    "chat/": "one object per message (a single atomic put each)",
+    "chat/": "one object per message, one atomic put",
     "logs/": "every MCP tool call, appended per agent",
-    "export/": "git bundle with every branch the elves pushed",
-    "result/": "summary, reports, live dashboard (served on port 8080)",
+    "export/": "git bundle of every branch the elves pushed",
+    "result/": "summary, reports, live page (port 8080)",
 }
 
 
@@ -246,7 +247,7 @@ CONSISTENT_LEGEND = "verified: hard evidence such as a commit in the git bundle;
 
 def replay_title(duration_s: float, speed: float, sep: str = " · ") -> str:
     """Step 2's title, short enough for an 80-column terminal (a Rule cuts a longer title, ending and all)."""
-    return f"[bold]2/3 Dashboard replay[/bold] (elves watch --replay){sep}{format_elapsed(duration_s)} at {speed:g}x{sep}Ctrl+C skips"
+    return f"[bold]2/3 Replay[/bold] (elves watch --replay){sep}{format_elapsed(duration_s)} at {speed:g}x{sep}Ctrl+C skips"
 
 
 def ascii_only_output(console: Console) -> bool:
@@ -367,6 +368,18 @@ def _clip(text: Any, limit: int) -> str:
     return cut + "..."
 
 
+def _clip_clauses(text: Any, limit: int) -> str:
+    """:func:`_clip` for evidence: a cut ends after the last whole clause ("; "-separated) that fits, if any, so a
+    sample never stops mid-explanation."""
+    flat = " ".join(str(text or "").split())
+    if len(flat) <= limit:
+        return flat
+    head = flat[: limit - 5]
+    if "; " in head:
+        return head[: head.rindex("; ")] + "; ..."
+    return _clip(flat, limit)
+
+
 def claim_sample_rows(receipts: Any, arrow: str = "->", limit: int = 3) -> list[tuple[str, str]]:
     """Concrete receipts under the counts, as (verdict, text): the contradicted claims (up to ``limit``), or else two
     verified ones and one consistent one.
@@ -385,7 +398,10 @@ def claim_sample_rows(receipts: Any, arrow: str = "->", limit: int = 3) -> list[
                 seen.add(claim.agent)
         consistent = [claim for claim in claims if claim.verdict == "consistent"]
         picked += sorted(consistent, key=lambda claim: claim.agent in seen)[:1]  # not-yet-shown agents first
-    return [(claim.verdict, f"{claim.agent}: {_clip(claim.claim, 60)} {arrow} {_clip(claim.evidence, 70)}") for claim in picked]
+    return [
+        (claim.verdict, f"{claim.agent}: {_clip(claim.claim, 60)} {arrow} {_clip_clauses(claim.evidence, 90)}")
+        for claim in picked
+    ]
 
 
 def claim_samples(receipts: Any, arrow: str = "->", limit: int = 3) -> list[str]:
@@ -503,10 +519,15 @@ def run_demo(
     written: Path | None = None
     opened = False
     if target is not None:
+        left_out = "".join(
+            f" The disk counts below are the snapshot's: it left out {html_escape(prefix)} ({count} git objects); "
+            "export/repo.bundle holds the same history."
+            for prefix, count in sorted(snapshot.skipped.items())
+        )
         banner = (
             '<div class="sub" style="margin:0 0 12px">Rebuilt offline by <code>elves demo</code> from a recorded job '
             "snapshot: nothing was executed. The app and dashboard links pointed at the run's own sandboxes; the share "
-            f"URL stops working {SHARE_SECONDS // 86400} days after the run.</div>"
+            f"URL stops working {SHARE_SECONDS // 86400} days after the run.{left_out}</div>"
         )
         html = render_report_html(report_data, banner_html=banner, title_prefix="Elves demo report")
         written = target
