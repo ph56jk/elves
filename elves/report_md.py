@@ -311,9 +311,9 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
         lines.append("no messages")
     lines.append("")
 
-    from .receipts import verify_job_receipts
+    from .report import job_receipts
 
-    receipts = data.receipts if data.receipts is not None else verify_job_receipts(data)
+    receipts = data.receipts if data.receipts is not None else job_receipts(data)
     if receipts.total > 0:
         lines.extend(["## Receipts", "", receipts.summary_line(), ""])
         lines.extend(

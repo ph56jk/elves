@@ -88,7 +88,7 @@ class ReportData:
 
 
 def collect_report_data(disk: Any, job_id: str) -> ReportData:
-    from .receipts import inspect_bundle_facts, verify_job_receipts
+    from .receipts import inspect_bundle_facts
 
     meta = read_job_meta(disk, job_id)
     summary = read_result(disk, job_id) or {}
@@ -112,8 +112,18 @@ def collect_report_data(disk: Any, job_id: str) -> ReportData:
         bundle_facts = inspect_bundle_facts(disk, job_id)
     except Exception:
         bundle_facts = None
-    data.receipts = verify_job_receipts(data, bundle_facts=bundle_facts)
+    data.receipts = job_receipts(data, bundle_facts=bundle_facts)
     return data
+
+
+def job_receipts(data: ReportData, *, bundle_facts: Any = None) -> Any:
+    """The job's claim receipts; an empty receipts report if checking them fails, so the report still renders."""
+    from .receipts import ReceiptsReport, verify_job_receipts
+
+    try:
+        return verify_job_receipts(data, bundle_facts=bundle_facts)
+    except Exception:  # receipts are a bonus: a bug in them must not take the report, the dashboard or the CLI down
+        return ReceiptsReport(job_id=data.job_id, bundle_inspected=False)
 
 
 def planning_summary(summary: dict[str, Any]) -> str | None:
@@ -843,9 +853,9 @@ def render_report_html(
             + render_merge_graph_html(merge_graph, agents)
         )
 
-    from .receipts import overall_verdict, verify_job_receipts
+    from .receipts import overall_verdict
 
-    receipts = data.receipts if data.receipts is not None else verify_job_receipts(data)
+    receipts = data.receipts if data.receipts is not None else job_receipts(data)
     receipts_by_chat = receipts.by_chat_index()
     receipt_verdicts = {
         index: overall_verdict(item.verdict for item in items) for index, items in receipts_by_chat.items()
