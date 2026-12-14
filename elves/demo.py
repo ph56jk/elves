@@ -561,6 +561,13 @@ def run_demo(
         )
         if elf_branches:
             console.print(safe_text("Branches: " + ", ".join(elf_branches), style="dim"), soft_wrap=True)
+        folder = str(pulled.dest)
+        if any(ch.isspace() for ch in folder):
+            folder = f'"{folder}"'
+        console.print(
+            safe_text(f"Next:     git -C {folder} log --oneline --graph --all (how Santa merged the elf branches; runs nothing)"),
+            soft_wrap=True,
+        )
     else:
         console.print(safe_text("Code:     add --pull DIR to import the code the elves wrote (git bundle, nothing runs)", style="dim"))
 

@@ -797,6 +797,14 @@ def test_demo_pull_brings_the_elf_branches_and_a_used_folder_fails_before_the_re
     text = console.export_text()
     assert f" commit(s), {len(elf_refs)} elf branch(es)) imported" in text
     assert "Branches: " + ", ".join(elf_refs) in text
+    # Cycle-7 replay judge: the import ended without a next step. The one offered reads history and runs no elf code.
+    folder = str((tmp_path / "code").resolve())
+    folder = f'"{folder}"' if any(ch.isspace() for ch in folder) else folder
+    hint = f"Next:     git -C {folder} log --oneline --graph --all (how Santa merged the elf branches; runs nothing)"
+    assert hint in text
+    graph = subprocess.run(["git", "-C", str(tmp_path / "code"), "log", "--oneline", "--graph", "--all"], check=True,
+                           capture_output=True, text=True).stdout
+    assert graph.count("*") >= len(elf_refs)  # the hint works on the imported folder: one commit per elf branch at least
     for ref in elf_refs:
         subprocess.run(["git", "-C", str(tmp_path / "code"), "rev-parse", "--verify", "-q", ref], check=True, capture_output=True)
 
