@@ -210,7 +210,7 @@ def for_each_ref(git: Any, args: list[str]) -> int:
         if repo is None:
             git.err(f"fatal: not a git repository: '{git.git_dir}'\n")
             return 128
-        refs = {f"refs/heads/{name}": sha for name, sha in repo.refs.items()}
+        refs = {f"refs/heads/{name}": sha for name, sha in git.mounted_refs(repo).items()}  # as this mount shows them
     else:
         wt = git.wt()
         if wt is None:

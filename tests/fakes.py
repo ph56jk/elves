@@ -812,7 +812,8 @@ class BareRepo:
         self.shallow = False  # a ``--depth`` clone that cut the history (see tests/fakes_repo.py)
         self.origin_url: str | None = None  # ``remote.origin.url`` of a ``git clone --bare`` of an upstream
         self.size_kb = 64  # what ``du -sk`` reports
-        # ref -> [the commit other sandboxes' fetches still see, fetches left, the pushing sandbox] (FakeArchil.push_lag)
+        # ref -> [the commit other sandboxes still see, fetches left, the pushing sandbox] (FakeArchil.push_lag): their
+        # fetches and --git-dir reads see that commit (a clone does not), and only their fetches count the lag down
         self.lagged: dict[str, list] = {}
 
 
@@ -2429,7 +2430,10 @@ class FakeArchil:
         self.repos: dict[str, BareRepo] = {}
         self.upstreams: dict[str, BareRepo] = {}  # clone URL -> repository (`--repo`; see fakes_repo.seed_upstream)
         # A push from one sandbox can show on another's mount a moment later: arm ``push_lag[branch] = n`` and the
-        # next push of that branch shows its previous commit to the next n fetches (``lagged_fetches`` lists them).
+        # next push of that branch shows its previous commit to the next n fetches from other sandboxes
+        # (``lagged_fetches`` lists them), and until then to their ``--git-dir`` reads, which use up no lag (a clone
+        # sees the push at once): so a loop that polls with ``--git-dir`` reads only (the elves' wait for the repo)
+        # never sees such a push.
         self.push_lag: dict[str, int] = {}
         self.lagged_fetches: list[tuple[str, str | None]] = []
         self.commits: dict[str, Commit] = {}
