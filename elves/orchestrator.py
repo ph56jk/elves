@@ -930,14 +930,46 @@ def _current_status(sandbox: Any) -> str | None:
         return None
 
 
-def _restart_santa(run: _Run, *, restart_dashboard: bool) -> None:
-    try:
-        run.santa.start(wait=True)
-    except Exception as exc:
-        raise SantaRestartError(
-            f"Santa's sandbox did not restart after forking the elves ({type(exc).__name__}: "
-            f"{redact_secrets(str(exc))[:200]}); stopping before the elves start work"
-        ) from exc
+# Santa's restart after the fork: the elves exist and cannot merge without him, so a start Archil refuses for lack of
+# capacity gets this long on top of the SDK's own throttle wait (max_throttle_wait, 10 s by default) before the job fails.
+SANTA_RESTART_CAPACITY_WAIT_S = 180.0
+_CAPACITY_CODES = frozenset({"no_capacity", "runtime_retryable"})
+
+
+def _is_capacity_refusal(exc: BaseException) -> bool:
+    """The SDK's own throttle rule (``is_throttled``): HTTP 429, or 503 with ``no_capacity``/``runtime_retryable``."""
+    status = getattr(exc, "status", None)
+    return status == 429 or (status == 503 and getattr(exc, "code", None) in _CAPACITY_CODES)
+
+
+def _restart_santa(
+    run: _Run,
+    *,
+    restart_dashboard: bool,
+    capacity_wait_s: float = SANTA_RESTART_CAPACITY_WAIT_S,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> None:
+    deadline = clock() + capacity_wait_s
+    delay = 5.0
+    while True:
+        try:
+            run.santa.start(wait=True)
+            break
+        except Exception as exc:
+            cancel = getattr(run, "cancel", None)
+            cancelled = cancel is not None and cancel.is_set()
+            if _is_capacity_refusal(exc) and not cancelled and clock() + delay <= deadline:
+                console = getattr(run, "console", None)
+                if console is not None:
+                    print_warning(console, f"Archil has no capacity to restart Santa yet; trying again in {delay:.0f}s")
+                sleep(delay)
+                delay = min(delay * 2, 30.0)
+                continue
+            raise SantaRestartError(
+                f"Santa's sandbox did not restart after forking the elves ({type(exc).__name__}: "
+                f"{redact_secrets(str(exc))[:200]}); stopping before the elves start work"
+            ) from exc
     if restart_dashboard:
         try:
             _start_dashboard_server(run)
