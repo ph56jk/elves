@@ -214,14 +214,29 @@ def test_without_qa_the_bug_ships_but_the_run_is_done(monkeypatch):
 
 
 def test_elves_run_cli_end_to_end(monkeypatch, tmp_path):
+    import elves.keep_awake
     import elves.orchestrator
     import elves.preflight
     from elves.cli import app
+    from elves.keep_awake import ES_CONTINUOUS, ES_SYSTEM_REQUIRED
 
     h = E2EHarness(monkeypatch)
     monkeypatch.setattr(elves.orchestrator, "create_client", lambda settings: h.world)
     monkeypatch.setattr(elves.orchestrator, "open_workshop_disk", lambda settings: h.world.disk)
     monkeypatch.setattr(elves.preflight, "bridge_command", lambda: "elves")
+    # The default keep-awake path stays on, but never on this machine: the real context manager runs with a
+    # recording SetThreadExecutionState (its popen/which defaults are bound at import, out of FakeClaude's reach).
+    execution_states: list[int] = []
+    real_keep_awake = elves.keep_awake.keep_awake
+
+    def keep_awake_on_a_fake_backend(reason="Elves run in progress", **kwargs):
+        def set_execution_state(flags: int) -> int:
+            execution_states.append(flags)
+            return ES_CONTINUOUS
+
+        return real_keep_awake(reason, **{**kwargs, "platform": "win32", "set_execution_state": set_execution_state})
+
+    monkeypatch.setattr(elves.keep_awake, "keep_awake", keep_awake_on_a_fake_backend)
     env = tmp_path / ".env"
     env.write_text("ARCHIL_API_KEY=key-e2e-cli-00000000\nELVES_DISK_ID=disk-e2e\n", encoding="utf-8")
     out = CliRunner().invoke(
@@ -235,3 +250,4 @@ def test_elves_run_cli_end_to_end(monkeypatch, tmp_path):
     assert summary["status"] == h.meta()["status"] == "done"
     assert h.world.leaked() == [] and not h.world.violations and not h.world.harness_errors
     assert summary["app_url"] in out.output and summary["report_url"] in out.output
+    assert execution_states == [ES_CONTINUOUS | ES_SYSTEM_REQUIRED, ES_CONTINUOUS]  # held for the run, then released
