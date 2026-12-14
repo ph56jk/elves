@@ -228,7 +228,7 @@ def test_pull_tells_a_network_error_apart_from_a_missing_bundle(tmp_path):
 
 
 def test_pull_fails_clearly_without_git(tmp_path, monkeypatch):
-    monkeypatch.setattr("elves.pull.shutil.which", lambda name: None)
+    monkeypatch.setenv("PATH", str(tmp_path / "no-git-here"))
     with pytest.raises(RuntimeError, match="git was not found on PATH"):
         pull_job(SimpleNamespace(get_object=lambda key: b""), "job-1", dest=tmp_path / "out")
     assert not (tmp_path / "out").exists()

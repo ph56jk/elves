@@ -133,10 +133,28 @@ def _git_env(home: Path) -> dict[str, str]:
     return env
 
 
+def _git_executable() -> str | None:
+    """git's absolute path, from the absolute ``PATH`` entries only: never from the current directory.
+
+    Windows (CreateProcess, and ``shutil.which`` even when given ``path=``) looks in the current directory before
+    ``PATH``, and ``elves pull JOB .`` has just checked agent-written files out there: a committed ``git.exe`` would
+    run on the laptop for every later git call.
+    """
+    name = "git.exe" if os.name == "nt" else "git"
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        entry = entry.strip().strip('"')
+        if entry and os.path.isabs(entry):  # an empty or relative entry means the current directory
+            candidate = os.path.join(entry, name)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
 class _Git:
-    def __init__(self, home: Path, *, timeout: float = GIT_TIMEOUT_SECONDS) -> None:
+    def __init__(self, home: Path, *, executable: str = "git", timeout: float = GIT_TIMEOUT_SECONDS) -> None:
         hooks = home / "no-hooks"
         hooks.mkdir()
+        self.executable = executable
         self.timeout = timeout
         self.env = _git_env(home)
         self.config = [arg for item in (*_HARDENING, f"core.hooksPath={hooks}") for arg in ("-c", item)]
@@ -144,7 +162,7 @@ class _Git:
     def run(self, *args: str, repo: Path | None = None) -> subprocess.CompletedProcess[str]:
         where = ["-C", str(repo)] if repo is not None else []
         return subprocess.run(
-            ["git", *self.config, *where, *args],
+            [self.executable, *self.config, *where, *args],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -290,7 +308,8 @@ def _claim_target(target: Path) -> bool:
 def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
     """Download the job's git bundle and clone it into ``dest`` (or ``./<job_id>``) without running repository code."""
     validate_job_id(job_id)
-    if shutil.which("git") is None:
+    git_exe = _git_executable()
+    if git_exe is None:
         raise RuntimeError("git was not found on PATH; `elves pull` needs git to import the bundle.")
     target, _ = _prepare_target(job_id, dest)  # fail fast; who owns the folder is decided after the download
     bundle_bytes = _download_bundle(disk, job_id)
@@ -299,7 +318,7 @@ def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
         work = Path(tmpdir)
         bundle_file = work / BUNDLE_FILENAME
         bundle_file.write_bytes(bundle_bytes)
-        git = _Git(work)
+        git = _Git(work, executable=git_exe)
         warnings: list[str] = []
         created = _claim_target(target)
         try:

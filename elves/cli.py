@@ -84,6 +84,11 @@ def main(
     version: bool = typer.Option(False, "--version", callback=_version, is_eager=True, help="Show version and exit."),
 ) -> None:
     """Santa's workshop for coding agents."""
+    if os.name == "nt":
+        # Windows looks for a bare program name (claude, codex, node, git) in the current directory before PATH, in
+        # shutil.which and CreateProcess alike; this variable turns that off for the whole process and its children.
+        # A folder pulled from a job holds agent-written files, so a committed claude.cmd must never be started.
+        os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
     if ctx.invoked_subcommand is None:
         _print_next_steps(_SETUP_NEXT_STEPS, show_demo_step=_bundled_demo_available())
         typer.echo(ctx.get_help())
