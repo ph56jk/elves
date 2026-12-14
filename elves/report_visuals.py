@@ -566,6 +566,19 @@ def _arg_preview(ev: Any) -> str:
     return ""
 
 
+def failed_call_legend(failed_tools: dict[str, int]) -> str:
+    """The legend for the red marks, naming the tool when one tool made every failed call.
+
+    Real Run #10 shows marks on all six elves: 15 ``chat_say`` calls refused by one bridge bug. "failed call (15, all
+    chat_say)" reads as one cause; "failed call" alone reads as six elves in trouble.
+    """
+    total = sum(failed_tools.values())
+    if len(failed_tools) != 1:
+        return f"failed call ({total})"
+    tool = _clip(next(iter(failed_tools)), 24)
+    return f"failed call ({total}, all {tool})" if total > 1 else f"failed call ({tool})"
+
+
 def render_timeline_svg(data: Any, agents: list[str], brains: dict[str, str] | None = None) -> str:
     """Render a self-contained inline SVG swimlane: one lane per agent, one bar per tool call, run phases on top."""
     brains = brains or {}
@@ -646,7 +659,7 @@ def render_timeline_svg(data: Any, agents: list[str], brains: dict[str, str] | N
 
     # Lanes.
     seen_groups: list[str] = []
-    any_failed = False
+    failed_tools: dict[str, int] = {}
     for row, lane in enumerate(lanes):
         y = top + row * _ROW_H
         if row % 2:
@@ -673,7 +686,8 @@ def render_timeline_svg(data: Any, agents: list[str], brains: dict[str, str] | N
             if group not in seen_groups:
                 seen_groups.append(group)
             ok = bool(getattr(ev, "ok", True))
-            any_failed = any_failed or not ok
+            if not ok:
+                failed_tools[tool] = failed_tools.get(tool, 0) + 1
             x1 = x_of(start)
             width = max(3.0, x_of(end) - x1)
             if x1 + width > _LABEL_W + plot_w:
@@ -707,11 +721,11 @@ def render_timeline_svg(data: Any, agents: list[str], brains: dict[str, str] | N
             f"{_esc(label)}</text>"
         )
         x += 14 + len(label) * 6.6 + 16
-    if any_failed:
+    if failed_tools:
         parts.append(
             f'<path class="tl-fail-mark" d="M{x:.1f},{legend_y} l5,-9 l5,9 z" fill="{_FAIL_COLOR}"/>'
             f'<text class="tl-legend" x="{x + 14:.1f}" y="{legend_y}" fill="currentColor" fill-opacity="0.85">'
-            "failed call</text>"
+            f"{_esc(failed_call_legend(failed_tools))}</text>"
         )
     parts.append("</svg>")
     return "".join(parts)
