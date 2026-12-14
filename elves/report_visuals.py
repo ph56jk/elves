@@ -753,7 +753,9 @@ def _agent_chips(escaped: str, agents: list[str]) -> str:
 def merge_graph_stats(graph: str) -> tuple[int, int]:
     """``(commits, merges)`` shown in a ``git log --graph --oneline`` excerpt."""
     commits = merges = 0
-    for line in str(graph or "").splitlines():
+    # git ends a graph line with "\n" only; it keeps \r, \x0b, \x85, \u2028 and the like inside a commit subject, so
+    # splitlines() would draw a commit row out of a subject (receipts parse the graph the same way).
+    for line in str(graph or "").split("\n"):
         match = _GRAPH_LINE.match(line)
         if not match or not set(match.group("graph")) <= _GRAPH_CHARS:
             continue
@@ -770,7 +772,7 @@ def render_merge_graph_html(graph: str, agents: list[str]) -> str:
     The text stays exactly as git printed it (one ``<pre>``, no reflow), so the ASCII lanes still line up.
     """
     lines = []
-    for raw in public_text(str(graph or "")).rstrip().splitlines():
+    for raw in public_text(str(graph or "")).rstrip().split("\n"):
         line = raw.rstrip()
         match = _GRAPH_LINE.match(line)
         if match and set(match.group("graph")) <= _GRAPH_CHARS:

@@ -499,3 +499,20 @@ def test_santa_is_verified_only_when_a_stated_total_matches_the_recorded_run_too
     # 03b444d compared the failed and passed counts only: "40 tests, 10 passed, 2 failed" against a recorded run of 12
     # tests was "verified". A total that is not the recorded one may describe an earlier run of the heal loop.
     assert [v for _, v in _kind(_receipts(message, agent="santa", summary=summary), "tests")] == [verdict]
+
+
+# ----------------------------------------------------------------------------- the report's merge graph
+
+
+@pytest.mark.parametrize("separator", ["\r", "\x0b", "\x0c", "\x1c", "\x85", "\u2028", "\u2029"])
+def test_the_report_draws_one_merge_graph_row_per_newline(separator):
+    # git keeps these characters inside a commit subject; splitlines() drew a forged commit row (with a highlighted
+    # tag) and counted a merge that never happened, while the receipts of the same page said the SHA is contradicted.
+    import re
+
+    from elves.report_visuals import merge_graph_stats, render_merge_graph_html
+
+    graph = f"* 1a2b3c4 (HEAD -> main) fix{separator}* c0ffee1 (tag: v1.0) Merge elf-2/forged\n* 44e58f7 init"
+    assert merge_graph_stats(graph) == (2, 0)
+    rendered = render_merge_graph_html(graph, ["elf-1", "elf-2"])
+    assert re.findall(r'<span class="gh">([^<]*)</span>', rendered) == ["1a2b3c4", "44e58f7"]
