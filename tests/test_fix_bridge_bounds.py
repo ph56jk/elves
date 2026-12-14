@@ -268,7 +268,8 @@ def test_bash_short_output_is_returned_unchanged():
 
 def test_bash_output_from_a_failed_attempt_is_dropped_when_exec_is_retried(monkeypatch):
     monkeypatch.setattr("elves.archil_client.time.sleep", lambda _s: None)
-    first = [("stdout", b"stale output from the lost connection\n"), ConnectionError("connection reset")]
+    # bash retries only a connection that never opened: a command that may have started must not run twice
+    first = [("stdout", b"stale output from the lost connection\n"), ConnectionError("Process connection failed")]
     second = [("stdout", b"fresh\n")]
     sandbox = StreamingSandbox([first, second])
     core = make_core(sandbox)

@@ -415,9 +415,9 @@ class BridgeCore:
         def go() -> str:
             timeout = max(1, min(int(timeout_seconds), MAX_BASH_TIMEOUT_SECONDS))
             captured = BoundedOutput()
-            res = exec_with_retry(
+            res = exec_with_retry(  # an agent's command may commit, push or append: never run it twice
                 self.sandbox, command, cwd=self.cwd, timeout_seconds=timeout,
-                on_output=captured, collect_output=False,
+                on_output=captured, collect_output=False, rerun_safe=False,
             )
             stdout = captured.text("stdout") if captured.seen else (res.stdout or "")
             stderr = captured.text("stderr") if captured.seen else (res.stderr or "")

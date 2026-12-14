@@ -14,8 +14,9 @@
 | P0-6 cleanup reconciliation and delete retries | ✅ Fixed | `archil_client.safe_delete_sandbox()` retries; `cleanup_job_sandboxes()` runs inside Ctrl+C/SIGTERM guarded `finally` |
 | P1-1 missing elf branch counted as merged | ✅ Fixed | `git show-ref` / `rev-parse` checks before merge; conflict repair only with `MERGE_HEAD` or unmerged files |
 | P1-2 integration branch and dirty tree | **Partially fixed** | clean-tree and ancestry checks after each merge; post-repair check remains open |
-| P1-3 to P1-6, P1-8, P1-9, P1-11, P1-12 | Tracked | see SECURITY.md "Open P1 and P2 leftovers" |
+| P1-3 to P1-6, P1-9, P1-11, P1-12 | Tracked | see SECURITY.md "Open P1 and P2 leftovers" |
 | P1-7 elf TTL fixed at 30 minutes | ✅ Fixed | `orchestrator.elf_ttl_seconds(brain_timeout)` = `max(1800, 2 * brain_timeout + 600)` for created elves; forked elves get the same value through `set_timeout()` (best effort) |
+| P1-8 retried commands with ambiguous side effects | ✅ Fixed | `exec_with_retry(rerun_safe=False)` for `bash`, the clones and Santa's commits: they are sent again only when the connection never opened |
 | P1-10 `package.json` ownership | ✅ Fixed | `santa.validate_plan()`; real planning passes `require_package_json=True` |
 | P2-1 to P2-4, P2-6, P2-7 | Tracked | non-HTTP schemes are inert; remaining minor items tracked in SECURITY.md |
 | P2-5 raw exception text | **Partially fixed** | CLI errors go through `errors.format_friendly_error()`; minor best-effort warnings noted in SECURITY.md |
@@ -260,6 +261,8 @@ elf_ttl = min(3600 * 4, brain_timeout + 600)
 Use that consistently for Santa and elves, and keep a hard upper bound as a safety net.
 
 ### P1-8. `exec_with_retry` retries commands whose side effects are ambiguous
+
+**Status: ✅ fixed.** `bash`, the clones and Santa's commits pass `rerun_safe=False`, so a lost connection is retried only when it never opened. The text below is the original finding.
 
 **Where:** `elves/archil_client.py:91-117`, unrestricted use in `elves/bridge.py:164-174`
 

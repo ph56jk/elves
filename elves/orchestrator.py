@@ -236,8 +236,10 @@ def write_child_env_file(settings: Settings, directory: str) -> Path:
     return path
 
 
-def _sh(sandbox: Any, command: str, *, cwd: str | None = None, timeout: int = 120, what: str = "") -> str:
-    res = exec_with_retry(sandbox, command, cwd=cwd, timeout_seconds=timeout)
+def _sh(
+    sandbox: Any, command: str, *, cwd: str | None = None, timeout: int = 120, what: str = "", rerun_safe: bool = True
+) -> str:
+    res = exec_with_retry(sandbox, command, cwd=cwd, timeout_seconds=timeout, rerun_safe=rerun_safe)
     if res.exit_code != 0:
         detail = redact_secrets((res.stderr or res.stdout or "").strip())[:600]
         raise OrchestratorError(f"{what or command[:70]} failed (exit {res.exit_code}): {detail}")
@@ -738,6 +740,7 @@ def _make_elf(run: _Run, agent: str, main_branch: str, repo: str, ttl: int = ELF
         f"&& git checkout -q -b {shlex.quote(agent)}",
         timeout=120,
         what=f"{agent}: clone",
+        rerun_safe=False,  # a second clone into /work fails with "already exists"
     )
 
 
@@ -1075,7 +1078,7 @@ def _clone_and_inspect_repo(
         f"git clone -q --bare --depth {depth} --no-single-branch -- "
         f"{shlex.quote(repo_url)} {shlex.quote(repo)}"
     )
-    res = exec_with_retry(sandbox, shallow_cmd, timeout_seconds=300)
+    res = exec_with_retry(sandbox, shallow_cmd, timeout_seconds=300, rerun_safe=False)  # run twice: "already exists"
     if res.exit_code == 0:
         shallow = True
     else:
@@ -1084,6 +1087,7 @@ def _clone_and_inspect_repo(
             f"git clone -q --bare -- {shlex.quote(repo_url)} {shlex.quote(repo)}",
             timeout=300,
             what="clone --repo",
+            rerun_safe=False,
         )
         shallow = False
 
@@ -1124,7 +1128,7 @@ def _clone_and_inspect_repo(
         else:
             main_branch = "main"
 
-    _sh(sandbox, f"git clone -q {shlex.quote(repo)} {WORK}", timeout=300, what="santa: clone")
+    _sh(sandbox, f"git clone -q {shlex.quote(repo)} {WORK}", timeout=300, what="santa: clone", rerun_safe=False)
     if sym.exit_code != 0 or not sym.stdout.strip():
         exec_with_retry(sandbox, f"git checkout -q {shlex.quote(main_branch)}", cwd=WORK, timeout_seconds=60)
 
@@ -2748,6 +2752,7 @@ def run_job(
                 f"&& git push -q origin main",
                 cwd=WORK,
                 what="santa: seed repo",
+                rerun_safe=False,  # run twice, it fails with "nothing to commit"
             )
             repo_tree = "README.md\n.gitignore"
         lap("init_s")
@@ -2852,6 +2857,7 @@ def run_job(
             f"git add CONTRACT.md && git commit -q -m 'chore: add CONTRACT.md' && git push -q origin {shlex.quote(main_branch)}",
             cwd=WORK,
             what="santa: commit CONTRACT.md",
+            rerun_safe=False,
         )
         by_id = {t.id: t for t in plan.tasks}
         handoffs = list(

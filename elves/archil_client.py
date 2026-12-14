@@ -112,6 +112,18 @@ def is_transient_error(exc: BaseException) -> bool:
     return any(marker in message for marker in _TRANSIENT_MARKERS)
 
 
+# archil 0.27 raises these before it sent the start (the endpoint fetch or the socket open failed): nothing ran.
+# Any failure of an opened process channel, before or after the runtime acknowledged the start, reads
+# "connection_closed: ..." or "Process connection closed before ...", and the runtime keeps a started process running.
+_NOT_STARTED_PREFIXES = ("process connection failed", "process connection opening cancelled")
+
+
+def _may_have_started(exc: BaseException) -> bool:
+    """Whether a failed ``sandbox.exec`` may already have run its command (a prefix match: a write that failed
+    mid-run reads "connection_closed: Process connection failed")."""
+    return not str(exc).lower().startswith(_NOT_STARTED_PREFIXES)
+
+
 def exec_with_retry(
     sandbox: Any,
     command: str,
@@ -123,8 +135,13 @@ def exec_with_retry(
     backoff_seconds: float = 1.0,
     on_output: Any = None,
     collect_output: bool | None = None,
+    rerun_safe: bool = True,
 ) -> Any:
-    """``sandbox.exec`` that retries transient connection errors (never a plain non-zero exit)."""
+    """``sandbox.exec`` that retries transient connection errors (never a plain non-zero exit).
+
+    Pass ``rerun_safe=False`` for a command that must not run twice (a clone, a commit, an agent's command): it is
+    then retried only when its connection never opened, since one lost later may have left it running.
+    """
     kwargs: dict[str, Any] = {}
     if cwd is not None:
         kwargs["cwd"] = cwd
@@ -142,7 +159,7 @@ def exec_with_retry(
             return sandbox.exec(command, **kwargs)
         except Exception as exc:
             attempt += 1
-            if attempt >= retries or not is_transient_error(exc):
+            if attempt >= retries or not is_transient_error(exc) or (not rerun_safe and _may_have_started(exc)):
                 raise
             time.sleep(backoff_seconds * (2 ** (attempt - 1)))
 
