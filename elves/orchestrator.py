@@ -1651,8 +1651,9 @@ def _run_wave_reviews(
 
     def pushed_head(branch: str, sandbox: Any) -> str:
         """``<branch>`` in the shared repo as ``sandbox``'s own mount shows it ("" if unknown). In the author's sandbox
-        that is what the author last pushed, at once and whatever push form or clone pushed it (``git push`` to a path
-        or URL leaves the author's ``refs/remotes/origin/<branch>`` where it was)."""
+        that is what the author last pushed, at once and whatever push form or clone pushed it (a push to another
+        spelling of the repo's path or URL, or from another clone, leaves the author's ``refs/remotes/origin/<branch>``
+        where it was)."""
         ref = shlex.quote(f"refs/heads/{branch}")
         try:
             res = exec_with_retry(
@@ -1889,7 +1890,10 @@ def _run_wave_reviews(
                 entry["revised"] = seen or head_after == author_after
                 if not entry["revised"]:
                     shows = f"still shows {head_after[:7]}" if head_after else "could not be read"
-                    entry["revision_reason"] = f"the revision pushed {author_after[:7]}, but Santa's origin/{branch} {shows}"
+                    entry["revision_reason"] = (
+                        f"the revision pushed {author_after[:7]}, but Santa's origin/{branch} {shows} after the wait "
+                        "(the merge may still take it)"
+                    )
             elif author_before and author_after:
                 entry["revised"] = False
                 entry["revision_reason"] = f"the revision pushed no new commit to origin/{branch}"
@@ -1897,7 +1901,8 @@ def _run_wave_reviews(
                 entry["revised"] = bool(head_before) and bool(head_after) and head_after not in (head_before, author_before)
                 if not entry["revised"]:
                     entry["revision_reason"] = (
-                        f"could not read {slot}'s origin/{branch} to check whether the revision pushed"
+                        f"could not read {branch} in the shared repo from {slot}'s sandbox to check whether the revision "
+                        "pushed"
                     )
         except KeyboardInterrupt:
             keep_cancelled_revision(entry, started)

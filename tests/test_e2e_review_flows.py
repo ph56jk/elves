@@ -392,6 +392,7 @@ WAVE_FETCH = "for i in $(seq 1 30); do if git fetch -q --prune origin"  # Santa'
 REVIEW_WAIT = "for i in $(seq 1 30); do git fetch -q origin elf-2/api; "  # Santa's wait for a revision's push
 READ_HEAD = "git rev-parse --verify --quiet refs/remotes/origin/elf-2/api"  # also Santa's merge-time check
 AUTHOR_READ = "git --git-dir=/workshop/repo.git rev-parse --verify --quiet refs/heads/elf-2/api"  # in elf-2's sandbox
+UNREAD = "could not read elf-2/api in the shared repo from elf-2's sandbox to check whether the revision pushed"
 
 
 def test_a_revision_whose_push_shows_late_on_santas_mount_is_reported_revised(monkeypatch):
@@ -409,7 +410,8 @@ def test_a_revision_whose_push_shows_late_on_santas_mount_is_reported_revised(mo
 
 def test_a_revision_whose_push_never_shows_on_santas_mount_says_so(monkeypatch):
     """The revision's push stays hidden from all 30 of Santa's fetches while it waits: not revised, and the reason
-    names the commit the author pushed and the one Santa still sees."""
+    names the commit the author pushed and the one Santa still sees, and says the merge may still take it (here it
+    does: by the merge the push has reached Santa's mount)."""
     scenario = ReviewScenario(reviews={"elf-2": "request_changes"}, revisions={"elf-2": "fix_unseen"})
     h = run_review(monkeypatch, scenario)
     h.assert_clean_exit("done")
@@ -420,14 +422,16 @@ def test_a_revision_whose_push_never_shows_on_santas_mount_says_so(monkeypatch):
     entry = h.reviews()["elf-2"]
     assert entry["revised"] is False
     assert entry["revision_reason"] == (
-        f"the revision pushed {pushed[:7]}, but Santa's origin/elf-2/api still shows {reviewed[:7]}"
+        f"the revision pushed {pushed[:7]}, but Santa's origin/elf-2/api still shows {reviewed[:7]} after the wait "
+        "(the merge may still take it)"
     )
+    assert any(REVIEW_MARK in text for text in h.main_tree().values())
 
 
 def test_a_stale_santa_head_never_makes_a_revision_that_pushed_nothing_count(monkeypatch):
     """When the reviews start, Santa's origin/<branch> still shows an earlier commit (the author's last push reached
     Santa's mount late), and the revision then pushes nothing. Santa's view moves during the revision, but the
-    author's own origin/<branch> does not: no revision."""
+    branch as the author's sandbox shows it does not: no revision."""
     scenario = ReviewScenario(reviews={"elf-2": "request_changes"}, revisions={"elf-2": "noop"})
     h = ReviewHarness(monkeypatch, scenario=scenario)
     seen = {}
@@ -469,7 +473,7 @@ def test_unreadable_origin_heads_never_count_as_a_revision(monkeypatch):
     assert [e["outcome"] for e in scenario.revision_log] == ["noop"]
     entry = h.reviews()["elf-2"]
     assert entry["revised"] is False
-    assert entry["revision_reason"] == "could not read elf-2's origin/elf-2/api to check whether the revision pushed"
+    assert entry["revision_reason"] == UNREAD
     fired = [(info["box"].split("[")[0], info["command"]) for event, info in h.world.fired if event == "exec"]
     assert fired == [("santa", READ_HEAD), ("elf-2", AUTHOR_READ), ("elf-2", AUTHOR_READ)]
 
@@ -510,7 +514,7 @@ def test_a_stale_santa_head_and_an_unreadable_author_head_never_count_a_revision
     entry = h.reviews()["elf-2"]
     assert [e["outcome"] for e in scenario.revision_log] == ["noop"]
     assert entry["revised"] is False
-    assert entry["revision_reason"] == "could not read elf-2's origin/elf-2/api to check whether the revision pushed"
+    assert entry["revision_reason"] == UNREAD
 
 
 def test_a_wait_that_saw_the_pushed_commit_counts_even_when_the_last_read_fails(monkeypatch):

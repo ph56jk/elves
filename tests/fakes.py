@@ -998,7 +998,8 @@ class FakeGit:
             repo = self.repo()
             if repo is None:
                 return None
-            local, remote, head = repo.refs, {}, repo.refs.get(repo.head)
+            local = self.mounted_refs(repo)
+            remote, head = {}, local.get(repo.head)
         else:
             wt = self.box.worktree_for(self.cwd)
             if wt is None:
@@ -1322,6 +1323,20 @@ class FakeGit:
         else:
             wt.remote_refs.update(refs)
         return 0
+
+    def mounted_refs(self, repo: BareRepo) -> dict[str, str]:
+        """The branches of a shared repo as this sandbox's mount shows them when read directly (``--git-dir``): a lagged
+        push still shows its previous commit to other sandboxes. Unlike a fetch, a read uses up no lag."""
+        refs = dict(repo.refs)
+        for name, state in repo.lagged.items():
+            old, _left, pusher = (list(state) + [None])[:3]
+            if pusher is self.box:
+                continue
+            if old is None:
+                refs.pop(name, None)
+            else:
+                refs[name] = old
+        return refs
 
     def fetched_refs(self, repo: BareRepo) -> dict[str, str]:
         """The branches a fetch sees: a lagged push (``FakeArchil.push_lag``) still shows its previous commit to other
