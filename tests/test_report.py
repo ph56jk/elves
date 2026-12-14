@@ -153,7 +153,7 @@ def test_report_header_clips_the_short_task_and_shows_the_full_task_below():
     assert len(heading) == 110
     assert heading.endswith("...")
     assert "Second line" not in heading
-    assert '<h2>Task</h2><p class="full-task">' in html
+    assert '<h2>Task</h2><details><summary>Full task</summary><p class="full-task">' in html
     assert first_line in html
     assert "Second line with &lt;b&gt;markup&lt;/b&gt;" in html
     assert re.search(r"<title>Elves report: .{1,80}</title>", html)

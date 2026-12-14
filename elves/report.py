@@ -606,11 +606,38 @@ def app_availability(data: ReportData, now_ms: int | None = None) -> tuple[bool,
     return True, f"Temporary demo: Santa keeps it up about {minutes} min after the run (until about {until} UTC)."
 
 
+def _sandbox_origin(agent: str, spawn_mode: str) -> str:
+    """Where a recorded sandbox came from, without inferring more than the run summary records."""
+    if agent == "santa" or spawn_mode == "create":
+        return "created"
+    if spawn_mode == "fork":
+        return "fork of santa"
+    return "-"
+
+
+def _format_ttl(seconds: int | None) -> str:
+    """A compact exact TTL such as ``2h 7m`` or ``53m 9s``."""
+    if seconds is None:
+        return "-"
+    total = max(0, int(seconds))
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    parts = []
+    if hours:
+        parts.append(f"{hours}h")
+    if minutes:
+        parts.append(f"{minutes}m")
+    if secs or not parts:
+        parts.append(f"{secs}s")
+    return " ".join(parts)
+
+
 def _sandbox_rows(data: ReportData, now_ms: int | None, badge: Any) -> list[str]:
-    """Rows of the Archil sandboxes table: size, measured time, estimated cost and state per sandbox."""
+    """Rows of the Archil sandboxes table: origin, TTL, size, measured time, estimated cost and state."""
     if not data.meta or not data.meta.sandboxes:
         return []
     now = int(time.time() * 1000) if now_ms is None else now_ms
+    spawn_mode = str(data.summary.get("spawn_mode") or "")
     rows = []
     for usage in sorted(data.meta.sandboxes, key=lambda u: (agent_sort_key(u.agent), u.started_ms)):
         seconds = sandbox_seconds(usage, now)
@@ -628,6 +655,8 @@ def _sandbox_rows(data: ReportData, now_ms: int | None, badge: Any) -> list[str]
         rows.append(
             f'<tr><td class="nowrap">{badge(usage.agent)}</td>'
             f"<td><code>{_esc(short_sandbox_id(usage.sandbox_id) or '-')}</code></td>"
+            f"<td>{_esc(_sandbox_origin(usage.agent, spawn_mode))}</td>"
+            f'<td class="nowrap">{_esc(_format_ttl(usage.max_ttl_seconds))}</td>'
             f'<td class="nowrap">{usage.vcpu} vCPU &middot; {usage.mem_mib / 1024:g} GiB</td>'
             f'<td class="num">{seconds / 60:.1f} min</td>'
             f'<td class="num">{_esc(approx_usd(usd))}</td>'
@@ -798,7 +827,7 @@ def render_report_html(
     if cost:
         out.append(f'<p class="sub">{_esc(cost_note(cost))}</p>')
 
-    out.append(f'<h2>Task</h2><p class="full-task">{_esc(full_task)}</p>')
+    out.append(f'<h2>Task</h2><details><summary>Full task</summary><p class="full-task">{_esc(full_task)}</p></details>')
     repo_rows = repo_summary_rows(data)
     if repo_rows:
         out.append("<h2>Repository</h2><table>")
@@ -870,8 +899,8 @@ def render_report_html(
     sandbox_rows = _sandbox_rows(data, now_ms, badge)
     if sandbox_rows and cost:
         out.append(
-            '<h2>Archil sandboxes</h2><table><tr><th>Agent</th><th>Sandbox</th><th>Size</th><th class="num">Ran</th>'
-            '<th class="num">Est. cost</th><th>State</th></tr>'
+            '<h2>Archil sandboxes</h2><table><tr><th>Agent</th><th>Sandbox</th><th>Origin</th><th>TTL</th><th>Size</th>'
+            '<th class="num">Ran</th><th class="num">Est. cost</th><th>State</th></tr>'
         )
         out.extend(sandbox_rows)
         total = f"{cost.sandboxes} sandbox{'' if cost.sandboxes == 1 else 'es'} &middot; {cost.sandbox_minutes:.1f} sandbox-min"
@@ -879,7 +908,7 @@ def render_report_html(
             f" &middot; keep-alive adds up to {_esc(approx_usd(cost.keep_alive_usd))}" if cost.keep_alive_usd > 0 else ""
         )
         out.append(
-            f'<tr class="total"><td colspan="3"><b>Total</b> <span class="muted">{total}{keep}</span></td>'
+            f'<tr class="total"><td colspan="5"><b>Total</b> <span class="muted">{total}{keep}</span></td>'
             f'<td class="num"><b>{cost.sandbox_minutes:.1f} min</b></td><td class="num"><b>{_esc(approx_usd(cost.usd))}</b></td>'
             '<td class="muted">estimate, not a bill</td></tr></table>'
         )
@@ -1101,13 +1130,14 @@ def render_report_html(
             f"<p>Integration: install <code>{_esc(i.install)}</code>, test <code>{_esc(i.test)}</code>, "
             f"start <code>{_esc(i.start)}</code>, port <code>{_esc(i.port)}</code></p>"
         )
-        out.append(f"<details open><summary>CONTRACT.md</summary><pre>{_esc(plan.contract)}</pre></details>")
+        out.append(f"<details><summary>CONTRACT.md</summary><pre>{_esc(plan.contract)}</pre></details>")
     else:
         out.append('<p class="muted">no plan stored</p>')
     if summary.get("error"):
         out.append(f'<h2>Error</h2><pre class="fail">{_esc(summary["error"])}</pre>')
 
-    out.append("<footer>Built on Archil: sandboxes + shared disk + expose_port + share links</footer>")
+    sandbox_part = "sandboxes + sandbox.fork()" if str(summary.get("spawn_mode") or "") == "fork" else "sandboxes"
+    out.append(f"<footer>Built on Archil: {sandbox_part} + shared disk + expose_port + share links</footer>")
     title = _esc(_short_task(full_task, 80) or data.job_id)
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'

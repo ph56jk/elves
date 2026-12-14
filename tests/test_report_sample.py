@@ -23,7 +23,7 @@ def test_sample_teams_render_balanced_pages_with_every_section(elves):
                     "What each agent did", "QA findings &amp; repairs", "Plan and contract"):
         assert f"<h2>{section}</h2>" in page, section
     assert page.count('class="msg"') == len(data.chat)
-    assert page.count("<details><summary>") == elves + 2  # every elf, Santa and the QA elf did something
+    assert page.count("<details><summary>") == elves + 4  # agent details for every elf, Santa and QA, plus task and contract
     names = [f"elf-{i}" for i in range(1, elves + 1)]
     lane_positions = [page.index(f">{name}</text>") for name in names]
     assert lane_positions == sorted(lane_positions)

@@ -232,12 +232,12 @@ def sample_report_data(elves: int = 4, *, long_message: bool = True, seed: int =
     spawn_start, _ = phases["spawn"]
     sandboxes = [
         SandboxUsage(agent="santa", sandbox_id="sbx-7f3a91c0d2e4b8", vcpu=2, mem_mib=4096, started_ms=START_MS + 2_000,
-                     ended_ms=show_end + 4_000, keep_alive_seconds=600)
+                     ended_ms=show_end + 4_000, max_ttl_seconds=9300, keep_alive_seconds=600)
     ]
     for i, name in enumerate(names, start=1):
         sandboxes.append(
             SandboxUsage(agent=name, sandbox_id=f"sbx-{i:02d}{rng.getrandbits(40):010x}", vcpu=2, mem_mib=4096,
-                         started_ms=spawn_start + 1_500 * i, ended_ms=work_end + 3_000 + 400 * i)
+                         started_ms=spawn_start + 1_500 * i, ended_ms=work_end + 3_000 + 400 * i, max_ttl_seconds=3000)
         )
     duration = round(sum(PHASES.values()) + 5.0, 1)
     meta = JobMetadata(
