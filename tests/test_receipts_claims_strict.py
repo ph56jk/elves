@@ -119,3 +119,26 @@ def test_a_file_named_in_a_negated_clause_is_not_a_delivery_claim():
 def test_a_basename_only_file_match_is_consistent_and_an_exact_path_verified():
     assert _file_claims("pushed app.js") == [("app.js", "consistent")]
     assert _file_claims("pushed src/app.js and server.js") == [("src/app.js", "verified"), ("server.js", "verified")]
+
+
+# ------------------------------------------------------------------------------------------------ QA round claims
+
+
+def _qa_claims(*rounds: dict) -> list[tuple[str, str]]:
+    data = ReportData(
+        job_id="20261214-qa-claims",
+        summary={"qa_rounds": list(rounds)},
+        chat=[ChatMessage(ts_ms=1000, agent="qa-elf", message="QA round 1 passed (15 checks): all checks pass")],
+    )
+    return [(c.verdict, c.evidence) for c in verify_job_receipts(data).claims if c.kind == "qa"]
+
+
+def test_a_passed_qa_round_without_a_recorded_check_count_is_only_consistent():
+    assert _qa_claims({"round": 1, "passed": True, "findings": []}) == [
+        ("consistent", "QA round 1 recorded as passed; no check count recorded")
+    ]
+    assert _qa_claims({"round": 1, "status": "passed", "checks": ["contract", "happy path"]})[0][0] == "consistent"
+    assert _qa_claims({"round": 1, "passed": True, "checks_run": 15}) == [
+        ("verified", "QA round 1 passed (15 checks recorded)")
+    ]
+    assert _qa_claims({"round": 1, "passed": True, "checks_run": 14})[0][0] == "contradicted"

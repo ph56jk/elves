@@ -700,12 +700,15 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                     if not rec_passed:
                         verdict = "contradicted"
                         evidence = f"QA round {rnum} recorded as failed/not passed"
-                    elif isinstance(rec_checks, int) and not isinstance(rec_checks, bool) and rec_checks != claimed_checks:
+                    elif not isinstance(rec_checks, int) or isinstance(rec_checks, bool):
+                        verdict = "consistent"
+                        evidence = f"QA round {rnum} recorded as passed; no check count recorded"
+                    elif rec_checks != claimed_checks:
                         verdict = "contradicted"
                         evidence = f"claimed {claimed_checks} checks vs {rec_checks} recorded in summary"
                     else:
                         verdict = "verified"
-                        evidence = f"QA round {rnum} passed ({rec_checks or claimed_checks} checks recorded)"
+                        evidence = f"QA round {rnum} passed ({rec_checks} checks recorded)"
                 claims.append(
                     ClaimReceipt(
                         source="chat",
