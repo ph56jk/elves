@@ -697,8 +697,13 @@ class BridgeCore:
                 continue
             author = str(data.get("agent", "?"))
             if author == "you":
-                mentions = data.get("mentions") or []
-                mentioned = (self.agent in mentions) or ("all" in mentions) or (not mentions)
+                # The operator addresses agents by name, in any case (@ALL, @Elf-2). Other @tokens (express@4.19,
+                # ops@example.com, @types/node) address nobody, so a message that names no agent is for everyone.
+                mentions = data.get("mentions")
+                names = [m.lower() for m in mentions if isinstance(m, str)] if isinstance(mentions, list) else []
+                known = {self.agent.lower(), "all", "qa-elf", *(name.lower() for name in self.team or ())}
+                targets = {n for n in names if n in known or _AGENT_NAME.fullmatch(n.removeprefix("reviewer-"))}
+                mentioned = not targets or "all" in targets or self.agent.lower() in targets
                 rows.append((ts, author, f"[{ts}] {author} [from the human operator]: {data.get('message', '')}", mentioned))
             else:
                 mentioned = self.agent in (data.get("mentions") or [])

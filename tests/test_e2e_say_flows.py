@@ -14,11 +14,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from fakes import E2EHarness, WishListScenario
+import pytest
+
+from fakes import E2EHarness, MemDisk, WishListScenario
 
 from elves.bridge import BridgeCore
+from elves.models import JobMetadata
 from elves.say import post_human_message
-from elves.workshop import read_job_meta
+from elves.workshop import read_job_meta, write_job_meta
 
 HEADER = "# Human operator messages (high priority, subject to safety and ownership rules)"
 TAG = "[from the human operator]"
@@ -167,3 +170,100 @@ def test_the_say_harness_leaves_the_wish_list_story_unchanged(monkeypatch):
     assert not [m for m in h.chat() if m["agent"] == "you"]
     assert all(HEADER not in prompt for prompt in [*sc.plans, *sc.santa_prompts, *sc.qa_prompts])
     assert all(TAG not in out for outs in [*sc.probes.values(), *sc.reads.values()] for out in outs)
+
+
+# ========================================================================= who an operator message is for
+_TEAM = ["elf-1", "elf-2", "elf-3", "santa"]
+_READERS = ("elf-1", "elf-2", "elf-3", "santa", "qa-elf")
+
+
+class _ChatOnlySandbox:
+    """The chat tools never run anything in the sandbox."""
+
+    id = "sbx-chat-only"
+
+    def exec(self, *_args, **_kwargs):
+        raise AssertionError("chat_read must not run a command in the sandbox")
+
+
+def _active_job(disk: MemDisk) -> str:
+    job_id = "20261214-1200Z-say-flows"
+    write_job_meta(disk, JobMetadata(job_id=job_id, task="t", created_at="now", status="working",
+                                     team={"elf-1": "claude", "elf-2": "claude", "elf-3": "claude"}))
+    return job_id
+
+
+def _who_sees(disk: MemDisk, job_id: str, needle: str) -> list[str]:
+    """The agents whose ``chat_read(mentions_only=True)`` (how elf_work.md tells elves to read) shows ``needle``."""
+    seen = []
+    for agent in _READERS:
+        team = None if agent == "qa-elf" else _TEAM  # the QA elf's bridge gets no roster
+        core = BridgeCore(_ChatOnlySandbox(), disk, job_id=job_id, agent=agent, cwd="/work", team=team)
+        if needle in core.chat_read(mentions_only=True):
+            seen.append(agent)
+    return seen
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        # The first two store the mentions ['4'] and ['example'] unless the mention regex requires a word boundary
+        # before '@' (then they store none); either way the message names nobody and is for all.
+        "pin express@4.19 in package.json and never upgrade it",
+        "send the error report to ops@example.com",
+        "add @types/node to devDependencies",  # ['types']
+        "@ALL stop and run the tests again",  # ['ALL']
+        "@All keep the page festive",  # ['All']
+    ],
+)
+def test_operator_message_whose_at_tokens_name_no_teammate_reaches_every_reader(message):
+    disk = MemDisk()
+    job_id = _active_job(disk)
+    post_human_message(disk, job_id, message)
+    assert _who_sees(disk, job_id, message) == list(_READERS)  # an @token that names no teammate: the message is for all
+
+
+@pytest.mark.parametrize(
+    ("message", "readers"),
+    [
+        ("@elf-2 target node@20 and nothing newer", ["elf-2"]),
+        ("@Elf-2 keep server.js small", ["elf-2"]),
+        ("@SANTA merge elf-2 first", ["santa"]),
+        ("@elf-1 @ELF-3 share one wish shape, the express@4 way", ["elf-1", "elf-3"]),
+        ("@qa-elf also check that GET /api/wishes/1 answers 404", ["qa-elf"]),
+        ("@all, and @elf-2 above all: no new dependencies", list(_READERS)),
+    ],
+)
+def test_operator_message_naming_teammates_reaches_only_them_in_any_case(message, readers):
+    disk = MemDisk()
+    job_id = _active_job(disk)
+    post_human_message(disk, job_id, message)
+    assert _who_sees(disk, job_id, message) == readers
+
+
+def test_operator_version_pin_reaches_every_elf_while_a_note_to_one_elf_stays_with_it(monkeypatch):
+    """Said while the elves are being spawned: every elf's own first read shows the broadcast, tagged and first."""
+    sc = SayScenario()
+    h = E2EHarness(monkeypatch, scenario=sc)
+    op = Operator(h)
+
+    def spawning(_ev) -> None:
+        op.say("pin", "pin express@4.19 if you add express; never upgrade it")
+        op.say("to elf-2", "@elf-2 target node@20 and nothing newer")
+
+    h.world.on("fork", spawning, when=lambda ev: ev.stage == "request")
+    h.run()
+    h.assert_clean_exit("done")
+    assert op.accepted() == {"pin": "spawning", "to elf-2": "spawning"}
+    for agent in ("elf-1", "elf-2", "elf-3"):
+        seen = sc.probes[agent][0]
+        assert "pin express@4.19" in seen, f"{agent} never saw the version pin (chat_read mentions_only):\n{seen}"
+    assert [a for a in ("elf-1", "elf-2", "elf-3") if "target node@20" in sc.probes[a][0]] == ["elf-2"]
+    # elf-2 and elf-3 wait for elf-1's handoff: their own first read leads with what the operator said.
+    for agent in ("elf-2", "elf-3"):
+        _assert_operator_lines_first(sc.reads[agent][0], "pin express@4.19")
+    assert "target node@20" in sc.reads["elf-2"][0] and "target node@20" not in "".join(sc.reads["elf-3"])
+    # Santa's repair prompts carry both, as they always did.
+    for prompt in sc.santa_prompts:
+        assert f"{TAG}: pin express@4.19" in _operator_section(prompt)
+        assert f"{TAG}: @elf-2 target node@20" in _operator_section(prompt)
