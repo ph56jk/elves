@@ -58,11 +58,15 @@ from .watch_format import (
     tool_call_text,
 )
 from .workshop import (
+    MAX_LOG_BYTES,
+    MAX_MESSAGE_BYTES,
     job_prefix,
+    listed_size,
     read_all_tool_logs,
     read_board,
     read_chat,
     read_job_meta,
+    read_object,
     read_plan,
     read_result,
     read_task,
@@ -156,18 +160,19 @@ class WatchReader:
 
     def _read_chat(self) -> list[ChatMessage]:
         listing = self.disk.list_objects(f"{job_prefix(self.job_id)}/chat/", recursive=True)
-        keys: list[tuple[int, str]] = []
+        keys: list[tuple[int, str, int | None]] = []
         for obj in listing.objects:
-            match = re.match(r"^(\d+)-.+\.json$", obj.key.rsplit("/", 1)[-1])
+            match = re.match(r"^([0-9]{1,20})-.+\.json$", obj.key.rsplit("/", 1)[-1])
             if match:
-                keys.append((int(match.group(1)), obj.key))
-        for _, key in keys:
+                keys.append((int(match.group(1)), obj.key, listed_size(obj)))
+        for _, key, size in keys:
             if key not in self._chat:
                 try:
-                    self._chat[key] = ChatMessage.model_validate(json.loads(self.disk.get_object(key)))
+                    raw = read_object(self.disk, key, MAX_MESSAGE_BYTES, size=size)
+                    self._chat[key] = ChatMessage.model_validate(json.loads(raw))
                 except Exception:
-                    self._chat[key] = None  # half-written or foreign object: skip it, as read_chat does
-        return [msg for _, key in sorted(keys) if (msg := self._chat.get(key)) is not None]
+                    self._chat[key] = None  # half-written, oversized or foreign object: skip it, as read_chat does
+        return [msg for _, key, _ in sorted(keys) if (msg := self._chat.get(key)) is not None]
 
     def _read_logs(self) -> tuple[dict[str, list[LogEvent]], dict[str, LogEvent], dict[str, int]]:
         listing = self.disk.list_objects(f"{job_prefix(self.job_id)}/logs/", recursive=True)
@@ -183,7 +188,9 @@ class WatchReader:
             cached = self._logs.get(obj.key)
             if cached is None or size < 0 or cached[0] != size:
                 try:
-                    raw = self.disk.get_object(obj.key).decode("utf-8", "replace")
+                    raw = read_object(
+                        self.disk, obj.key, MAX_LOG_BYTES, size=size if size >= 0 else listed_size(obj)
+                    ).decode("utf-8", "replace")
                 except Exception:
                     if cached is None:
                         continue

@@ -167,7 +167,7 @@ def read_chat(disk: Any, job_id: str, since_ms: int = 0) -> list[ChatMessage]:
     listing = disk.list_objects(f"{job_prefix(job_id)}/chat/", recursive=True)
     wanted: list[tuple[int, str, int | None]] = []
     for obj in listing.objects:
-        m = re.match(r"^(\d+)-.+\.json$", obj.key.rsplit("/", 1)[-1])
+        m = re.match(r"^([0-9]{1,20})-.+\.json$", obj.key.rsplit("/", 1)[-1])
         if m and int(m.group(1)) > since_ms:
             wanted.append((int(m.group(1)), obj.key, listed_size(obj)))
     messages: list[ChatMessage] = []
