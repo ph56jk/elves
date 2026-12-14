@@ -160,3 +160,15 @@ def test_the_listing_byte_cap_and_the_commit_cap_hold(tmp_path, monkeypatch):
     capped = inspect_bundle_facts(disk, JOB)
     assert capped.head_files == frozenset() and capped.head_files_complete is False
     assert capped.commit_shas == {commits[3], commits[2]}  # git log stops after the newest two
+
+
+def test_file_claims_are_not_contradicted_when_the_head_tree_could_not_be_listed_whole():
+    """A capped listing (tree bomb) leaves head_files empty: that is no file truth, so nothing is 'not found'."""
+    facts = BundleFacts(available=True, commit_shas=frozenset({"a" * 40}), head_files_complete=False)
+    data = ReportData(job_id=JOB, chat=[ChatMessage(ts_ms=1, agent="elf-1", message="pushed src/store.js and tests")])
+    claims = [c for c in verify_job_receipts(data, bundle_facts=facts).claims if c.kind == "file"]
+    assert [c.verdict for c in claims] == ["unverifiable"], claims
+
+    data.summary = {"ownership_checks": [{"agent": "elf-1", "branch": "elf-1/store", "touched": ["src/store.js"]}]}
+    claims = [c for c in verify_job_receipts(data, bundle_facts=facts).claims if c.kind == "file"]
+    assert [c.verdict for c in claims] == ["verified"], claims

@@ -534,7 +534,8 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
 
     commit_truth_available = facts.available or bool(known_shas)
     branch_truth_available = facts.available or bool(known_branches)
-    file_truth_available = facts.available or bool(ownership_rows)
+    # A HEAD tree too big to list (head_files_complete=False) leaves head_files empty: that is no file truth.
+    file_truth_available = (facts.available and facts.head_files_complete) or bool(ownership_rows)
 
     # A tool log shows that an agent ran a test command, never its result: the bridge logs ok=True for every bash call
     # that returned, whatever its exit code (which is not logged), and ok=False only when the call itself failed.
@@ -767,7 +768,11 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                     evidence = f"{fpath} not found in bundle HEAD or ownership touched files"
                 else:
                     verdict = "unverifiable"
-                    evidence = "no bundle tree or touched-files list available"
+                    evidence = (
+                        "bundle HEAD tree too large to list and no touched-files list"
+                        if facts.available and not facts.head_files_complete
+                        else "no bundle tree or touched-files list available"
+                    )
                 claims.append(
                     ClaimReceipt(
                         source="chat",
