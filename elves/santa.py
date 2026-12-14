@@ -22,6 +22,7 @@ from .brain_runner import (
     resolve_cli_binary,
     run_brain,
 )
+from .brains.base import spawn_argv
 from .live import DASHBOARD_PORT
 from .models import TaskSpec, WorkshopPlan
 
@@ -387,7 +388,7 @@ def run_claude_json(
             cmd += ["--effort", effort]
         try:
             done = subprocess.run(
-                cmd,
+                spawn_argv(cmd),  # on Windows, never through cmd.exe: it cuts the multi-line prompt short
                 cwd=workdir,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,

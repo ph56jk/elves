@@ -54,6 +54,7 @@ from .brain_runner import (
     write_mcp_config,
 )
 from .brains import get_adapter, parse_team_spec
+from .brains.base import spawn_argv
 from .bridge import BridgeCore
 from .capacity import (
     ARCHIL_DEFAULT_SANDBOX_LIMIT,
@@ -2333,7 +2334,7 @@ def _run_live_qa(
         command += ["--effort", effort]
     try:
         done = subprocess.run(
-            command,
+            spawn_argv(command),  # a bare `claude` is not found on Windows, an npm shim would cut the prompt
             cwd=brain_dir,
             env=clean_claude_env(),
             stdin=subprocess.DEVNULL,

@@ -19,6 +19,7 @@ from .base import (
     filter_env,
     resolve_cli_binary,
     result_output,
+    spawn_argv,
     strip_elves_prefix,
 )
 
@@ -51,7 +52,7 @@ def load_isolated_model_catalog(*, env: dict[str, str] | None = None, runner: An
 
     run = runner or (
         lambda cmd, *, env, timeout: subprocess.run(
-            cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False
+            spawn_argv(cmd), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False
         )
     )
     try:

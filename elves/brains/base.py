@@ -98,10 +98,76 @@ _SECRET_FRAGMENTS = ("API_KEY", "AUTH_TOKEN", "ACCESS_TOKEN", "BOT_TOKEN", "SECR
 
 
 def resolve_cli_binary(name: str) -> str:
-    """Resolve ``.cmd`` / ``.exe`` CLI shims on Windows while keeping bare command names on POSIX."""
+    """Resolve ``.cmd`` / ``.exe`` CLI shims on Windows while keeping bare command names on POSIX.
+
+    A ``.cmd`` shim must still go through :func:`spawn_argv` before it is started.
+    """
     if os.name == "nt":
         return shutil.which(name) or name
     return name
+
+
+_BATCH_SUFFIXES = (".bat", ".cmd")
+# npm's, pnpm's and yarn's cmd-shims end by running their target as  "%dp0%\to\target" %*  or  "%~dp0\to\target" %*
+_SHIM_TARGET_RE = re.compile(r'"%~?dp0%?\\*([^"%]+)"\s*%\*', re.IGNORECASE)
+# What cmd.exe mangles in the arguments it forwards with %*: a line break ends the command, %NAME% is expanded even
+# inside quotes, and & | < > ^ act as operators wherever its own (backslash-unaware) quote tracking ends up outside
+# a quoted section.
+_CMD_UNSAFE_CHARS = frozenset('\r\n"%&|<>^')
+
+
+class UnsafeBatchArgumentError(OSError):
+    """A Windows batch file would receive an argument that cmd.exe cannot pass on intact."""
+
+
+def _shim_target(shim: Path, depth: int = 0) -> list[str] | None:
+    """The command an npm/pnpm/yarn ``.cmd`` shim runs (``[exe]`` or ``[node, script]``); None if unrecognised."""
+    try:
+        text = shim.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    matches = _SHIM_TARGET_RE.findall(text)
+    if not matches:
+        return None
+    target = Path(os.path.normpath(os.path.join(shim.parent, matches[-1].replace("\\", "/"))))
+    if not target.is_file():
+        return None
+    suffix = target.suffix.lower()
+    if suffix in (".exe", ".com"):
+        return [str(target)]
+    if suffix in _BATCH_SUFFIXES:
+        return _shim_target(target, depth + 1) if depth < 3 else None
+    node = shim.parent / "node.exe"  # the shim prefers a node.exe next to itself, then node on PATH
+    interpreter = str(node) if node.is_file() else shutil.which("node")
+    return [interpreter, str(target)] if interpreter else None
+
+
+def spawn_argv(argv: Iterable[str]) -> list[str]:
+    """``argv`` as ``subprocess`` should start it: on Windows, never through cmd.exe when that can be avoided.
+
+    Windows starts a ``.cmd`` file (npm installs ``claude.cmd`` and ``codex.cmd``) through cmd.exe, which ends the
+    command at the first line break and drops every later argument: a multi-line ``-p`` prompt reached Claude as its
+    first line, without ``--tools ""`` or ``--strict-mcp-config``. A bare name is not found there either, since
+    CreateProcess only tries ``.exe``. So on Windows the program is looked up the way a shell would, an npm/pnpm/yarn
+    shim is replaced by the command it wraps, and any other batch file is refused arguments cmd.exe would mangle.
+    Elsewhere ``argv`` is returned unchanged.
+    """
+    args = [os.fspath(arg) for arg in argv]
+    if os.name != "nt" or not args:
+        return args
+    program = args[0]
+    found = program if os.path.dirname(program) else (shutil.which(program) or program)
+    if not found.lower().endswith(_BATCH_SUFFIXES):
+        return [found, *args[1:]]
+    target = _shim_target(Path(found))
+    if target is not None:
+        return [*target, *args[1:]]
+    if any(_CMD_UNSAFE_CHARS.intersection(arg) for arg in args[1:]):
+        raise UnsafeBatchArgumentError(
+            f"{found} is a Windows batch file, and cmd.exe would cut or rewrite this command's multi-line or quoted "
+            "arguments. Install the program's native Windows build (an .exe) or put that first on PATH."
+        )
+    return [found, *args[1:]]
 
 
 def _is_secret_env_name(name: str) -> bool:
@@ -201,7 +267,7 @@ def detect_rate_limit(output: str, exit_code: int | None = None) -> str | None:
 def default_auth_runner(command: list[str], *, env: dict[str, str], timeout: int) -> subprocess.CompletedProcess[str]:
     """Run an auth-status command without inheriting stdin or secret environment variables."""
     return subprocess.run(
-        command,
+        spawn_argv(command),
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,

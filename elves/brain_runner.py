@@ -24,6 +24,7 @@ from .brains.base import (
     _extract_error_text,
     _is_secret_env_name,
     resolve_cli_binary,
+    spawn_argv,
 )
 from .models import LogEvent
 from .preflight import PreflightError
@@ -91,7 +92,7 @@ def claude_login_method() -> str | None:
     """
     try:
         done = subprocess.run(
-            [resolve_cli_binary("claude"), "auth", "status"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+            spawn_argv([resolve_cli_binary("claude"), "auth", "status"]), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
             encoding="utf-8", errors="replace", env=clean_claude_env(),
         )
     except FileNotFoundError:
@@ -428,9 +429,10 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
         result.error = "cancelled"
         return result
 
+    command = spawn_argv(spec.command)  # on Windows, never through cmd.exe (it cuts multi-line prompts short)
     # Start the brain right before `try`: a Ctrl+C landing between the two would orphan the process.
     proc = subprocess.Popen(
-        spec.command,
+        command,
         cwd=spec.cwd,
         env=spec.env if spec.env is not None else clean_claude_env(),
         stdin=subprocess.DEVNULL,
