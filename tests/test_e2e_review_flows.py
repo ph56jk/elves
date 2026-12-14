@@ -615,6 +615,76 @@ def test_a_failed_post_about_a_failed_revision_keeps_the_review(monkeypatch, fau
     assert entry["verdict"] == "request_changes" and entry["revised"] is False and entry["revision_reason"]
 
 
+@pytest.mark.parametrize(("where", "line", "revision"), [
+    ("print_detail", "requested changes on elf-2/api", "fix"),
+    ("print_warning", "Revision failed for elf-2/api", "fail"),
+], ids=["requested-changes-line", "revision-failed-warning"])
+def test_a_ctrl_c_at_a_console_line_of_the_review_keeps_the_review(monkeypatch, where, line, revision):
+    """A Ctrl+C right at the "requested changes" line, or at the "Revision failed" warning (which invites one): the run
+    is cancelled and the finished review stays recorded."""
+    import elves.orchestrator as orchestrator
+
+    real, pressed = getattr(orchestrator, where), []
+
+    def ctrl_c_at_the_line(console, text, *args, **kwargs):
+        if line in text and not pressed:
+            pressed.append(text)
+            raise KeyboardInterrupt()
+        return real(console, text, *args, **kwargs)
+
+    monkeypatch.setattr(orchestrator, where, ctrl_c_at_the_line)
+    h = run_review(monkeypatch, ReviewScenario(reviews={"elf-2": "request_changes"}, revisions={"elf-2": revision}))
+    h.assert_clean_exit("cancelled")
+
+    assert len(pressed) == 1
+    entry = h.reviews()["elf-2"]
+    assert entry["verdict"] == "request_changes" and entry["revised"] is False
+
+
+def test_a_console_error_at_the_requested_changes_line_still_runs_the_revision(monkeypatch):
+    """Printing "requested changes" fails (say, a closed console): that line is best effort, so the revision still runs
+    and its fix is reported."""
+    import elves.orchestrator as orchestrator
+
+    real = orchestrator.print_detail
+
+    def print_detail(console, text, *args, **kwargs):
+        if "requested changes on elf-2/api" in text:
+            raise OSError("the console write failed")
+        return real(console, text, *args, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "print_detail", print_detail)
+    scenario = ReviewScenario(reviews={"elf-2": "request_changes"})
+    h = run_review(monkeypatch, scenario)
+    h.assert_clean_exit("done")
+
+    assert [e["outcome"] for e in scenario.revision_log] == ["fix"]
+    entry = h.reviews()["elf-2"]
+    assert entry["revised"] is True and "revision_reason" not in entry
+
+
+def test_a_ctrl_c_while_the_failed_revision_is_redacted_keeps_the_review(monkeypatch):
+    """The revision fails, and a Ctrl+C lands while Elves redacts its error for the warning: the run is cancelled and
+    the finished review stays recorded."""
+    import elves.orchestrator as orchestrator
+
+    real, pressed = orchestrator.redact_secrets, []
+
+    def ctrl_c_in_the_redaction(text, *args, **kwargs):
+        if "I could not address the review findings" in str(text) and not pressed:
+            pressed.append(text)
+            raise KeyboardInterrupt()
+        return real(text, *args, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "redact_secrets", ctrl_c_in_the_redaction)
+    h = run_review(monkeypatch, ReviewScenario(reviews={"elf-2": "request_changes"}, revisions={"elf-2": "fail"}))
+    h.assert_clean_exit("cancelled")
+
+    assert len(pressed) == 1
+    entry = h.reviews()["elf-2"]
+    assert entry["verdict"] == "request_changes" and entry["revised"] is False
+
+
 # ------------------------------------------------------------------------------------------------------- teams
 UI_FINDING = {"file": "public/app.js", "line": 1, "severity": "medium", "summary": "Add a review marker comment"}
 

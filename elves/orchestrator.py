@@ -1796,9 +1796,12 @@ def _run_wave_reviews(
             continue
 
         top_notes = "; ".join(f.summary for f in review_res.findings[:3]) or "requested changes"
-        revision_failed = ""
+        failure: Exception | None = None
         try:  # from here on a Ctrl+C keeps the finished review (keep_cancelled_revision)
-            print_detail(run.console, f"review ({reviewer_brain}): requested changes on {branch}", style=WARN_STYLE)
+            try:  # best effort, like the post below: a console error must not cost the revision
+                print_detail(run.console, f"review ({reviewer_brain}): requested changes on {branch}", style=WARN_STYLE)
+            except Exception:
+                pass
             try:  # best effort: the revision brain gets the findings in its prompt
                 post_chat(
                     run.disk,
@@ -1911,11 +1914,12 @@ def _run_wave_reviews(
             if run.cancel.is_set():
                 keep_cancelled_revision(entry, started)
                 raise KeyboardInterrupt() from None
-            revision_failed = redact_secrets(str(exc))[:200] or type(exc).__name__
-            entry["revision_reason"] = revision_failed
+            failure = exc  # redacted and said once the review is recorded: a Ctrl+C from here on keeps it
         entry["duration_s"] = round(time.monotonic() - started, 1)
         result.reviews.append(entry)
-        if revision_failed:  # said after the review is recorded: the warning invites a Ctrl+C, which then keeps it
+        if failure is not None:  # the warning invites a Ctrl+C, which keeps the recorded review
+            revision_failed = redact_secrets(str(failure))[:200] or type(failure).__name__
+            entry["revision_reason"] = revision_failed
             print_warning(run.console, f"Revision failed for {branch}: {revision_failed}")
             try:
                 post_chat(
