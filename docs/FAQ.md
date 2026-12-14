@@ -65,13 +65,15 @@ Measured Archil compute estimates (`sandbox minutes * (vCPUs * $0.055/vCPU-h + G
 ## How can a judge reproduce Elves quickly?
 
 ```bash
-# Option A: try the CLI without cloning (no .env or keys needed for --help)
+# Option A: no clone, no .env, no keys: replay the recorded live Run #10 offline (no sandboxes, no LLM calls)
+uvx --from git+https://github.com/ph56jk/elves elves demo
 uvx --from git+https://github.com/ph56jk/elves elves --help
 
 # Option B: clone for offline tests and live Archil runs
 git clone https://github.com/ph56jk/elves
 cd elves
 uv sync
+uv run elves demo                                      # the same offline replay, from the clone
 uv run pytest -q                                       # 100% offline suite + fuzz tests (no keys needed)
 uv run elves doctor --offline                          # offline CLI install, env filtering, and auth check
 cp .env.example .env                                   # add ARCHIL_API_KEY

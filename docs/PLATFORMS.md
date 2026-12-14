@@ -38,7 +38,7 @@ uv run elves run --task-file examples/secret-santa.md --mock --elves 3
 Then in a second PowerShell window:
 
 ```powershell
-uv run elves watch <job-id> --until-done
+uv run elves watch JOB_ID --until-done
 ```
 
 ## Known platform caveats

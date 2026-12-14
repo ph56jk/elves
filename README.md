@@ -17,7 +17,15 @@
 
 | Reliability | Speed | Verification |
 |---|---|---|
-| 10/10 runs done · 0 merge conflicts · 0 repair rounds | 8.8 s warm fork of Santa · 3.04× Wave-1 speedup (Todo API #9 vs #6) | 109/109 tests · 51/51 HTTP checks (runs #8–#10) · 0 host files written |
+| 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s warm fork of Santa · 3.04× on Todo API #9 vs #6 (combined effect; like-for-like #7 → #8: 1.21×, n=1) | 109/109 tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
+
+**No Archil key yet? Start here.** Replay the recorded live Run #10 (Santa + 6 elves on Archil) on your laptop: dashboard, claim receipts and HTML report, with no key, no sandboxes and no LLM calls.
+
+```bash
+uvx --from git+https://github.com/ph56jk/elves elves demo
+```
+
+In a clone it is `uv run elves demo`. To run Elves for real:
 
 ```bash
 uv sync
@@ -71,6 +79,8 @@ See [Archil & MCP notes](docs/ARCHIL_NOTES.md) for SDK measurements and the live
 
 | Command | Purpose |
 |---|---|
+| `elves demo [SNAPSHOT]` | Start here without a key: replay a recorded real run offline (dashboard, receipts, HTML report; `--pull DIR` imports its code, nothing runs) |
+| `elves export JOB [OUT]` | Save a finished job from the workshop disk to one snapshot file that `elves demo` replays anywhere |
 | `elves init` | Create or reuse the `elves-workshop` Archil disk and save `ELVES_DISK_ID` in `.env` |
 | `elves run [TASK]` | Hand a task (`TASK`, `--task-file`, or `--issue`) to Santa and a team of elves |
 | `elves watch JOB` | Live terminal dashboard (or `--replay` from disk timestamps) reading only the shared disk |
@@ -87,7 +97,7 @@ See [Archil & MCP notes](docs/ARCHIL_NOTES.md) for SDK measurements and the live
 | `elves cleanup` | Stop and delete `app=elves` sandboxes (`--job` for one job, `--yes` to skip prompt) |
 | `elves bridge` | Internal MCP stdio bridge launched per agent (`--job`, `--agent`, `--sandbox`) |
 
-Every command accepts `--env-file` when the config file is not `./.env`, and `elves --version` prints the installed version.
+Every command except `elves demo` (which never reads `.env`) accepts `--env-file` when the config file is not `./.env`, and `elves --version` prints the installed version.
 
 ## Documentation
 
@@ -114,11 +124,11 @@ See [docs/SECURITY.md](docs/SECURITY.md) for the full code-and-test matrix and h
 ## Reference & Details
 
 <details>
-<summary>Verified live runs (10/10 done) & benchmark breakdown</summary>
+<summary>Verified live runs (10/10 Phase 5 + 1 baseline done) & benchmark breakdown</summary>
 
 <a id="verified-live-runs"></a>
 
-10 end-to-end live Archil runs (`Baseline` + `Phase 5 #1–#10`, culminating in Runs `#8–#10` via `elves bench` with parallel cross-elf soft handoffs in Wave 1) completed with **10/10 `done`**, **0 merge conflicts**, **0 repair rounds**, and **`0` host files written**.
+11 end-to-end live Archil runs (`Baseline` + `Phase 5 #1–#10`, culminating in Runs `#8–#10` via `elves bench` with parallel cross-elf soft handoffs in Wave 1) completed `done` (**10/10 Phase 5 runs + 1 baseline**) with **0 merge conflicts** and **0 repair rounds**. Host-file evidence is specific: Codex's empty `-C` working directories stayed empty (`contained_dir_clean=true`) in the contained runs, and Claude has no local shell or file tools by construction.
 
 In the initial baseline run (`20261210-0844Z-build-a-tiny-secret-santa-web`, Santa + 3 elves = 4 Archil sandboxes), wall clock was `380s` (`plan 287s, parallel work 63s`, `integrate 5.5s`, `showtime 3s`, `report 7.3s`) with `0 merge conflicts, 0 repair rounds` before tuning `medium` default effort, `sandbox.fork()`, and parallel cross-elf soft handoffs.
 
@@ -255,7 +265,7 @@ Example `elves run` summary output (from live Run `#8`; interactive terminals al
 | `Workshop disk ELVES_DISK_ID=… was not found` | Match `ARCHIL_REGION` to where the disk was created, or clear `ELVES_DISK_ID=` and run `uv run elves init` |
 | ``Claude Code (`claude`) is not installed`` | Install Claude Code (`curl -fsSL https://claude.ai/install.sh \| bash`), or use `--mock` |
 | `Claude Code is not logged in with a claude.ai account` | Run `claude`, type `/login` with your `claude.ai` subscription (`ANTHROPIC_*` env keys are ignored) |
-| `Could not reach Archil` / `Timed out talking to Archil` | Check network/proxy settings and run `uv run elves cleanup --job <job-id>` |
+| `Could not reach Archil` / `Timed out talking to Archil` | Check network/proxy settings and run `uv run elves cleanup --job JOB_ID` |
 
 </details>
 

@@ -2,6 +2,8 @@
 
 **Tagline:** *Santa's workshop for coding agents: brains on your laptop, hands in Archil sandboxes, one shared workbench.*
 
+**Try it in one command, no key:** `uvx --from git+https://github.com/ph56jk/elves elves demo` replays the recorded live Run #10 offline (no sandboxes, no LLM calls). In a clone: `uv run elves demo`.
+
 > Fill in the remaining `VIDEO_URL_HERE` / `X_POST_URL_HERE` placeholders right after publishing the YouTube video and X post before submitting.
 
 ## Hackathon Requirements Checklist
@@ -16,7 +18,7 @@
 
 ## Evidence Highlights for Judges
 
-- **10/10 live Archil runs `done` (`Baseline` + `Phase 5 #1–#10`):** Full metrics and `acceptance` HTTP check counts in [docs/RESULTS.md](docs/RESULTS.md) & [docs/RESULTS.json](docs/RESULTS.json); permanent offline-readable report copies in [docs/demo-run/report.md](docs/demo-run/report.md) (Run `#8`, Secret Santa) and [docs/demo-run/north-pole-report.md](docs/demo-run/north-pole-report.md) (Run `#10`, 6-elf North Pole).
+- **10/10 Phase 5 live Archil runs + 1 baseline `done` (`Baseline` + `Phase 5 #1–#10`):** Full metrics and `acceptance` HTTP check counts in [docs/RESULTS.md](docs/RESULTS.md) & [docs/RESULTS.json](docs/RESULTS.json); permanent offline-readable report copies in [docs/demo-run/report.md](docs/demo-run/report.md) (Run `#8`, Secret Santa) and [docs/demo-run/north-pole-report.md](docs/demo-run/north-pole-report.md) (Run `#10`, 6-elf North Pole).
 - **Empirically verified isolation (`0` host execution):**
   - `claude`: `--tools ""`, `--strict-mcp-config`, `--allowedTools "mcp__elves__*"` (`0` local tool calls).
   - `codex`: stripped ephemeral `-c model_catalog_json=...` + 10 `--disable` flags + `-s read-only` + empty `-C` dir, verified live by `uv run elves doctor --brains codex --json` (`ok=true`, `isolation="isolated"`, `local_tool_calls=0`, `mcp_tool_calls=2`).
