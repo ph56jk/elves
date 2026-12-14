@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import logging
 import re
 import time
 from dataclasses import dataclass, field
@@ -58,6 +59,8 @@ from .workshop import (
     write_job_meta,
     write_result,
 )
+
+log = logging.getLogger(__name__)
 
 _MENTION = re.compile(r"@([a-zA-Z0-9_-]+)")
 _NOTABLE = {"bash", "write_file", "edit_file", "read_file", "grep", "list_files", "chat_say", "board_update", "chat_read"}
@@ -124,8 +127,10 @@ def job_receipts(data: ReportData, *, bundle_facts: Any = None) -> Any:
 
     try:
         return verify_job_receipts(data, bundle_facts=bundle_facts)
-    except Exception:  # receipts are a bonus: a bug in them must not take the report, the dashboard or the CLI down
-        return ReceiptsReport(job_id=data.job_id, bundle_inspected=False)
+    except Exception as exc:  # receipts are a bonus: a bug in them must not take the report or the dashboard down
+        error = public_text(f"{type(exc).__name__}: {exc}")  # secret-redacted, like everything the report shows
+        log.warning("verifying the claim receipts of %s failed: %s", data.job_id, error)
+        return ReceiptsReport(job_id=data.job_id, bundle_inspected=False, error=error)
 
 
 def planning_summary(summary: dict[str, Any]) -> str | None:

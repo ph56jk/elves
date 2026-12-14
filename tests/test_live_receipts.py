@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections import Counter
 from pathlib import Path
 
@@ -64,15 +63,18 @@ def _seeded_disk(disk: MemDisk | None = None) -> MemDisk:
     return disk
 
 
-def test_a_receipts_failure_never_takes_the_reports_the_dashboard_or_the_cli_down(monkeypatch):
+def test_a_receipts_failure_never_takes_the_reports_or_the_dashboard_down_and_is_never_silent(monkeypatch, caplog):
     def broken(*_args, **_kwargs):
         raise ValueError("Exceeds the limit (4300 digits) for integer string conversion")
 
     monkeypatch.setattr(receipts, "verify_job_receipts", broken)
     disk = _seeded_disk()
 
-    data = collect_report_data(disk, JOB)
-    assert data.receipts == ReceiptsReport(job_id=JOB, bundle_inspected=False)
+    error = "ValueError: Exceeds the limit (4300 digits) for integer string conversion"
+    with caplog.at_level("WARNING", logger="elves.report"):
+        data = collect_report_data(disk, JOB)
+    assert data.receipts == ReceiptsReport(job_id=JOB, bundle_inspected=False, error=error)
+    assert f"verifying the claim receipts of {JOB} failed: {error}" in caplog.text
     assert [m.message for m in data.chat] == ["pushed elf-1/api at abc1234; 5 pass, 0 fail"]
 
     assert publish_report(disk, JOB).startswith("https://share.invalid/")
@@ -91,9 +93,13 @@ def test_a_receipts_failure_never_takes_the_reports_the_dashboard_or_the_cli_dow
 
     monkeypatch.setattr(cli, "load_settings", lambda _p: Settings(archil_api_key="key-test", elves_disk_id="dsk-1"))
     monkeypatch.setattr(archil_client, "open_workshop_disk", lambda _s: disk)
-    res = CliRunner().invoke(cli.app, ["receipts", JOB, "--json"])
-    assert res.exit_code == 0, res.output
-    assert json.loads(res.output)["counts"]["total"] == 0
+    # `elves receipts` exists to check the claims: a failure to check them must not read as "no claims" (exit 0,
+    # counts.total == 0 passes a script that tests contradicted == 0).
+    for args in (["receipts", JOB, "--json"], ["receipts", JOB]):
+        res = CliRunner().invoke(cli.app, args)
+        assert res.exit_code == 1, res.output
+        assert f"Could not inspect receipts: {error}" in res.output
+        assert res.stdout == ""
 
 
 def test_the_dashboard_downloads_and_clones_an_unchanged_bundle_only_once(tmp_path):

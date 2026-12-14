@@ -335,6 +335,9 @@ class ReceiptsReport:
     job_id: str
     bundle_inspected: bool
     claims: list[ClaimReceipt] = field(default_factory=list)
+    # Set when verifying the claims failed (``report.job_receipts`` falls back to an empty report): no claims checked,
+    # which is not the same as no claims made.
+    error: str | None = None
 
     @property
     def total(self) -> int:

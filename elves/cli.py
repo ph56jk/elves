@@ -711,6 +711,8 @@ def receipts(
         verified_report = data.receipts or verify_job_receipts(
             data, bundle_facts=inspect_bundle_facts(disk, job)
         )
+        if verified_report.error:  # the report's fallback hid a failure; here it must not read as "no claims"
+            verified_report = verify_job_receipts(data, bundle_facts=inspect_bundle_facts(disk, job))
     except ConfigError as exc:
         _fail_friendly(exc)
         return
