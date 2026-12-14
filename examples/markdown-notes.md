@@ -2,6 +2,8 @@
 
 Build a small notes app where every note is written in a tiny Markdown subset and rendered to safe HTML on the server, with no rendering library: the team writes the renderer itself.
 
+> Not yet run live: this task has no measured results yet (`docs/RESULTS.md` covers `secret-santa.md`, `todo-api.md` and `north-pole.md`); its acceptance checks are verified offline only.
+
 ## Stack
 
 - Node.js 22 or newer, plain JavaScript (CommonJS: `require` and `module.exports`), and only built-in modules (`node:http`, `node:fs`, `node:path`, `node:crypto`, `node:test`, `node:assert`).

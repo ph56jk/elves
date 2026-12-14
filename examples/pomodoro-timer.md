@@ -2,6 +2,8 @@
 
 Build a small pomodoro timer that a user runs in a browser: one timer at a time, the classic 25/5 rhythm with a long break after every fourth work phase, and a log of finished pomodoros per task. The server is the source of truth for the timer state, and every timestamp can be passed explicitly, so the whole state machine can be demoed and tested at any speed.
 
+> Not yet run live: this task has no measured results yet (`docs/RESULTS.md` covers `secret-santa.md`, `todo-api.md` and `north-pole.md`); its acceptance checks are verified offline only.
+
 ## Stack
 
 - Node.js 22 or newer, plain JavaScript (CommonJS: `require` and `module.exports`), and only built-in modules (`node:http`, `node:fs`, `node:path`, `node:test`, `node:assert`).

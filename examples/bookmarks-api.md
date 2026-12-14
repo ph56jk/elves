@@ -2,6 +2,8 @@
 
 Build a tiny bookmark keeper: a JSON API that stores links with tags, filters and searches them, and counts the tags — plus a small page that uses it. The interesting part is the query logic, so it lives in a pure store module of its own.
 
+> Not yet run live: this task has no measured results yet (`docs/RESULTS.md` covers `secret-santa.md`, `todo-api.md` and `north-pole.md`); its acceptance checks are verified offline only.
+
 ## Stack
 
 - Node.js 22 or newer, plain JavaScript (CommonJS: `require` and `module.exports`), and only built-in modules (`node:http`, `node:fs`, `node:path`, `node:test`, `node:assert`).
