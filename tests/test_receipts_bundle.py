@@ -197,3 +197,30 @@ def test_file_claims_are_not_contradicted_when_the_head_tree_could_not_be_listed
     data.summary = {"ownership_checks": [{"agent": "elf-1", "branch": "elf-1/store", "touched": ["src/store.js"]}]}
     claims = [c for c in verify_job_receipts(data, bundle_facts=facts).claims if c.kind == "file"]
     assert [c.verdict for c in claims] == ["verified"], claims
+
+
+def test_file_claims_are_not_contradicted_when_the_bundle_has_no_head_commit(tmp_path):
+    """A bundle without HEAD (`elves hands` on an empty repository writes one) has no HEAD tree to look a file up in:
+    an empty listing of it is no file truth, so a file on the elf's branch is not "not found in bundle HEAD"."""
+    repo = _bare_repo(tmp_path)
+    src = _git(repo, "mktree", data=f"040000 tree {_file_tree(repo, 'store.js')}\tsrc\n".encode())
+    tip = _commit(repo, src, "store")
+    _git(repo, "update-ref", "refs/remotes/origin/elf-1/store", tip)
+    bundle = tmp_path / "repo.bundle"
+    _git(repo, "bundle", "create", str(bundle), "refs/remotes/origin/elf-1/store")  # no HEAD in the bundle
+    disk = MemDisk()
+    disk.put_object(bundle_key(JOB), bundle.read_bytes(), "application/octet-stream")
+
+    facts = inspect_bundle_facts(disk, JOB)
+    assert facts.available and tip in facts.commit_shas and "elf-1/store" in facts.branches
+    assert facts.head_files == frozenset()
+
+    data = ReportData(job_id=JOB, chat=[ChatMessage(ts_ms=1, agent="elf-1", message="pushed src/store.js and tests")])
+    claims = [c for c in verify_job_receipts(data, bundle_facts=facts).claims if c.kind == "file"]
+    assert [(c.verdict, c.evidence) for c in claims] == [
+        ("unverifiable", "the git bundle has no HEAD commit, and there is no touched-files list")
+    ], claims
+
+    data.summary = {"ownership_checks": [{"agent": "elf-1", "branch": "elf-1/store", "touched": ["src/store.js"]}]}
+    claims = [c for c in verify_job_receipts(data, bundle_facts=facts).claims if c.kind == "file"]
+    assert [c.verdict for c in claims] == ["verified"], claims

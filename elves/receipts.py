@@ -432,7 +432,8 @@ class BundleFacts:
     """Commits, branch refs, and tree paths extracted offline from ``export/repo.bundle``.
 
     ``head_files_complete`` is False when HEAD's tree could not be listed whole (more than ``MAX_HEAD_FILES`` paths
-    or ``MAX_TREE_LISTING_BYTES`` of names): ``head_files`` is then empty, never a partial list.
+    or ``MAX_TREE_LISTING_BYTES`` of names): ``head_files`` is then empty, never a partial list. ``head_commit`` is
+    False when the bundle has no HEAD commit, so there is no HEAD tree at all to look a file up in.
     """
 
     available: bool = False
@@ -440,6 +441,7 @@ class BundleFacts:
     branches: frozenset[str] = field(default_factory=frozenset)
     head_files: frozenset[str] = field(default_factory=frozenset)
     head_files_complete: bool = True
+    head_commit: bool = True
 
 
 @dataclass(frozen=True)
@@ -678,7 +680,8 @@ def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
                     shas.add(sha)
 
             head_files: list[str] | None = []
-            if git.run("rev-parse", "--verify", "-q", "HEAD^{commit}", repo=repo).returncode == 0:
+            head_commit = git.run("rev-parse", "--verify", "-q", "HEAD^{commit}", repo=repo).returncode == 0
+            if head_commit:
                 head_files = _list_head_files(git, repo)
     except (OSError, subprocess.SubprocessError, RuntimeError):
         return BundleFacts(available=False)
@@ -689,6 +692,7 @@ def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
         branches=frozenset(branches),
         head_files=frozenset(head_files or ()),
         head_files_complete=head_files is not None,
+        head_commit=head_commit,
     )
 
 
@@ -823,8 +827,9 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
 
     commit_truth_available = facts.available or bool(known_shas)
     branch_truth_available = facts.available or bool(known_branches)
-    # A HEAD tree too big to list (head_files_complete=False) leaves head_files empty: that is no file truth.
-    file_truth_available = (facts.available and facts.head_files_complete) or bool(ownership_rows)
+    # A HEAD tree too big to list (head_files_complete=False) leaves head_files empty, and a bundle with no HEAD
+    # commit has no HEAD tree at all: neither is file truth.
+    file_truth_available = (facts.available and facts.head_commit and facts.head_files_complete) or bool(ownership_rows)
 
     # A tool log shows that an agent ran a test command, never its result: the bridge logs ok=True for every bash call
     # that returned, whatever its exit code (which is not logged), and ok=False only when the call itself failed.
@@ -1094,11 +1099,12 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                     evidence = f"{fpath} not found in bundle HEAD or ownership touched files"
                 else:
                     verdict = "unverifiable"
-                    evidence = (
-                        "bundle HEAD tree too large to list and no touched-files list"
-                        if facts.available and not facts.head_files_complete
-                        else "no bundle tree or touched-files list available"
-                    )
+                    if facts.available and not facts.head_commit:
+                        evidence = "the git bundle has no HEAD commit, and there is no touched-files list"
+                    elif facts.available and not facts.head_files_complete:
+                        evidence = "bundle HEAD tree too large to list and no touched-files list"
+                    else:
+                        evidence = "no bundle tree or touched-files list available"
                 claims.append(
                     ClaimReceipt(
                         source="chat",
