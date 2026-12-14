@@ -26,6 +26,7 @@ import elves.snapshot as snapshot_mod
 from elves.cli import app
 from elves.config import Settings
 from elves.demo import (
+    CONSISTENT_LEGEND,
     REPO_URL,
     DemoError,
     archil_rows,
@@ -445,6 +446,11 @@ def test_receipts_show_contradicted_claims_first_or_two_verified_examples():
         "  verified     elf-1: committed 1a2b3c4 -> in the bundle",
         "  verified     elf-2: did it -> checked",
     ]
+    indirect = [_claim("elf-1", "consistent", "tests", "8 pass", "own-branch claim"), _claim("elf-3", "consistent", "tests", "9 pass", "own-branch claim")]
+    assert claim_samples(SimpleNamespace(claims=verified + indirect), "->")[2:] == [
+        "  consistent   elf-3: 9 pass -> own-branch claim",  # one example of indirect evidence, from an agent not shown yet
+    ]
+    assert claim_samples(SimpleNamespace(claims=indirect[:1]), "->") == ["  consistent   elf-1: 8 pass -> own-branch claim"]
     assert claim_samples(None) == [] and claim_samples(SimpleNamespace(claims=[_claim("x", "unverifiable")])) == []
     long = claim_samples(SimpleNamespace(claims=[_claim("elf-1", "contradicted", claim="word " * 40)]))[0]
     assert long.endswith("-> checked") and "word..." in long and len(long) < 110
@@ -652,12 +658,13 @@ def test_demo_prose_wraps_by_words_in_an_80_column_console(path, tmp_path):
     console = Console(file=io.StringIO(), width=80, color_system=None, force_terminal=False, record=True)
     run_demo(load_snapshot(path), console=console, replay=False, report_path=tmp_path / "r.html", open_browser=False)
     lines = console.export_text().splitlines()
-    claim_rows = ("  verified ", "  contradicted ", "  unverifiable ")
-    assert [line for line in lines if len(line) > 80 and not line.startswith(("Report:", *claim_rows))] == []
+    assert [line for line in lines if len(line.rstrip()) > 80 and not line.startswith("Report:")] == []
     flat = " ".join(" ".join(lines).split())  # word wrap only breaks between words, so the sentences come back whole
     assert "(agent claims checked against the disk and the git bundle)" in flat
     assert "Report is the run's 7-day Archil share link.)" in flat
     assert "add --pull DIR to import the code the elves wrote (git bundle, nothing runs)" in flat
+    assert f"({CONSISTENT_LEGEND})" in flat, "both recordings have consistent claims, so the demo says what that means"
+    assert any(line.startswith("  consistent ") for line in lines)
 
 
 def test_missing_key_hint_points_at_the_demo_only_when_a_recording_ships(monkeypatch, tmp_path):

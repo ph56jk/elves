@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from rich.console import Console, Group
+from rich.padding import Padding
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -207,6 +208,7 @@ def _header(snapshot: JobSnapshot, meta: Any, source_label: str, sep: str = " ·
 
 
 DEFAULT_REPORT_NAME = "elves-demo-report.html"
+CONSISTENT_LEGEND = "verified: hard evidence such as a commit in the git bundle; consistent: the evidence agrees but is indirect"
 
 
 def replay_title(duration_s: float, speed: float, sep: str = " · ") -> str:
@@ -306,10 +308,12 @@ def _clip(text: Any, limit: int) -> str:
     return cut + "..."
 
 
-def claim_samples(receipts: Any, arrow: str = "->", limit: int = 3) -> list[str]:
-    """Concrete receipts under the counts: the contradicted claims (up to ``limit``), or else two verified ones.
+def claim_sample_rows(receipts: Any, arrow: str = "->", limit: int = 3) -> list[tuple[str, str]]:
+    """Concrete receipts under the counts, as (verdict, text): the contradicted claims (up to ``limit``), or else two
+    verified ones and one consistent one.
 
-    Verified samples prefer commit claims from different agents, the claims a reader can check in the git bundle.
+    Verified samples prefer commit claims from different agents, the claims a reader can check in the git bundle; the
+    consistent sample shows what indirect evidence looks like, preferably from an agent not shown yet.
     """
     claims = list(getattr(receipts, "claims", None) or [])
     picked = [claim for claim in claims if claim.verdict == "contradicted"][:limit]
@@ -320,9 +324,24 @@ def claim_samples(receipts: Any, arrow: str = "->", limit: int = 3) -> list[str]
             if claim.agent not in seen and len(picked) < 2:
                 picked.append(claim)
                 seen.add(claim.agent)
-    return [
-        f"  {claim.verdict:<12} {claim.agent}: {_clip(claim.claim, 60)} {arrow} {_clip(claim.evidence, 70)}" for claim in picked
-    ]
+        consistent = [claim for claim in claims if claim.verdict == "consistent"]
+        picked += sorted(consistent, key=lambda claim: claim.agent in seen)[:1]  # not-yet-shown agents first
+    return [(claim.verdict, f"{claim.agent}: {_clip(claim.claim, 60)} {arrow} {_clip(claim.evidence, 70)}") for claim in picked]
+
+
+def claim_samples(receipts: Any, arrow: str = "->", limit: int = 3) -> list[str]:
+    """:func:`claim_sample_rows` as the plain lines a wide terminal shows."""
+    return [f"  {verdict:<12} {text}" for verdict, text in claim_sample_rows(receipts, arrow, limit)]
+
+
+def _claim_sample_grid(rows: list[tuple[str, str]]) -> Padding:
+    """The samples as a grid, so a long claim wraps by words under its own column instead of mid-word."""
+    grid = Table.grid(padding=(0, 1))
+    grid.add_column(min_width=12, no_wrap=True)
+    grid.add_column(overflow="fold")
+    for verdict, text in rows:
+        grid.add_row(safe_text(verdict), safe_text(text))  # agent-written claims: printed literally
+    return Padding(grid, (0, 0, 0, 2), expand=False)
 
 
 def run_demo(
@@ -398,8 +417,10 @@ def run_demo(
     report_data = collect_report_data(disk, job)
     receipts_line = report_data.receipts.summary_line() if report_data.receipts is not None else "no receipts"
     console.print(safe_text(f"Receipts: {receipts_line} (agent claims checked against the disk and the git bundle)"))
-    for line in claim_samples(report_data.receipts, arrow):
-        console.print(safe_text(line), soft_wrap=True)
+    if rows := claim_sample_rows(report_data.receipts, arrow):
+        console.print(_claim_sample_grid(rows))
+    if report_data.receipts is not None and report_data.receipts.consistent:
+        console.print(safe_text(f"({CONSISTENT_LEGEND})", style="dim"))
 
     written: Path | None = None
     opened = False
