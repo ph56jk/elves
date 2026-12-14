@@ -676,6 +676,63 @@ def _branches_holding(
     return [name for name in candidates if name in held]
 
 
+def _settle_held_attempts(
+    santa: Any,
+    queue: TaskQueue,
+    candidates: list[dict[str, Any]],
+    main_branch: str,
+) -> dict[str, list[str]]:
+    """``task id -> held branches`` for each of the wave's brain-successful attempts that Santa must not merge.
+
+    ``candidates`` come in topological order and are checked one by one against every branch that will not be
+    merged (``_branches_holding``): attempts that failed, that an earlier wave discarded, or that were set aside
+    here. A candidate not checked yet is not settled and is left out; one checked earlier and accepted will be
+    merged, so a commit it shares is not a failed teammate's own. Setting a candidate aside discards its branch,
+    which a candidate accepted earlier may hold (cycle-9 code judge: a merged an early commit of c, and c was set
+    aside only after a had been checked and merged), so the check runs again, on the candidates still accepted, until
+    a pass sets nothing more aside; one whose check would be the same as in the last pass keeps its answer. A wave
+    that sets nothing aside takes one pass, with the arguments of the one-by-one check this replaces.
+    """
+    set_aside: dict[str, list[str]] = {}
+    last_check: dict[str, tuple[list[str], dict[str, list[str]]]] = {}
+    while True:
+        accepted: list[str] = []
+        newly_set_aside = False
+        for item in candidates:
+            task_id = item["task"].id
+            if task_id in set_aside:
+                continue
+            discarded = [
+                name
+                for name, owner in queue.branch_owners.items()
+                if owner != task_id
+                and name != queue.completed_branches.get(owner)
+                # still running and not set aside: accepted above, or not settled yet
+                and not (owner in queue.running and owner not in set_aside and queue.running[owner].branch == name)
+            ]
+            # A commit the candidate shares with a branch that will be merged, or with its own upstreams' branches
+            # (it merged their work), is not the candidate's own: siblings that merged the same done upstream, or a
+            # retry that resumed its own attempt, hold nothing of a failed teammate.
+            will_merge = list(queue.completed_branches.values()) + accepted
+            keep = {
+                name: will_merge
+                + [other for other, owner in queue.branch_owners.items() if owner in queue.upstream(queue.branch_owners[name])]
+                for name in discarded
+            }
+            if last_check.get(task_id) == (discarded, keep):  # it passed this very check in the last pass
+                accepted.append(item["branch"])
+                continue
+            last_check[task_id] = (discarded, keep)
+            held = _branches_holding(santa, item["branch"], discarded, main_branch, keep)
+            if held:
+                set_aside[task_id] = held
+                newly_set_aside = True
+            else:
+                accepted.append(item["branch"])
+        if not newly_set_aside:
+            return set_aside
+
+
 def _prepare_slot_for_branch(
     run: _Run,
     slot: str,
@@ -2190,9 +2247,10 @@ def _execute_task_waves(
         # A wave lists tasks in topological order, so each upstream's outcome is settled before its dependents' are:
         # a final failure has already blocked them, and a retried or set-aside attempt is known to be discarded.
         wave_branch = {item["task"].id: item["branch"] for item in assignments}
+        held_by_task: dict[str, list[str]] | None = None
         # Failures settle first (a stable sort keeps each group in topological order): a teammate that is not an
-        # upstream may have merged one, and a task still in queue.running is left out of every check below
-        # (devin10-fuzz-say's soft-handoff harness, seed 9: t0 merged a same-wave attempt that failed after it).
+        # upstream may have merged one (devin10-fuzz-say's soft-handoff harness, seed 9: t0 merged a same-wave
+        # attempt that failed after it). The successes are then judged together (_settle_held_attempts).
         for item, failure_reason in sorted(outcomes, key=lambda pair: pair[1] is None):
             task_spec = item["task"]
             slot = item["slot"]
@@ -2218,23 +2276,14 @@ def _execute_task_waves(
                 # or was set aside here). One merged in this wave, after its READY, is nobody's mistake: the task
                 # runs again on top of the upstream's retry, without using up its own retry. A branch discarded in
                 # an earlier wave should never have been merged, so holding one fails this attempt.
-                discarded = [
-                    name
-                    for name, owner in queue.branch_owners.items()
-                    if owner != task_spec.id
-                    and name != queue.completed_branches.get(owner)
-                    and not (owner in queue.running and queue.running[owner].branch == name)  # not settled yet
-                ]
-                # A commit the candidate shares with a branch that will be merged, or with its own upstreams'
-                # branches (it merged their work), is not the candidate's own: siblings that merged the same done
-                # upstream, or a retry that resumed its own attempt, hold nothing of a failed teammate.
-                will_merge = list(queue.completed_branches.values())
-                keep = {
-                    name: will_merge
-                    + [other for other, owner in queue.branch_owners.items() if owner in queue.upstream(queue.branch_owners[name])]
-                    for name in discarded
-                }
-                held = _branches_holding(run.santa, branch, discarded, main_branch, keep)
+                if held_by_task is None:  # the wave's failures have all settled: judge its successes together
+                    held_by_task = _settle_held_attempts(
+                        run.santa,
+                        queue,
+                        [other for other, reason in outcomes if reason is None and other["task"].id in queue.running],
+                        main_branch,
+                    )
+                held = held_by_task.get(task_spec.id, [])
                 owners = list(dict.fromkeys(queue.branch_owners[name] for name in held))
                 if held and all(wave_branch.get(queue.branch_owners[name]) == name for name in held) and (
                     queue.reruns[task_spec.id] < MAX_FREE_RERUNS
