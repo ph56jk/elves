@@ -212,23 +212,30 @@ _NOT_DELIVERED_BEFORE_RE = re.compile(
 )
 # Right after a file (matched at its end; every quantifier is bounded).
 _MARKS_AFTER = r"[`*\"'”’]{0,3}"
-_STATED_DELIVERED_AFTER_RE = re.compile(
-    _MARKS_AFTER + r"\s{1,4}(?:(?:is|are|was|were|has\s{1,4}been|have\s{1,4}been)\s{1,4}"
-    r"(?:now\s{1,4}|already\s{1,4}|also\s{1,4})?(?:pushed|merged|committed|added|in)|pushed|merged|committed|added)\b",
-    re.IGNORECASE,
+# Whitespace that is not a line break (str.splitlines' boundaries), written \h in the rules below. A rule read after
+# a file stops at the end of its line, so a status line under a delivery line neither hides the delivery nor lifts
+# the negation of the line above.
+_HSPACE = r"[^\S\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]"
+
+
+def _after_file_rule(pattern: str) -> re.Pattern[str]:
+    return re.compile(_MARKS_AFTER + pattern.replace(r"\h", _HSPACE), re.IGNORECASE)
+
+
+_STATED_DELIVERED_AFTER_RE = _after_file_rule(
+    r"\h{1,4}(?:(?:is|are|was|were|has\h{1,4}been|have\h{1,4}been)\h{1,4}"
+    r"(?:now\h{1,4}|already\h{1,4}|also\h{1,4})?(?:pushed|merged|committed|added|in)|pushed|merged|committed|added)\b",
 )
-_FILE_NOT_DELIVERED_AFTER_RE = re.compile(
-    _MARKS_AFTER + r"\s{0,4}(?:[:(—–-]\s{0,4})?(?:not\s{1,4}(?:yet\s{1,4})?(?:pushed|merged|committed|added|created|written"
-    r"|ready|done)\b|(?:is|are|was|were)(?:\s{1,4}not|n['’]?t)(?:\s{1,4}yet)?(?:\s{1,4}(?:pushed|merged|committed|added"
-    r"|ready|done)\b|\s{0,4}(?=[.,;:!?)]|\Z))|ha(?:s|ve)(?:\s{1,4}not|n['’]?t)\s{1,4}(?:yet\s{1,4})?(?:landed|arrived"
-    r"|been\s{1,4}(?:pushed|merged|committed|added))\b|never\s{1,4}(?:landed|arrived)\b|(?:is|are)\s{1,4}(?:up\s{1,4})?next\b)",
-    re.IGNORECASE,
+_FILE_NOT_DELIVERED_AFTER_RE = _after_file_rule(
+    r"\h{0,4}(?:[:(—–-]\h{0,4})?(?:not\h{1,4}(?:yet\h{1,4})?(?:pushed|merged|committed|added|created|written"
+    r"|ready|done)\b|(?:is|are|was|were)(?:\h{1,4}not|n['’]?t)(?:\h{1,4}yet)?(?:\h{1,4}(?:pushed|merged|committed|added"
+    r"|ready|done)\b|\h{0,4}(?=[.,;:!?)]|\Z))|ha(?:s|ve)(?:\h{1,4}not|n['’]?t)\h{1,4}(?:yet\h{1,4})?(?:landed|arrived"
+    r"|been\h{1,4}(?:pushed|merged|committed|added))\b|never\h{1,4}(?:landed|arrived)\b|(?:is|are)\h{1,4}(?:up\h{1,4})?next\b)",
 )
-_SELF_DELIVERY_AFTER_RE = re.compile(
-    _MARKS_AFTER + r"\s{0,4},?\s{0,4}(?:which\s{1,4}|and\s{1,4})?I(?:['’]ve|\s{1,4}have)?\s{1,4}(?:just\s{1,4}"
-    r"|already\s{1,4}|now\s{1,4})?(?:pushed|added|wrote|created|committed|merged)(?:\s{1,4}(?:it|that|them))?"
-    r"(?=\s{0,4}(?:[.,;:!?)]|\Z))",
-    re.IGNORECASE,
+_SELF_DELIVERY_AFTER_RE = _after_file_rule(
+    r"\h{0,4},?\h{0,4}(?:which\h{1,4}|and\h{1,4})?I(?:['’]ve|\h{1,4}have)?\h{1,4}(?:just\h{1,4}"
+    r"|already\h{1,4}|now\h{1,4})?(?:pushed|added|wrote|created|committed|merged)(?:\h{1,4}(?:it|that|them))?"
+    r"(?=\h{0,4}(?:[.,;:!?)]|\Z))",
 )
 
 

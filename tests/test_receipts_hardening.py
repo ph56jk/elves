@@ -714,3 +714,22 @@ def test_the_summary_line_of_checked_claims_is_a_plain_count_even_with_an_error_
                          verdict="contradicted", evidence="x")
     rep = ReceiptsReport(job_id="j", bundle_inspected=False, claims=[claim], error="RuntimeError: *boom* [x](http://e)")
     assert rep.summary_line() == "1 claim: 0 verified, 0 consistent, 1 contradicted, 0 unverifiable"
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+@pytest.mark.parametrize(
+    "template, expected",
+    [
+        # The worst case: a false delivery claim went unchecked because the next line's "Not pushed" read as its own.
+        ("Pushed src/ghost.js{eol}Not pushed: src/store.js", [("src/ghost.js", "contradicted")]),
+        ("Pushed src/api.js{eol}Not pushed: src/store.js, src/cache.js", API_ONLY),
+        ("Pushed src/api.js{eol}not yet pushed: src/store.js", API_ONLY),
+        # And the other way: the next line's "Pushed" delivered the file the line before said was not pushed yet.
+        ("Not yet pushed: src/store.js{eol}Pushed src/api.js", API_ONLY),
+    ],
+)
+def test_a_rule_read_after_a_file_stops_at_the_end_of_its_line(template, expected, eol):
+    # Round 4: the after-file rules of 23f994c/c809b34 matched across a line break (\s), so a status line under a
+    # delivery line hid the delivery, or a delivery line lifted the negation of the line above. Integ 3d2186e got all
+    # of these right.
+    msg = template.format(eol=eol)
+    assert _kind(_receipts(msg, agent="elf-2", facts=FILE_FACTS), "file") == expected
