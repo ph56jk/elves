@@ -61,16 +61,29 @@ def _cut_short_in_log(command: str) -> bool:
     return len(command) >= 500 and command.endswith("...")
 
 
+# The bridge logs at most about 500 characters of a command; a longer one was written into the log by hand (any
+# sandbox of the job can write logs/), so only its head is scanned.
+_MAX_SCANNED_COMMAND = 4096
+
 # A test run is a test runner in command position: at the start, or after a shell separator (&&, ||, ;, |, &, a
-# subshell's "(", a newline, or a quote as in bash -lc "npm test"), optionally after env assignments (CI=1) and a
-# launcher (npx, bunx, yarn, pnpm exec, uv run, poetry run, timeout N). A runner named anywhere else is no run:
-# npm i -D jest, grep -r jest src, git commit -m "add jest tests", cat jest.config.js.
+# subshell's "(", a group's "{", a newline, or a quote as in bash -lc "npm test"), optionally after shell keywords
+# and prefixes (if, then, do, !, time, env, sudo -E, nohup), env assignments (CI=1; after FOO="a b" the closing quote
+# starts a match) and a launcher (npx -y,
+# bunx, yarn, pnpm, pnpm exec, uv run, poetry run, timeout N). A runner may be path-qualified (./node_modules/.bin/jest,
+# .venv/bin/pytest, python3.12 -m pytest). A runner named anywhere else is no run: npm i -D jest, grep -r jest src,
+# git commit -m "add jest tests", cat jest.config.js. Whitespace inside a command is [ \t] (a newline separates
+# commands), no unbounded part runs over a separator, and possessive quantifiers never give characters back, so
+# no two match attempts re-scan the same text: the scan stays linear on hostile log lines.
 _TEST_CMD_RE = re.compile(
-    r"(?:^|[\n;&|\"']|(?<!\w)\()\s*(?:[A-Za-z_]\w*=\S*\s+)*"
-    r"(?:(?:npx|bunx|yarn|pnpm\s+exec|uv\s+run|poetry\s+run|timeout\s+\S+)\s+)*"
-    r"(?:npm\s+(?:t|test|run\s+test(?::[\w.:-]+)?)|(?:pnpm|yarn|bun)\s+(?:run\s+)?test(?::[\w.:-]+)?|node\s+--test\S*"
-    r"|python3?\s+-m\s+(?:pytest|unittest)|pytest|jest|vitest|mocha|playwright\s+test|cargo\s+test|go\s+test"
-    r"|deno\s+test|make\s+test|tox)(?![^\s;&|)\"'])",
+    r"(?:^|[\n;&|\"'{]|(?<!\w)\()[ \t]*+"
+    r"(?:(?:time|env|sudo(?:[ \t]+-[^\s;&|()\"'{]++)*+|nohup|exec|command|then|do|else|if|while|until|!)[ \t]+"
+    r"|[A-Za-z_]\w*+=[^\s;&|()\"'{]*+[ \t]+)*"
+    r"(?:(?:(?:npx|bunx)(?:[ \t]+-{1,2}[\w-]++)*+|yarn|pnpm(?:[ \t]+exec)?|uv[ \t]+run|poetry[ \t]+run"
+    r"|timeout[ \t]+[^\s;&|()\"'{]++)[ \t]+)*"
+    r"(?:npm[ \t]+(?:t|test|run[ \t]+test(?::[\w.:-]+)?)|(?:pnpm|yarn|bun)[ \t]+(?:run[ \t]+)?test(?::[\w.:-]+)?"
+    r"|node[ \t]+--test[^\s;&|()]*+|(?:[\w.~/-]*/)?python3?(?:\.\d+)?[ \t]+-m[ \t]+(?:pytest|unittest)"
+    r"|(?:[\w.~/-]*/)?(?:pytest|jest|vitest|mocha)|playwright[ \t]+test|cargo[ \t]+test|go[ \t]+test"
+    r"|deno[ \t]+test|make[ \t]+test|tox)(?![^\s;&|)\"'<>])",
     re.IGNORECASE,
 )
 
@@ -554,9 +567,11 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
     agents_without_test_run: set[str] = set()  # bash calls logged in full, none of them even mentions tests
     for ag, events in data.tool_logs.items():
         commands = [str(ev.args.get("command") or "") for ev in events if ev.tool == "bash"]
-        if any(_TEST_CMD_RE.search(cmd) for cmd in commands):
+        if any(_TEST_CMD_RE.search(cmd[:_MAX_SCANNED_COMMAND]) for cmd in commands):
             agents_ran_tests.add(ag)
-        elif commands and not any(_cut_short_in_log(cmd) or _mentions_tests(cmd) for cmd in commands):
+        elif commands and not any(
+            _cut_short_in_log(cmd) or _mentions_tests(cmd[:_MAX_SCANNED_COMMAND]) for cmd in commands
+        ):
             agents_without_test_run.add(ag)
 
     final_tests_passed = summary.get("tests_passed", meta.tests_passed if meta else None)
