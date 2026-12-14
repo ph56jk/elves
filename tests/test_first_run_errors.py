@@ -8,7 +8,7 @@ import pytest
 
 from elves.errors import format_friendly_error
 from elves.orchestrator import OrchestratorError
-from elves.preflight import PreflightError, claude_auth_problem
+from elves.preflight import PreflightError, claude_auth_problem, claude_install_command
 
 
 def test_preflight_errors_keep_their_own_hint():
@@ -61,7 +61,7 @@ def test_claude_not_installed_gets_an_install_hint_not_a_login_hint():
     exc = OrchestratorError(claude_auth_problem(None, installed=False, environ={}))
     message, hint = format_friendly_error(exc)
     assert "not installed" in message
-    assert hint is not None and "Install Claude Code" in hint and "claude.ai/install.sh" in hint
+    assert hint is not None and "Install Claude Code" in hint and f"(`{claude_install_command()}`)" in hint
 
 
 def test_claude_not_logged_in_hint_mentions_login_and_mock():

@@ -10,7 +10,7 @@ import httpx  # archil's HTTP client: its transport errors are not OSError subcl
 from .archil_client import redact_secrets
 from .config import ConfigError
 from .orchestrator import OrchestratorError
-from .preflight import CLAUDE_INSTALL_COMMAND, DISK_NOT_FOUND_HINT, PreflightError
+from .preflight import DISK_NOT_FOUND_HINT, PreflightError, claude_install_command
 from .santa import PlanningError
 
 MAX_ERROR_CHARS = 400
@@ -164,7 +164,7 @@ def _format_orchestrator_error(exc: OrchestratorError) -> tuple[str, str | None]
     lower = detail.lower()
     if "claude" in lower and "not installed" in lower:
         hint = (
-            f"Install Claude Code (`{CLAUDE_INSTALL_COMMAND}`), run `claude` and log in with your claude.ai account, "
+            f"Install Claude Code (`{claude_install_command()}`), run `claude` and log in with your claude.ai account, "
             "then retry; or try the pipeline without Claude using --mock."
         )
     elif "claude" in lower and "not logged in" in lower:
@@ -256,7 +256,7 @@ def _format_known(exc: BaseException) -> tuple[str, str | None] | None:
     if isinstance(exc, FileNotFoundError) and _is_missing_claude(exc):
         return _finish(
             "Claude Code (`claude`) was not found on PATH.",
-            f"Install Claude Code (`{CLAUDE_INSTALL_COMMAND}`) and log in with a claude.ai account, then try again; "
+            f"Install Claude Code (`{claude_install_command()}`) and log in with a claude.ai account, then try again; "
             "or use --mock, which needs no Claude.",
         )
     if isinstance(exc, PreflightError):

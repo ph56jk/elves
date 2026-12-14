@@ -33,7 +33,19 @@ PLACEHOLDER_KEYS = frozenset(
         "replace-me",
     }
 )
-CLAUDE_INSTALL_COMMAND = "curl -fsSL https://claude.ai/install.sh | bash"
+CLAUDE_INSTALL_COMMAND_POSIX = "curl -fsSL https://claude.ai/install.sh | bash"
+# Anthropic's installer for Windows PowerShell (code.claude.com/docs/en/setup). The bash line fails there: `curl` is
+# an alias of Invoke-WebRequest, which rejects -fsSL, and there is no `bash` to pipe into.
+CLAUDE_INSTALL_COMMAND_WINDOWS = "irm https://claude.ai/install.ps1 | iex"
+
+
+def claude_install_command(platform: str | None = None) -> str:
+    """The official one-line Claude Code installer for ``platform`` (default: this machine's ``sys.platform``)."""
+    return CLAUDE_INSTALL_COMMAND_WINDOWS if (platform or sys.platform) == "win32" else CLAUDE_INSTALL_COMMAND_POSIX
+
+
+# What every "install Claude Code" hint shows (doctor, run errors, hands): the command for the OS Elves runs on.
+CLAUDE_INSTALL_COMMAND = claude_install_command()
 # Anthropic credentials and provider switches. clean_claude_env() strips all of them from every brain on purpose.
 ANTHROPIC_AUTH_VARS = (
     "ANTHROPIC_API_KEY",

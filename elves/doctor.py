@@ -604,7 +604,7 @@ def doctor_ready(report: DoctorReport, *, brains_explicit: bool = False) -> bool
 
 def doctor_next_steps(report: DoctorReport) -> list[str]:
     """One line per thing to do next, in the same words as the `elves run` error hints (Claude required, Codex optional)."""
-    from .preflight import CLAUDE_INSTALL_COMMAND
+    from .preflight import claude_install_command
 
     steps: list[str] = []
     for result in report.results:
@@ -619,7 +619,7 @@ def doctor_next_steps(report: DoctorReport) -> list[str]:
         elif result.brain == "claude":
             if result.isolation == "not_installed":
                 steps.append(
-                    f"Install Claude Code (`{CLAUDE_INSTALL_COMMAND}`), run `claude` and log in with your claude.ai "
+                    f"Install Claude Code (`{claude_install_command()}`), run `claude` and log in with your claude.ai "
                     "account. Santa always plans with Claude, so every real run needs it."
                 )
             elif "auth status failed" in result.detail:

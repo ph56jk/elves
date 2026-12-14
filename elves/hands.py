@@ -837,7 +837,7 @@ def _preflight(
         if installed:
             hint = "Run `claude`, type /login with your claude.ai subscription, and retry."
         else:
-            hint = f"Install Claude Code (`{preflight.CLAUDE_INSTALL_COMMAND}`), log in, and retry."
+            hint = f"Install Claude Code (`{preflight.claude_install_command()}`), log in, and retry."
         raise HandsError(
             preflight.claude_auth_problem(method, installed=installed),
             hint + " Or use `elves hands --print-config` with another MCP client.",
