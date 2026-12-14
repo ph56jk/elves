@@ -20,7 +20,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from fakes import FakeArchil, E2EHarness, FakeResult, WishListScenario
+from fakes import SHALLOW_BUNDLE_MARK, FakeArchil, E2EHarness, FakeResult, MemDisk, WishListScenario
 from fakes_repo import seed_upstream
 
 REPO_URL = "https://github.com/octo/legacy.git"
@@ -386,6 +386,81 @@ def test_fresh_run_commits_the_contract_with_the_same_command_as_ever(monkeypatc
     assert CONTRACT_COMMIT in santa(h).commands
 
 
+# ----------------------------------------------------------------------------- --repo: a bundle `elves pull` can use
+def bundle_text(h: E2EHarness) -> str:
+    return h.world.disk.text(f"jobs/{h.job_id}/export/repo.bundle")
+
+
+def lose_upstream_after_the_clone(h: E2EHarness, url: str) -> None:
+    """The upstream becomes unreachable once Santa has cloned it (deleted, made private, network down)."""
+    h.world.on("exec", lambda ev: h.world.upstreams.pop(url), when=lambda ev: "chore: add CONTRACT.md" in ev.command)
+
+
+def test_repo_bundle_of_a_deep_history_can_be_cloned(monkeypatch):
+    """More upstream commits than the `--depth 50` clone keeps: a bundle of that shallow history names parents it
+    lacks, so `elves pull` (a git clone of the bundle) fails. Santa fetches the rest of the history from the
+    original URL before bundling; the job's shared repo.git stays a fast shallow clone."""
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    seed_upstream(h.world, REPO_URL, JS_FILES, head="main", history=60)
+    h.run(repo_url=REPO_URL)
+    summary = h.assert_clean_exit("done")
+    assert summary["repo_info"]["shallow"] is True and h.world.job_repo(h.job_id).shallow
+    assert summary["bundle_key"] and SHALLOW_BUNDLE_MARK not in bundle_text(h)
+    assert len([c for c in santa(h).commands if "--unshallow" in c]) == 1
+    assert "Could not fetch" not in h.console_text()
+
+
+def test_repo_bundle_of_a_deep_private_history_uses_the_credentials_once_more(monkeypatch):
+    token = "ghp_ABCDEFGHIJKLMNOPQRSTuvwxyz0123456789"
+    url = f"https://x-access-token:{token}@github.com/octo/private.git"
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    seed_upstream(h.world, url, JS_FILES, head="main", history=60)  # only reachable with the credentials
+    h.run(repo_url=url)
+    summary = h.assert_clean_exit("done")
+    assert summary["bundle_key"] and SHALLOW_BUNDLE_MARK not in bundle_text(h)
+    assert h.world.job_repo(h.job_id).origin_url == "https://[REDACTED]@github.com/octo/private.git"
+    assert [c for c in santa(h).commands if token in c and "--unshallow" in c] == []  # passed in the environment
+    assert [k for k, v in h.world.disk.store.items() if token.encode() in bytes(v)] == []
+    assert token not in h.console_text() and "Could not fetch" not in h.console_text()
+
+
+def test_repo_bundle_after_a_failed_run_can_be_cloned(monkeypatch):
+    h = E2EHarness(monkeypatch, plan_rejections=2)
+    seed_upstream(h.world, REPO_URL, JS_FILES, head="main", history=60)
+    h.run(repo_url=REPO_URL)
+    summary = h.assert_clean_exit("failed")
+    assert summary["bundle_key"] and SHALLOW_BUNDLE_MARK not in bundle_text(h)
+
+
+def test_repo_bundle_warns_when_the_full_history_cannot_be_fetched(monkeypatch):
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    seed_upstream(h.world, REPO_URL, JS_FILES, head="main", history=60)
+    lose_upstream_after_the_clone(h, REPO_URL)
+    h.run(repo_url=REPO_URL)
+    summary = h.assert_clean_exit("done")
+    console = flat(h.console_text())
+    assert "Could not fetch the full --repo history for the git bundle" in console
+    assert f"fatal: repository '{REPO_URL}' not found" in console and "`elves pull` cannot clone" in console
+    assert summary["bundle_key"]  # still exported: the code is in it, and `git fetch` into a clone can use it
+
+
+def test_repo_bundle_of_a_short_history_needs_no_fetch(monkeypatch):
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    seed_upstream(h.world, REPO_URL, JS_FILES, head="main", history=50)  # --depth 50 holds all of it
+    lose_upstream_after_the_clone(h, REPO_URL)  # a fetch would fail and warn
+    h.run(repo_url=REPO_URL)
+    summary = h.assert_clean_exit("done")
+    assert summary["bundle_key"] and SHALLOW_BUNDLE_MARK not in bundle_text(h)
+    assert "Could not fetch" not in h.console_text()
+
+
+def test_fresh_run_never_deepens_its_history(monkeypatch):
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    h.run()
+    h.assert_clean_exit("done")
+    assert [c for c in santa(h).commands if "shallow" in c] == []
+
+
 class AnsweringSandbox:
     """Answers each command with the first ``answers`` entry whose key it contains; anything else succeeds."""
 
@@ -658,3 +733,51 @@ def test_real_git_adds_an_ignored_contract_only_with_force(real):
     assert refused.exit_code == 1, refused.stderr
     assert "The following paths are ignored by one of your .gitignore files:\nCONTRACT.md\n" in refused.stderr
     assert real.sb.exec("git add -f CONTRACT.md && git commit -q -m 'chore: add CONTRACT.md'", cwd="work").exit_code == 0
+
+
+def santa_flow(real, branch: str) -> None:
+    """What run_job does in /work after the clone: CONTRACT.md, an elf branch, its merge and the pushes."""
+    (real.work / "CONTRACT.md").write_text("# CONTRACT\n", encoding="utf-8")
+    for args in (("add", "CONTRACT.md"), ("commit", "-q", "-m", "chore: add CONTRACT.md"),
+                 ("push", "-q", "origin", branch), ("checkout", "-q", "-b", "elf-1/store")):
+        git(real, *args, cwd=real.work)
+    (real.work / "store.js").write_text("module.exports = {};\n", encoding="utf-8")
+    for args in (("add", "-A"), ("commit", "-q", "-m", "feat: store"), ("push", "-q", "origin", "elf-1/store"),
+                 ("checkout", "-q", branch), ("fetch", "-q", "--prune", "origin"),
+                 ("merge", "--no-ff", "-q", "-m", "Merge elf-1/store (store)", "origin/elf-1/store"),
+                 ("push", "-q", "origin", branch)):
+        git(real, *args, cwd=real.work)
+
+
+@needs_git
+def test_real_git_bundle_of_a_deep_repo_can_be_pulled(real):
+    """`elves pull` and the receipts clone the bundle: with more than 50 upstream commits that only works if the
+    bundle holds the full history (a bundle of a shallow clone fails: "remote did not send all necessary objects")."""
+    import io
+
+    from rich.console import Console
+
+    from elves.models import RunResult
+    from elves.orchestrator import _clone_and_inspect_repo, _export_bundle
+    from elves.pull import bundle_key, pull_job
+    from elves.receipts import inspect_bundle_facts
+
+    url = make_upstream(real, branch="master", commits=60)
+    main_branch, _tree, info = _clone_and_inspect_repo(real.sb, real.repo, url)
+    assert info["shallow"] is True and git(real, "rev-parse", "--is-shallow-repository", cwd=real.work) == "true\n"
+    santa_flow(real, main_branch)
+    job_id = "20261214-0900Z-deep-repo"
+    console = io.StringIO()
+    run = SimpleNamespace(santa=real.sb, job_id=job_id, console=Console(file=console), repo_url=url)
+    result = RunResult(job_id=job_id, status="running", repo_info=info)
+    _export_bundle(run, result)
+    assert result.bundle_key == bundle_key(job_id) and console.getvalue() == ""
+    disk = MemDisk()
+    disk.put_object(bundle_key(job_id), (real.mount / "export" / "repo.bundle").read_bytes(), "application/octet-stream")
+    try:
+        pulled = pull_job(disk, job_id, dest=real.tmp / "pulled")
+    except RuntimeError as exc:
+        pytest.fail(f"elves pull could not clone the bundle: {str(exc).splitlines()[-1]}")
+    assert pulled.commits == 63 and (real.tmp / "pulled" / "store.js").exists()  # 60 upstream + CONTRACT, elf, merge
+    assert inspect_bundle_facts(disk, job_id).available is True
+    assert git(real, "--git-dir", real.repo, "rev-parse", "--is-shallow-repository") == "true\n"  # still fast

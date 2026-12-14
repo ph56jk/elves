@@ -285,6 +285,7 @@ class _Run:
         self.job_id = job_id
         self.console = console
         self.santa: Any = None
+        self.repo_url: str | None = None  # --repo as given (credentials included): kept in memory only
         self.elves: dict[str, Any] = {}
         self.usage: dict[str, SandboxUsage] = {}
         self._lock = threading.Lock()
@@ -828,6 +829,39 @@ def _fork_one_elf(run: _Run, slot: str, elf_ttl: int) -> None:
     )
 
 
+def _complete_repo_history(run: _Run, result: RunResult, console: Console, *, timeout: int) -> None:
+    """Fetch the history a shallow ``--repo`` clone left out into Santa's checkout, before it is bundled.
+
+    A bundle of shallow history names parents it does not contain, so ``git clone`` of it (``elves pull``, the
+    receipts) fails ("remote did not send all necessary objects"). The rest comes from the URL as given (the
+    clone's ``origin`` lost its credentials), passed in the environment rather than the command. A no-op once the
+    checkout is complete and for fresh runs; the shared ``repo.git`` stays shallow; never fails the job.
+    """
+    if not run.repo_url or not (result.repo_info or {}).get("shallow"):
+        return
+    command = (
+        'if [ "$(git rev-parse --is-shallow-repository)" = true ]; then '
+        'git fetch -q --unshallow -- "$ELVES_REPO_URL"; fi && [ "$(git rev-parse --is-shallow-repository)" = false ]'
+    )
+    try:
+        res = exec_with_retry(
+            run.santa, command, cwd=WORK, env={"ELVES_REPO_URL": run.repo_url}, timeout_seconds=timeout
+        )
+        if res.exit_code == 0:
+            return
+        problem = redact_secrets((res.stderr or res.stdout or "").strip())[:200] or f"exit {res.exit_code}"
+    except Exception as exc:
+        problem = f"{type(exc).__name__}: {redact_secrets(str(exc))[:200]}"
+    console.print(
+        safe_text(
+            f"Could not fetch the full --repo history for the git bundle ({problem}); with only the last "
+            f"{SHALLOW_CLONE_DEPTH} commits, `elves pull` cannot clone it; continuing.",
+            style="yellow",
+        ),
+        soft_wrap=True,
+    )
+
+
 def _export_bundle(run: _Run, result: RunResult, console: Console | None = None, *, when: str = "") -> None:
     """Snapshot Santa's repository (every ref) as a git bundle for ``elves pull``; never fails the job.
 
@@ -837,6 +871,7 @@ def _export_bundle(run: _Run, result: RunResult, console: Console | None = None,
     bundle_path = bundle_path_in_sandbox(MOUNT)
     export_dir = bundle_path.rsplit("/", 1)[0]
     out_console = console or run.console
+    _complete_repo_history(run, result, out_console, timeout=300)
     problem = ""
     try:
         res = exec_with_retry(
@@ -862,6 +897,7 @@ def _export_bundle_on_failure(run: _Run, result: RunResult) -> None:
     """Best-effort bundle export on failure so ``elves pull`` can retrieve whatever commits exist."""
     if run.santa is None or result.bundle_key is not None:
         return
+    _complete_repo_history(run, result, run.console, timeout=120)
     bundle_path = bundle_path_in_sandbox(MOUNT)
     export_dir = bundle_path.rsplit("/", 1)[0]
     cmd = (
@@ -2836,6 +2872,7 @@ def run_job(
             set_status("starting")
             run.stage(f"Live dashboard: [bold]{escape(dashboard)}[/bold]")
         if repo_url:
+            run.repo_url = repo_url  # the bundle export may need the rest of a shallow clone's history
             main_branch, repo_tree, repo_info = _clone_and_inspect_repo(run.santa, repo, repo_url)
             meta.repo_info = result.repo_info = repo_info
             set_status("starting")

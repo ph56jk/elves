@@ -169,7 +169,7 @@ def test_contained_directory_warning_survives_a_chat_write_failure(tmp_path, mon
 
 def test_export_bundle_exec_failure_warns_but_never_fails_the_job(monkeypatch):
     console = quiet_console()
-    run = SimpleNamespace(santa=object(), console=console)
+    run = SimpleNamespace(santa=object(), console=console, repo_url=None)  # a fresh run, not --repo
     result = RunResult(job_id="j", status="done")
     monkeypatch.setattr(
         orchestrator,
@@ -185,7 +185,7 @@ def test_export_bundle_exec_failure_warns_but_never_fails_the_job(monkeypatch):
 
 
 def test_failure_bundle_export_errors_are_best_effort(monkeypatch):
-    run = SimpleNamespace(santa=object())
+    run = SimpleNamespace(santa=object(), console=quiet_console(), repo_url=None)  # a fresh run, not --repo
     result = RunResult(job_id="j", status="failed")
     monkeypatch.setattr(
         orchestrator,
