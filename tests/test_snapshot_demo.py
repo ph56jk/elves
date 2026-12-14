@@ -966,3 +966,63 @@ def test_a_report_write_that_fails_after_the_replay_is_one_demo_error_line(tmp_p
     with pytest.raises(DemoError, match="Cannot write the report to .*late.html .*Permission denied"):
         run_demo(snapshot, console=Console(file=io.StringIO(), width=80), replay=False,
                  report_path=tmp_path / "late.html", open_browser=False)
+
+
+def test_the_demo_says_what_ctrl_c_does_there_and_names_a_live_run_without_mode_claude(tmp_path, monkeypatch):
+    """CLI judge, cycle 8: under the title "Ctrl+C skips", every animated frame ended "(Ctrl+C stops)", and the
+    Recorded row read "mode claude" for a team of 3 Claude and 3 Codex elves."""
+    import elves.demo as demo_mod
+    import elves.watch as watch_mod
+
+    seen: dict = {}
+
+    def fake_replay(*args, **kwargs):
+        seen.update(kwargs)
+        raise KeyboardInterrupt  # what Ctrl+C does mid-replay: the demo carries on to the final frame
+
+    monkeypatch.setattr(watch_mod, "replay_job", fake_replay)
+    snap = load_snapshot(snapshot_mod.find_bundled_snapshot("north-pole"))
+    console = Console(file=io.StringIO(), width=100, height=30, force_terminal=True, color_system=None, record=True)
+    run_demo(snap, console=console, replay=True, report_path=tmp_path / "r.html", open_browser=False,
+             sleep_fn=lambda _s: None)
+    text = console.export_text()
+    assert seen["footer"] == demo_mod.REPLAY_FOOTER == "Replaying the recording (Ctrl+C skips to the final frame)"
+    assert "Ctrl+C skips" in text and "Final dashboard" not in text.split("Ctrl+C skips")[0]
+    assert "status done · live run" in text and "mode claude" not in text.split("Run it for real")[0].split("Team")[0]
+
+    data = load_replay_data(snap.disk(), snap.job_id)
+    start, _ = replay_time_bounds(data)
+    frame = io.StringIO()
+    Console(file=frame, width=80, height=24, color_system=None).print(
+        watch_mod.render_watch_view(watch_mod.snapshot_at(data, start + 300_000, speed=30.0), height=24, live=True,
+                                    footer=demo_mod.REPLAY_FOOTER)
+    )
+    assert frame.getvalue().rstrip().splitlines()[-1].strip() == demo_mod.REPLAY_FOOTER
+    plain = io.StringIO()
+    Console(file=plain, width=80, height=24, color_system=None).print(
+        watch_mod.render_watch_view(watch_mod.snapshot_at(data, start + 300_000, speed=30.0), height=24, live=True)
+    )
+    assert plain.getvalue().rstrip().splitlines()[-1].endswith("(Ctrl+C stops)"), "elves watch --replay is unchanged"
+
+
+def test_the_pull_lines_wrap_by_words_at_80_columns_and_the_commands_stay_whole(tmp_path):
+    """CLI judge, cycle 8: with --pull at 80 columns the Code line was 128-205 characters and the Branches line 175,
+    printed without wrapping, so the terminal cut them mid-word."""
+    import shutil
+
+    if shutil.which("git") is None:
+        pytest.skip("git is not available")
+    snap = load_snapshot(snapshot_mod.find_bundled_snapshot("north-pole"))
+    console = Console(file=io.StringIO(), width=80, color_system=None, force_terminal=False, record=True)
+    run_demo(snap, console=console, replay=False, report_path=tmp_path / "r.html", open_browser=False,
+             pull_dest=tmp_path / "code")
+    lines = console.export_text().splitlines()
+    code = next(i for i, line in enumerate(lines) if line.startswith("Code:     "))
+    assert lines[code] == f"Code:     {(tmp_path / 'code').resolve()}"  # the path whole, on its own line
+    nxt = next(i for i, line in enumerate(lines) if line.startswith("Next:     git -C "))
+    block = lines[code + 1:nxt]
+    assert block and all(len(line) <= 80 for line in block), block
+    assert any(line.startswith("Branches: origin/elf-") for line in block)
+    assert all(line.startswith(("          ", "Branches: ")) for line in block), "wrapped lines hang under the label"
+    prose = " ".join(line.strip() for line in block if not line.startswith("Branches: ") and "origin/" not in line)
+    assert "elf branch(es)) imported from the recorded git bundle; zero agent code was executed." in prose

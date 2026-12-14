@@ -274,13 +274,15 @@ def render_watch_view(
     height: int | None = None,
     live: bool = False,
     tz: tzinfo | None = None,
+    footer: str | None = None,
 ) -> WatchView:
-    """The watch frame for ``snapshot``. ``height`` (terminal rows) makes it fold rows to fit one screen."""
+    """The watch frame for ``snapshot``. ``height`` (terminal rows) makes it fold rows to fit one screen; ``footer``
+    replaces the default last line of a live frame (what Ctrl+C does)."""
     # Chat histories can be tens of thousands of messages while only a small tail is ever drawn. Deep-clean the
     # small non-chat state here; WatchView sanitizes just the chat rows and QA messages that can reach the terminal.
     safe_snapshot = terminal_safe_snapshot({**snapshot, "chat": []})
     safe_snapshot["chat"] = list(snapshot.get("chat") or [])
-    return WatchView(safe_snapshot, chat_lines=chat_lines, height=height, live=live, tz=tz)
+    return WatchView(safe_snapshot, chat_lines=chat_lines, height=height, live=live, tz=tz, footer=footer)
 
 
 class _Row:
@@ -320,12 +322,14 @@ class WatchView:
         height: int | None = None,
         live: bool = False,
         tz: tzinfo | None = None,
+        footer: str | None = None,
     ) -> None:
         self.snapshot = snapshot
         self.chat_lines = max(1, int(chat_lines))
         self.height = height
         self.live = live
         self.tz = tz
+        self.footer = footer
         self.meta: JobMetadata | None = snapshot.get("meta")
         self.board: list[BoardEntry] = list(snapshot.get("board") or [])
         self.chat: list[ChatMessage] = list(snapshot.get("chat") or [])
@@ -694,9 +698,12 @@ class WatchView:
         replay_banner = self.snapshot.get("replay_banner")
         footer = (
             Text(
-                "Replay mode: reading recorded timestamps from the shared disk (Ctrl+C stops)"
-                if replay_banner
-                else "Ctrl+C stops watching; the job keeps running (watch only reads the shared disk)",
+                self.footer
+                or (
+                    "Replay mode: reading recorded timestamps from the shared disk (Ctrl+C stops)"
+                    if replay_banner
+                    else "Ctrl+C stops watching; the job keeps running (watch only reads the shared disk)"
+                ),
                 style=MUTED_STYLE,
                 no_wrap=True,
                 overflow="ellipsis",
@@ -1353,11 +1360,12 @@ def replay_job(
     max_frames: int | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
     transient: bool = False,
+    footer: str | None = None,
 ) -> dict[str, Any]:
     """Play back a finished job chronologically from recorded shared-disk timestamps.
 
     ``transient=True`` clears the height-capped animated frame when playback ends (or is interrupted), so the caller
-    can print the final frame in full instead.
+    can print the final frame in full instead. ``footer`` replaces the frames' last line (what Ctrl+C does).
     """
     if not math.isfinite(speed) or speed <= 0:
         raise ValueError("speed must be positive and finite")
@@ -1388,7 +1396,7 @@ def replay_job(
     last_snapshot = first
     height = console.size.height or None
     with Live(
-        render_watch_view(first, height=height, live=True, tz=tz),
+        render_watch_view(first, height=height, live=True, tz=tz, footer=footer),
         console=console,
         refresh_per_second=10,
         transient=transient,
@@ -1396,6 +1404,6 @@ def replay_job(
         for position, cursor in enumerate(times[1:], start=1):
             sleep_fn(interval)
             last_snapshot = snapshot_at(data, cursor, speed=speed, _chat_tail=None if position == len(times) - 1 else 12)
-            live.update(render_watch_view(last_snapshot, height=height, live=True, tz=tz))
+            live.update(render_watch_view(last_snapshot, height=height, live=True, tz=tz, footer=footer))
     return last_snapshot
 

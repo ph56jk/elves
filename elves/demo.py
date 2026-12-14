@@ -33,6 +33,8 @@ from .snapshot import JobSnapshot
 from .term import safe_text
 from .watch_format import format_elapsed
 
+# The animated frames' last line: in the demo Ctrl+C skips to the final frame (watch --replay stops).
+REPLAY_FOOTER = "Replaying the recording (Ctrl+C skips to the final frame)"
 # Chat times in UTC, like the "Recorded" row (meta.created_at): a recording's clock is not the viewer's.
 RECORDED_TZ = timezone.utc
 
@@ -223,7 +225,8 @@ def _header(snapshot: JobSnapshot, meta: Any, source_label: str, sep: str = " ·
     if task:
         table.add_row("Task", safe_text(task[:100]))
     if meta is not None:
-        table.add_row("Recorded", safe_text(f"{meta.created_at or '-'}{sep}status {meta.status}{sep}mode {meta.mode}"))
+        kind = "mock run (scripted elves)" if meta.mode == "mock" else "live run"
+        table.add_row("Recorded", safe_text(f"{meta.created_at or '-'}{sep}status {meta.status}{sep}{kind}"))
         table.add_row("Team", safe_text(f"Santa + {_team_line(meta)}"))
     for label, value in archil_rows(snapshot, meta, summary or {}, sep):
         table.add_row(label, safe_text(value))
@@ -498,7 +501,8 @@ def run_demo(
             # The animated frame is capped to the terminal height; it is cleared at the end (or on Ctrl+C) and the
             # last frame is printed in full below, so every elf row stays on screen.
             replay_job(
-                disk, job, speed=used_speed, interval=0.25, console=console, sleep_fn=sleep_fn, transient=True, tz=RECORDED_TZ
+                disk, job, speed=used_speed, interval=0.25, console=console, sleep_fn=sleep_fn, transient=True,
+                tz=RECORDED_TZ, footer=REPLAY_FOOTER,
             )
         except KeyboardInterrupt:
             pass
@@ -568,15 +572,18 @@ def run_demo(
             raise DemoError(f"The demo played, but --pull could not import the code: {exc}") from exc
         pulled_to = pulled.dest
         elf_branches = [b for b in pulled.branches if b.startswith("origin/") and b[len("origin/"):] not in pulled.branches]
-        console.print(
-            safe_text(
-                f"Code:     {pulled.dest} ({pulled.commits} commit(s), {len(elf_branches)} elf branch(es)) "
-                "imported from the recorded git bundle; zero agent code was executed.",
-            ),
-            soft_wrap=True,
+        console.print(safe_text(f"Code:     {pulled.dest}"), soft_wrap=True)  # a path: never broken by Rich
+        rows = Table.grid()
+        rows.add_column(no_wrap=True)
+        rows.add_column()
+        rows.add_row(
+            "          ",
+            safe_text(f"({pulled.commits} commit(s), {len(elf_branches)} elf branch(es)) imported from the recorded "
+                      "git bundle; zero agent code was executed."),
         )
         if elf_branches:
-            console.print(safe_text("Branches: " + ", ".join(elf_branches), style="dim"), soft_wrap=True)
+            rows.add_row("Branches: ", safe_text(", ".join(elf_branches), style="dim"))
+        console.print(rows)
         folder = str(pulled.dest)
         if any(ch.isspace() for ch in folder):
             folder = f'"{folder}"'
