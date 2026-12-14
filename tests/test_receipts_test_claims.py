@@ -181,3 +181,23 @@ def test_a_command_cut_short_in_the_tool_log_is_no_evidence_of_a_missing_test_ru
     chained = "git fetch -q origin elf-2/store && git merge -q --no-edit origin/elf-2/store && " * 8 + "npm test"
     logs = [_bash("elf-1", "ls"), _bash("elf-1", chained[:500] + "...")]
     assert _test_receipt("12 pass, 0 fail", summary=PASSED_20, logs=logs).verdict == "consistent"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "node tests/run.js",  # a project's own runner script
+        'bash -lc "npm test"',  # a quoted command is not in command position
+        "./scripts/test.sh --ci",
+        "npm --prefix app test",
+    ],
+)
+def test_an_unrecognised_way_of_running_tests_is_no_evidence_of_absence(command):
+    # "Logged bash calls, none of them a test run" only contradicts a count claim when no logged command even
+    # mentions tests: a runner the pattern does not know is not proof that the elf invented its result.
+    logs = [_bash("elf-1", "ls src"), _bash("elf-1", command)]
+    receipt = _test_receipt("12 pass, 0 fail", summary=PASSED_20, logs=logs)
+    assert receipt.verdict != "contradicted", receipt
+    # Still contradicted when nothing in the log is about tests at all.
+    nothing = _test_receipt("12 pass, 0 fail", summary=PASSED_20, logs=[_bash("elf-1", "ls src")])
+    assert nothing.verdict == "contradicted"
