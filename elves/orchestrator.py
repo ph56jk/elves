@@ -2216,6 +2216,8 @@ def _execute_task_waves(
             what="santa: fetch elf branches",
         )
         wave_completed: list[tuple[str, str, str]] = []
+        wave_retried: list[str] = []
+        wave_blocked: list[str] = []
         final_failures: list[str] = []
         outcomes: list[tuple[dict[str, Any], str | None]] = []
         for item in assignments:
@@ -2258,6 +2260,11 @@ def _execute_task_waves(
             brain_kind = item["brain"]
             if task_spec.id not in queue.running:
                 if task_spec.id in queue.blocked:
+                    wave_blocked.append(task_spec.id)
+                    if failure_reason is None:  # its brain exited cleanly, but Santa does not merge a blocked task
+                        _record_attempt_not_merged(
+                            result, slot, branch, f"not merged: {task_spec.id} is {queue.blocked[task_spec.id]}"
+                        )
                     _update_board(
                         run.disk,
                         run.job_id,
@@ -2288,6 +2295,7 @@ def _execute_task_waves(
                 if held and all(wave_branch.get(queue.branch_owners[name]) == name for name in held) and (
                     queue.reruns[task_spec.id] < MAX_FREE_RERUNS
                 ):
+                    wave_retried.append(task_spec.id)
                     queue.requeue(
                         task_spec.id,
                         f"its branch {branch} held commits of {', '.join(held)} ({', '.join(owners)} in the same "
@@ -2343,6 +2351,7 @@ def _execute_task_waves(
 
             requeued = queue.mark_failed(task_spec.id, failure_reason, retryable=True, max_attempts=2)
             if requeued:
+                wave_retried.append(task_spec.id)
                 # The retry's slot and brain are chosen when the next wave is assigned (assign_wave), which
                 # never reuses a brain kind that already failed this task while another kind is enabled.
                 next_brain = queue.pick_failover_brain(task_spec.id, available_brains) or brain_kind
@@ -2382,8 +2391,9 @@ def _execute_task_waves(
                 wave_num,
                 time.monotonic() - wave_started,
                 pushed=len(wave_completed),
-                retrying=len(assignments) - len(wave_completed) - len(final_failures),
+                retrying=len(wave_retried),
                 failed=len(final_failures),
+                blocked=len(wave_blocked),
                 done=int(progress["completed"]),
                 total=int(progress["total"]),
             ),

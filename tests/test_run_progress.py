@@ -112,7 +112,7 @@ def test_a_failed_wave_says_so_before_the_job_fails(wired, monkeypatch):
     result, _ = run(console, soft_cross_elf=False)
     out = console.file.getvalue()
     assert result.status == "failed"
-    assert "wave 1 finished in 0s: 0 pushed, 1 retrying on another brain (0/2 tasks done)" in out
+    assert "wave 1 finished in 0s: 0 pushed, 1 retrying (0/2 tasks done)" in out
     assert "wave 2 finished in 0s: 0 pushed, 1 failed (0/2 tasks done)" in out
 
 
@@ -205,5 +205,5 @@ def test_wave_texts_stay_short_with_19_elves():
     started = [{"slot": f"elf-{i}"} for i in range(1, 20)]
     assert wave_started_text(1, started, 5) == "wave 1: 19 tasks started (elf-1, elf-2, elf-3, elf-4, elf-5, elf-6 +13 more); 5 waiting"
     assert wave_finished_text(3, 125, pushed=17, retrying=1, failed=1, done=20, total=24) == (
-        "wave 3 finished in 2m 05s: 17 pushed, 1 retrying on another brain, 1 failed (20/24 tasks done)"
+        "wave 3 finished in 2m 05s: 17 pushed, 1 retrying, 1 failed (20/24 tasks done)"
     )

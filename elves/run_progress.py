@@ -162,10 +162,16 @@ def wave_started_text(wave: int, started: list[dict[str, Any]], waiting: int) ->
     return text
 
 
-def wave_finished_text(wave: int, seconds: float, *, pushed: int, retrying: int, failed: int, done: int, total: int) -> str:
+def wave_finished_text(
+    wave: int, seconds: float, *, pushed: int, retrying: int, failed: int, done: int, total: int, blocked: int = 0
+) -> str:
+    """One line per wave. A retry may run on the same brain (a one-brain team, or a rerun after a teammate's retry),
+    so it says "retrying"; Santa's chat names the brain. A task blocked by a failed dependency is not retrying."""
     parts = [f"{pushed} pushed"]
     if retrying:
-        parts.append(f"{retrying} retrying on another brain")
+        parts.append(f"{retrying} retrying")
     if failed:
         parts.append(f"{failed} failed")
+    if blocked:
+        parts.append(f"{blocked} blocked")
     return f"wave {wave} finished in {format_elapsed(seconds)}: {', '.join(parts)} ({done}/{total} tasks done)"
