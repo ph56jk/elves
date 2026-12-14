@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -177,16 +176,9 @@ def _review_dicts(candidate: str) -> list[dict[str, Any]]:
                     pass
     except ValueError:
         pass
-    found: list[dict[str, Any]] = []
-    for block in reversed(re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)):
-        try:
-            obj = json.loads(block)
-            if isinstance(obj, dict) and "verdict" in obj:
-                found.append(obj)
-        except ValueError:
-            pass
-    found.extend(obj for obj in reversed(_embedded_json_dicts(text)) if "verdict" in obj)
-    return found
+    # Position order, fenced or not: the embedded scan also finds the objects inside ```json fences, so a draft in a
+    # fence never outranks a bare final verdict written after it.
+    return [obj for obj in reversed(_embedded_json_dicts(text)) if "verdict" in obj]
 
 
 def _extract_review_dict(raw: str) -> dict[str, Any]:

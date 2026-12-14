@@ -128,6 +128,17 @@ def test_parse_review_output_prefers_the_last_valid_verdict():
     assert review.verdict == "request_changes" and review.findings[0].summary == "draft: the tests look thin"
 
 
+def test_parse_review_output_ranks_verdicts_by_position_fenced_or_not():
+    """One message holds a draft verdict and, after it, the final one: the final one wins whether either is fenced."""
+    draft = {"verdict": "request_changes", "findings": [
+        {"file": "src/api.js", "line": 3, "severity": "high", "summary": "draft: the tests look thin"}]}
+    final = {"verdict": "approve", "findings": []}
+    fenced_draft = f"Draft:\n```json\n{json.dumps(draft)}\n```\nAfter reading the tests, my verdict: {json.dumps(final)}"
+    assert parse_review_output(fenced_draft).verdict == "approve"
+    fenced_final = f"Draft: {json.dumps(draft)}\nAfter reading the tests:\n```json\n{json.dumps(final)}\n```"
+    assert parse_review_output(fenced_final).verdict == "approve"
+
+
 def test_e2e_review_approve_and_reports(monkeypatch):
     h = E2EHarness(monkeypatch)
     seen: list[tuple[str, str, str]] = []
