@@ -728,7 +728,8 @@ def say(
         return
     console.print(safe_text(f"Posted to {job} as {posted.agent} at {posted.ts_ms}."), soft_wrap=True)
     # Secret redaction also catches ordinary words ("bearer authentication"): say so, without echoing the text.
-    if posted.message.count("[REDACTED]") > message.count("[REDACTED]"):
+    # sanitize_say_message is redact_secrets(terminal_safe(text)).strip(), so this differs only where redaction acted.
+    if posted.message != terminal_safe(message).strip():
         console.print(
             safe_text("Note: part of your message looked like a secret and was stored as [REDACTED].", style="yellow"),
             soft_wrap=True,

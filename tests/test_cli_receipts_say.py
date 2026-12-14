@@ -119,3 +119,23 @@ def test_receipts_does_not_call_a_job_missing_when_its_folder_holds_only_unparse
     assert res.exit_code == 0, res.output
     assert "was not found" not in res.output
     assert f"No verifiable claims recorded for job {job_id}." in res.output
+
+
+@pytest.mark.parametrize(
+    ("typed", "note"),
+    [
+        # Redaction removed a password next to a marker the operator typed: the marker count stays the same.
+        ("@all clone https://[REDACTED]:hunter2@github.com/x/y", True),
+        # A typed marker split by a control character is only re-joined (no redaction): no note.
+        ("@all thanks [REDAC\x07TED] ok", False),
+    ],
+)
+def test_say_note_is_about_what_redaction_changed_not_marker_counts(disk, typed, note):
+    job_id = "20261214-0900Z-say-markers"
+    write_job_meta(disk, JobMetadata(job_id=job_id, task="t", created_at="now", status="working"))
+
+    res = CliRunner().invoke(cli.app, ["say", job_id, typed])
+
+    assert res.exit_code == 0, res.output
+    assert "hunter2" not in read_chat(disk, job_id)[0].message
+    assert ("Note: part of your message looked like a secret" in res.output) is note, res.output
