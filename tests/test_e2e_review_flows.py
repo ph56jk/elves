@@ -13,24 +13,31 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from fakes import FakeArchil, MemDisk, ScriptedClient
+from fakes import QA_FIX_NEW, FakeArchil, MemDisk, ScriptedClient
 from fakes_review import (
     EMPTY_WISH_FINDING,
     REVIEW_MARK,
+    REVIEW_PROMPT_MARK,
+    WRITE_TOOLS,
     CodexSession,
     NoBrainCLIs,
     ReviewHarness,
     ReviewScenario,
     ReviewSession,
+    SoloScenario,
     parse_bridge_args,
     stable,
 )
 
 from elves.brains.base import bridge_args
+from elves.bridge import READ_ONLY_TOOL_NAMES
 
 BRANCHES = {"elf-1": "elf-1/store", "elf-2": "elf-2/api", "elf-3": "elf-3/ui"}
 TASK_IDS = {"elf-1": "store", "elf-2": "api", "elf-3": "ui"}
+OWNS = {task["agent"]: task["owns"] for task in ReviewScenario.TASKS}
 DONE_ROWS = {agent: ("done", task, "claude", f"{task} committed and pushed") for agent, task in TASK_IDS.items()}
+CLAUDE_REVIEWERS = {"elf-1": "elf-2", "elf-2": "elf-1", "elf-3": "elf-1"}  # author -> reviewer on a 3-claude team
+EMPTY_WISH_LINE = ("high", "src/api.js", 8, "POST /api/wishes accepts an empty wish")  # as the revision prompt has it
 
 
 def review_entry(agent: str, reviewer: str, verdict: str = "approve", *, author_brain: str = "claude",
@@ -51,6 +58,11 @@ def elf_rows(h: ReviewHarness) -> dict[str, tuple]:
     """Every non-Santa board row as ``(status, task_id, brain, summary)``."""
     return {agent: (row["status"], row.get("task_id"), row.get("brain"), row["summary"])
             for agent, row in h.board().items() if agent != "santa"}
+
+
+def santa_said(h: ReviewHarness) -> list[str]:
+    return [m["message"] for m in h.chat() if m["agent"] == "santa"]
+
 
 # ----------------------------------------------------------------------------------------------- the harness itself
 
@@ -106,6 +118,72 @@ def test_the_fake_codex_jsonl_is_read_by_the_real_codex_adapter_runner_and_revie
     assert sum(started for started, _ in flights) == sum(finished for _, finished in flights) == 2
     assert _ended_successfully(session.codex_lines)
     assert parse_review_output("\n".join(session.codex_lines)).verdict == "approve"
+
+
+# --------------------------------------------------------------------------------------------- the review round
+
+
+def test_every_branch_is_approved_by_another_claude_slot_and_nothing_is_revised(monkeypatch):
+    h = run_review(monkeypatch)
+    summary = h.assert_clean_exit("done")
+
+    assert [stable(e) for e in summary["reviews"]] == [review_entry(a, r) for a, r in CLAUDE_REVIEWERS.items()]
+    # each reviewer: a read-only brain on the AUTHOR's sandbox, offered and given only the read-only tools...
+    assert [(e["reviewer"], e["author"], e["box"], e["brain"], e["read_only"]) for e in h.scen.review_log] == [
+        (r, a, a, "claude", True) for a, r in CLAUDE_REVIEWERS.items()]
+    assert all(e["registered"] == sorted(READ_ONLY_TOOL_NAMES) for e in h.scen.review_log)
+    assert all(e["offered"] == ["read_file", "list_files", "grep", "chat_read", "chat_say"] for e in h.scen.review_log)
+    # ...that read every file the author owns, and answered on stdout
+    assert [e["owned"] for e in h.scen.review_log] == [OWNS[a] for a in CLAUDE_REVIEWERS]
+    assert [[args["path"] for name, args, _ in s.transcript if name == "read_file"] for s in h.sessions("reviewer")] == [
+        OWNS[a] for a in CLAUDE_REVIEWERS]
+    assert [(p.returncode, p.signals) for p in h.processes() if p.session.kind == "reviewer"] == [(0, [])] * 3
+    assert h.revision_procs() == [] and h.scen.revision_log == []
+
+    assert [m for m in santa_said(h) if m.startswith("Review")] == [
+        f"Review (claude) approved {b}." for b in BRANCHES.values()]
+    assert [ln.strip() for ln in h.console_text().splitlines() if ln.strip().startswith("review (")] == [
+        f"review (claude): approved {b}" for b in BRANCHES.values()]
+    assert elf_rows(h) == DONE_ROWS
+    assert summary["merged_branches"] == list(BRANCHES.values()) and summary["tests_passed"] is True
+    assert [r["passed"] for r in summary["qa_rounds"]] == [False, True]  # approvals change nothing: QA finds the bug
+    html = h.report_html()
+    assert "<h2>Reviews</h2>" in html and html.count('<span class="pill done">approve</span>') == 3
+
+
+def test_request_changes_runs_one_revision_by_the_author_and_the_fix_reaches_main(monkeypatch):
+    scenario = ReviewScenario(reviews={"elf-2": "request_changes"}, findings={"elf-2": [EMPTY_WISH_FINDING]})
+    h = run_review(monkeypatch, scenario)
+    summary = h.assert_clean_exit("done")
+
+    assert [stable(e) for e in summary["reviews"]] == [
+        review_entry("elf-1", "elf-2"),
+        review_entry("elf-2", "elf-1", "request_changes", findings=[EMPTY_WISH_FINDING], revised=True),
+        review_entry("elf-3", "elf-1"),
+    ]
+    # exactly one revision: the author's own writable brain, on its own sandbox, given the reviewer's findings
+    (revision,) = h.scen.revision_log
+    assert {key: revision[key] for key in ("agent", "brain", "box", "read_only", "reviewer", "reviewer_brain",
+                                           "branch", "findings", "owned", "pushed")} == {
+        "agent": "elf-2", "brain": "claude", "box": "elf-2", "read_only": False, "reviewer": "elf-1",
+        "reviewer_brain": "claude", "branch": "elf-2/api", "findings": [EMPTY_WISH_LINE], "owned": OWNS["elf-2"],
+        "pushed": True}
+    (proc,) = h.revision_procs()
+    assert (proc.session.kind, proc.returncode, proc.signals) == ("elf", 0, [])
+    # the fix is on main, so QA passes its first round and Santa has nothing to repair after it
+    assert QA_FIX_NEW in h.main_tree()["src/api.js"]
+    assert [r["passed"] for r in summary["qa_rounds"]] == [True] and summary["qa_heal_rounds"] == 0
+    assert [c.split(" ", 1)[1] for c in summary["commits_by_agent"]["elf-2"]] == [
+        "fix: address the review of elf-2/api", "feat: http api server"]
+    assert summary["merged_branches"] == list(BRANCHES.values())
+
+    assert "@elf-2 review (claude) requested changes on elf-2/api: POST /api/wishes accepts an empty wish" in santa_said(h)
+    assert any(m["agent"] == "elf-2" and m["message"].startswith(
+        "@santa addressed the review findings on elf-2/api. [pushed elf-2@") for m in h.chat())
+    assert "review (claude): requested changes on elf-2/api" in h.console_text()
+    assert elf_rows(h) == DONE_ROWS
+    html = h.report_html()
+    assert '<span class="pill failed">request_changes</span>' in html and "POST /api/wishes accepts an empty wish" in html
 
 
 # ------------------------------------------------------------------------------------------------- --mock --review
@@ -185,7 +263,71 @@ def test_a_reviewer_that_called_no_tool_is_skipped_not_trusted(monkeypatch):
     assert f"Review skipped for elf-2/api (claude): {ZERO_TOOLS_REASON}" in h.console_text()
 
 
+def test_a_crashing_reviewer_and_a_malformed_verdict_are_skipped_and_the_run_goes_on(monkeypatch):
+    h = run_review(monkeypatch, ReviewScenario(reviews={"elf-1": "crash", "elf-3": "malformed"}))
+    summary = h.assert_clean_exit("done")
+
+    by_author = h.reviews()
+    assert by_author["elf-1"]["skipped_reason"].startswith("exit code 139: ")
+    assert by_author["elf-3"]["skipped_reason"] == "Reviewer output did not contain a valid JSON object with 'verdict'."
+    for author in ("elf-1", "elf-3"):
+        entry = stable(by_author[author])
+        reason = entry.pop("skipped_reason")
+        assert entry == review_entry(author, CLAUDE_REVIEWERS[author], "skipped")
+        assert f"Review skipped for {BRANCHES[author]} (claude): {reason}" in santa_said(h)
+        assert f"Review skipped for {BRANCHES[author]} (claude): {reason}" in h.console_text()
+    assert stable(by_author["elf-2"]) == review_entry("elf-2", "elf-1")  # the other review still lands
+    assert [p.returncode for p in h.reviewer_procs("elf-1")] == [139]
+    assert h.scen.revision_log == []
+    assert summary["merged_branches"] == list(BRANCHES.values()) and summary["tests_passed"] is True
+    assert h.report_html().count('<span class="pill working">skipped</span>') == 2
+
+
+def test_a_reviewer_that_never_finishes_is_stopped_at_the_review_timeout(monkeypatch):
+    """One elf, so one reviewer: whatever the machine's speed, the only outcome is the timeout."""
+    h = run_review(monkeypatch, SoloScenario(qa_bug=False, reviews={"elf-1": "timeout"}), team="claude:1",
+                   review_timeout=1)
+    summary = h.assert_clean_exit("done")
+
+    (entry,) = summary["reviews"]
+    assert stable(entry) == {
+        "agent": "elf-1", "author_brain": "claude", "branch": "elf-1", "task_id": "app", "reviewer": "reviewer-elf-1",
+        "reviewer_brain": "claude", "verdict": "skipped", "findings": [], "revised": False,
+        "skipped_reason": "timed out after 1s"}
+    (proc,) = h.reviewer_procs("elf-1")
+    assert proc.signals == ["SIGTERM"] and proc.returncode == -15  # stopped by the runner, not finished
+    assert "Review skipped for elf-1 (claude): timed out after 1s" in santa_said(h)
+    assert summary["merged_branches"] == ["elf-1"] and summary["tests_passed"] is True
+
+
+def test_the_final_verdict_wins_over_a_draft_written_on_the_way(monkeypatch):
+    """The reviewer writes a draft request_changes, reads on, and approves: no revision may run on the draft."""
+    h = run_review(monkeypatch, ReviewScenario(reviews={"elf-3": "draft_then_final"}))
+    h.assert_clean_exit("done")
+
+    assert stable(h.reviews()["elf-3"]) == review_entry("elf-3", "elf-1")
+    (proc,) = h.reviewer_procs("elf-3")
+    assert "draft: the tests look thin" in "\n".join(proc.session.lines)  # the draft was in the reviewer's output
+    assert h.scen.revision_log == [] and h.revision_procs() == []
+    assert "Review (claude) approved elf-3/ui." in [m["message"] for m in h.chat()]
+
+
 # ------------------------------------------------------------------------------------------------------ Ctrl+C
+
+
+def test_ctrl_c_during_a_review_cancels_cleanly_and_keeps_the_reviews_that_finished(monkeypatch):
+    """elf-2's reviewer presses Ctrl+C: elf-1's finished review stays, elf-2's is not recorded, elf-3's never runs."""
+    h = run_review(monkeypatch, ReviewScenario(reviews={"elf-2": "ctrl_c"}))
+    summary = h.assert_clean_exit("cancelled")
+
+    assert [stable(e) for e in summary["reviews"]] == [review_entry("elf-1", "elf-2")]
+    assert [e["author"] for e in h.scen.review_log] == ["elf-1", "elf-2"]
+    (proc,) = h.reviewer_procs("elf-2")
+    assert proc.session.agent == "elf-1" and proc.signals == ["SIGTERM"] and proc.returncode == -15
+    assert h.reviewer_procs("elf-3") == [] and h.revision_procs() == []
+    assert summary["merged_branches"] == []
+    assert elf_rows(h) == DONE_ROWS
+    assert '<span class="pill done">approve</span>' in h.report_html()
 
 
 def test_ctrl_c_during_the_revision_cancels_cleanly_and_keeps_the_finished_review(monkeypatch):
@@ -246,13 +388,96 @@ def test_a_failed_revision_is_reported_and_the_author_row_is_restored(monkeypatc
     assert "elf-2/api" in summary["merged_branches"] and REVIEW_MARK not in h.main_tree()["server.js"]
 
 
-def test_the_final_verdict_wins_over_a_draft_written_on_the_way(monkeypatch):
-    """The reviewer writes a draft request_changes, reads on, and approves: no revision may run on the draft."""
-    h = run_review(monkeypatch, ReviewScenario(reviews={"elf-3": "draft_then_final"}))
-    h.assert_clean_exit("done")
+# ------------------------------------------------------------------------------------------------------- teams
+UI_FINDING = {"file": "public/app.js", "line": 1, "severity": "medium", "summary": "Add a review marker comment"}
 
-    assert stable(h.reviews()["elf-3"]) == review_entry("elf-3", "elf-1")
-    (proc,) = h.reviewer_procs("elf-3")
-    assert "draft: the tests look thin" in "\n".join(proc.session.lines)  # the draft was in the reviewer's output
-    assert h.scen.revision_log == [] and h.revision_procs() == []
-    assert "Review (claude) approved elf-3/ui." in [m["message"] for m in h.chat()]
+
+def test_a_mixed_team_reviews_every_branch_with_the_other_brain_read_only(monkeypatch):
+    scenario = ReviewScenario(reviews={"elf-2": "request_changes", "elf-3": "request_changes"},
+                              findings={"elf-2": [EMPTY_WISH_FINDING]}, reviewer_tries_writes=True)
+    h = run_review(monkeypatch, scenario, team="claude:2,codex:1")
+    summary = h.assert_clean_exit("done")
+
+    assert summary["team"] == {"elf-1": "claude", "elf-2": "claude", "elf-3": "codex"}
+    assert [stable(e) for e in summary["reviews"]] == [
+        review_entry("elf-1", "elf-3", reviewer_brain="codex"),
+        review_entry("elf-2", "elf-3", "request_changes", reviewer_brain="codex", findings=[EMPTY_WISH_FINDING],
+                     revised=True),
+        review_entry("elf-3", "elf-1", "request_changes", author_brain="codex", findings=[UI_FINDING], revised=True),
+    ]
+    # every reviewer is the other brain kind, on the author's sandbox, behind the read-only bridge
+    assert [(e["author"], e["reviewer"], e["brain"], e["box"], e["read_only"]) for e in h.scen.review_log] == [
+        ("elf-1", "elf-3", "codex", "elf-1", True), ("elf-2", "elf-3", "codex", "elf-2", True),
+        ("elf-3", "elf-1", "claude", "elf-3", True)]
+    refused = [(tool, f"Unknown tool: {tool}") for tool in WRITE_TOOLS]
+    assert [(e["refused"], e["branch_unchanged"]) for e in h.scen.review_log] == [(refused, True)] * 3
+    # the codex reviewer is `codex exec -s read-only` with the read-only bridge (FakeCodex checks every other flag)
+    codex_reviews = [i for i in h.codex.invocations if REVIEW_PROMPT_MARK in i["prompt"]]
+    assert [(i["agent"], i["read_only"], i["argv"][i["argv"].index("-s") + 1]) for i in codex_reviews] == [
+        ("elf-3", True, "read-only")] * 2
+    # each revision is the AUTHOR's brain kind, writable, on its own sandbox
+    assert [(r["agent"], r["brain"], r["box"], r["read_only"], r["reviewer_brain"]) for r in h.scen.revision_log] == [
+        ("elf-2", "claude", "elf-2", False, "codex"), ("elf-3", "codex", "elf-3", False, "claude")]
+    tree = h.main_tree()
+    assert QA_FIX_NEW in tree["src/api.js"] and tree["public/app.js"].rstrip().endswith(REVIEW_MARK)
+    assert [r["passed"] for r in summary["qa_rounds"]] == [True]
+    assert elf_rows(h) == {**DONE_ROWS, "elf-3": ("done", "ui", "codex", "ui committed and pushed")}
+
+
+def test_an_all_codex_team_is_reviewed_by_another_codex_slot(monkeypatch):
+    scenario = ReviewScenario(reviews={"elf-2": "request_changes"}, findings={"elf-2": [EMPTY_WISH_FINDING]})
+    h = run_review(monkeypatch, scenario, team="codex:3")
+    summary = h.assert_clean_exit("done")
+
+    codex = {"author_brain": "codex", "reviewer_brain": "codex"}
+    assert [stable(e) for e in summary["reviews"]] == [
+        review_entry("elf-1", "elf-2", **codex),
+        review_entry("elf-2", "elf-1", "request_changes", findings=[EMPTY_WISH_FINDING], revised=True, **codex),
+        review_entry("elf-3", "elf-1", **codex),
+    ]
+    assert [(e["reviewer"], e["brain"], e["box"], e["read_only"]) for e in h.scen.review_log] == [
+        ("elf-2", "codex", "elf-1", True), ("elf-1", "codex", "elf-2", True), ("elf-1", "codex", "elf-3", True)]
+    assert not any(REVIEW_PROMPT_MARK in s.prompt for s in h.claude.sessions)  # no claude reviewer on a codex team
+    assert [(r["agent"], r["brain"], r["read_only"]) for r in h.scen.revision_log] == [("elf-2", "codex", False)]
+    assert QA_FIX_NEW in h.main_tree()["src/api.js"] and [r["passed"] for r in summary["qa_rounds"]] == [True]
+
+
+@pytest.mark.parametrize("brain", ["claude", "codex"])
+def test_a_one_elf_team_is_reviewed_by_reviewer_elf_1(monkeypatch, brain):
+    h = run_review(monkeypatch, SoloScenario(qa_bug=False, reviews={"elf-1": "request_changes"}), team=f"{brain}:1")
+    summary = h.assert_clean_exit("done")
+
+    store_finding = {"file": "src/store.js", "line": 1, "severity": "medium", "summary": "Add a review marker comment"}
+    (entry,) = summary["reviews"]
+    assert stable(entry) == {
+        "agent": "elf-1", "author_brain": brain, "branch": "elf-1", "task_id": "app", "reviewer": "reviewer-elf-1",
+        "reviewer_brain": brain, "verdict": "request_changes", "findings": [store_finding], "revised": True}
+    (review,) = h.scen.review_log
+    assert (review["reviewer"], review["brain"], review["box"], review["read_only"]) == (
+        "reviewer-elf-1", brain, "elf-1", True)
+    assert [(r["agent"], r["brain"], r["box"], r["read_only"]) for r in h.scen.revision_log] == [
+        ("elf-1", brain, "elf-1", False)]
+    assert h.main_tree()["src/store.js"].rstrip().endswith(REVIEW_MARK)
+    assert summary["merged_branches"] == ["elf-1"] and summary["tests_passed"] is True
+    assert elf_rows(h) == {"elf-1": ("done", "app", brain, "app committed and pushed")}  # no reviewer-elf-1 row
+
+
+# --------------------------------------------------------------------------------------------- the read-only bridge
+
+
+def test_a_reviewer_is_refused_every_write_and_the_authors_branch_is_unchanged(monkeypatch):
+    h = run_review(monkeypatch, ReviewScenario(reviewer_tries_writes=True))
+    summary = h.assert_clean_exit("done")
+
+    refused = [(tool, f"Unknown tool: {tool}") for tool in WRITE_TOOLS]
+    assert [(e["author"], e["refused"], e["branch_unchanged"]) for e in h.scen.review_log] == [
+        (author, refused, True) for author in BRANCHES]
+    # the MCP server refused them itself: no command reached any sandbox, nothing reached main
+    assert not any("pwned" in command for box in h.world.boxes for command in box.commands)
+    assert not any("pwned" in path or "pwned" in text for path, text in h.main_tree().items())
+    for session in h.sessions("reviewer"):  # the brain saw each refusal as a failed tool call
+        results = [block for line in session.lines for block in json.loads(line).get("message", {}).get("content", [])
+                   if block.get("type") == "tool_result" and block.get("is_error")]
+        assert [block["content"] for block in results] == [f"Unknown tool: {tool}" for tool in WRITE_TOOLS]
+    assert [stable(e) for e in summary["reviews"]] == [review_entry(a, r) for a, r in CLAUDE_REVIEWERS.items()]
+    assert summary["merged_branches"] == list(BRANCHES.values()) and summary["tests_passed"] is True
