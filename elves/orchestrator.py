@@ -147,6 +147,7 @@ from .workshop import (
 MOUNT = "/workshop"
 WORK = "/work"
 MAX_HEAL_ROUNDS = 2
+MAX_FREE_RERUNS = 2  # times a task re-runs, uncharged, because it merged a same-wave attempt that is not merged
 ELF_TTL_SECONDS = 1800
 PLAN_HEARTBEAT_SECONDS = 15.0
 
@@ -618,6 +619,31 @@ def _remote_branch_exists(santa: Any, branch: str) -> bool:
         santa, f"git rev-parse --verify --quiet {shlex.quote(remote_ref)}", cwd=WORK, timeout_seconds=60
     )
     return res.exit_code == 0
+
+
+def _branches_holding(santa: Any, branch: str, candidates: list[str], main_branch: str) -> list[str]:
+    """The ``candidates`` (branches of attempts that are not merged) of which pushed ``branch`` holds commits.
+
+    Every attempt starts from main, so ``branch`` holds a commit of a candidate that main lacks exactly when their
+    merge base is not in main. A candidate that was never pushed has nothing to hold. When the check itself fails,
+    every candidate counts as held: Santa would rather run a task again than merge a failed attempt.
+    """
+    if not candidates:
+        return []
+    tip = shlex.quote(f"refs/remotes/origin/{branch}")
+    main = shlex.quote(f"refs/remotes/origin/{main_branch}")
+    names = " ".join(shlex.quote(name) for name in candidates)
+    command = (
+        f"for b in {names}; do "
+        'if git rev-parse --verify --quiet "refs/remotes/origin/$b" >/dev/null; then '
+        f'git merge-base --is-ancestor "$(git merge-base "refs/remotes/origin/$b" {tip})" {main} || echo "$b"; '
+        "fi; done"
+    )
+    res = exec_with_retry(santa, command, cwd=WORK, timeout_seconds=60)
+    if res.exit_code != 0:
+        return list(candidates)
+    held = set((res.stdout or "").split())
+    return [name for name in candidates if name in held]
 
 
 def _prepare_slot_for_branch(
@@ -1348,8 +1374,13 @@ def _build_task_spec(
     previous_failure: str | None = None,
     wave_by_task_id: dict[str, WaveItem] | None = None,
     completed_task_ids: set[str] | None = None,
+    discarded_branches: list[str] | None = None,
 ) -> tuple[BrainSpec, list[Path]]:
-    """Build one wave-specific brain invocation and return its temporary cleanup paths."""
+    """Build one wave-specific brain invocation and return its temporary cleanup paths.
+
+    ``discarded_branches`` are the upstream tasks' earlier attempts that are not merged: the elf is told never to
+    merge them (a READY for one may still be in the chat).
+    """
     elves_bin = bridge_command() or str(Path(sys.executable).parent / "elves")
     box = run.elves[slot]
     peer_agents = []
@@ -1394,6 +1425,12 @@ def _build_task_spec(
             "then merge their branch once their readiness @mention arrives): "
             + ", ".join(f"@{w.slot} (task {w.task.id}, branch `{w.branch}`)" for w in same_wave_deps)
             + "."
+        )
+    if discarded_branches:
+        instructions += (
+            "\n\nNever merge " + ", ".join(f"`{name}`" for name in discarded_branches) + ": those attempts of your "
+            "upstream failed and are not merged, though a READY for them may still be in the chat. Santa does not "
+            "merge a branch that holds their commits."
         )
     if attempt > 1:
         why = f" The previous attempt failed: {redact_secrets(previous_failure)[:300]}." if previous_failure else ""
@@ -2045,6 +2082,13 @@ def _execute_task_waves(
                 previous_failure=queue.failure_reasons[task_spec.id][-1] if attempt > 1 else None,
                 wave_by_task_id=wave_by_task_id,
                 completed_task_ids=completed_task_ids,
+                discarded_branches=[
+                    name
+                    for name, owner in queue.branch_owners.items()
+                    if owner in task_spec.depends_on
+                    and name != queue.completed_branches.get(owner)
+                    and not (owner in queue.running and queue.running[owner].branch == name)
+                ],
             )
             cleanup_paths.extend(cleanup)
             specs.append(spec)
@@ -2113,24 +2157,9 @@ def _execute_task_waves(
             )
             outcomes.append((item, failure_reason))
 
-        # Soft handoffs: a dependent runs beside its upstream and merges the upstream's branch once READY arrives,
-        # so when the upstream's attempt fails, a dependent that finished may hold that attempt's commits or code
-        # against them. It runs again after the upstream's retry instead of being merged (transitively: a task
-        # built on such a dependent is stale too). A wave lists tasks in topological order, so an upstream's final
-        # failure has already blocked its running dependents when the loop below reaches them.
-        failed_now = {item["task"].id for item, reason in outcomes if reason is not None}
-        stale: dict[str, str] = {}  # task id -> the same-wave upstream whose failed attempt it may hold
-        grew = True
-        while grew:
-            grew = False
-            for item, reason in outcomes:
-                task_id = item["task"].id
-                if reason is None and task_id not in stale:
-                    upstream = next((dep for dep in item["task"].depends_on if dep in failed_now or dep in stale), None)
-                    if upstream is not None:
-                        stale[task_id] = stale.get(upstream, upstream)
-                        grew = True
-
+        # A wave lists tasks in topological order, so each upstream's outcome is settled before its dependents' are:
+        # a final failure has already blocked them, and a retried or set-aside attempt is known to be discarded.
+        wave_branch = {item["task"].id: item["branch"] for item in assignments}
         for item, failure_reason in outcomes:
             task_spec = item["task"]
             slot = item["slot"]
@@ -2150,30 +2179,52 @@ def _execute_task_waves(
                     )
                 continue
 
-            if failure_reason is None and task_spec.id in stale:
-                upstream = stale[task_spec.id]
-                queue.requeue(
-                    task_spec.id,
-                    f"{upstream}'s attempt in the same wave failed, so this attempt may hold or code against its work",
-                )
-                post_chat(
-                    run.disk,
-                    run.job_id,
-                    "santa",
-                    f"@{slot} {task_spec.id} finished beside {upstream}'s failed attempt, so I am not merging it: "
-                    f"it runs again on top of {upstream}'s retry.",
-                )
-                _update_board(
-                    run.disk,
-                    run.job_id,
-                    slot,
-                    "queued",
-                    f"re-running {task_spec.id} after {upstream}'s retry",
-                    task_id=task_spec.id,
-                    title=task_spec.title,
-                    brain=brain_kind,
-                )
-                continue
+            if failure_reason is None:
+                # Soft handoffs let a task merge a teammate's branch before that attempt is known to succeed. Santa
+                # never merges a branch that holds commits of another task's attempt that is not merged (it failed,
+                # or was set aside here). One merged in this wave, after its READY, is nobody's mistake: the task
+                # runs again on top of the upstream's retry, without using up its own retry. A branch discarded in
+                # an earlier wave should never have been merged, so holding one fails this attempt.
+                discarded = [
+                    name
+                    for name, owner in queue.branch_owners.items()
+                    if owner != task_spec.id
+                    and name != queue.completed_branches.get(owner)
+                    and not (owner in queue.running and queue.running[owner].branch == name)  # not settled yet
+                ]
+                held = _branches_holding(run.santa, branch, discarded, main_branch)
+                owners = list(dict.fromkeys(queue.branch_owners[name] for name in held))
+                if held and all(wave_branch.get(queue.branch_owners[name]) == name for name in held) and (
+                    queue.reruns[task_spec.id] < MAX_FREE_RERUNS
+                ):
+                    queue.requeue(
+                        task_spec.id,
+                        f"its branch {branch} held commits of {', '.join(held)} ({', '.join(owners)} in the same "
+                        "wave, not merged), so Santa did not merge it",
+                    )
+                    post_chat(
+                        run.disk,
+                        run.job_id,
+                        "santa",
+                        f"@{slot} I am not merging {task_spec.id} yet: {branch} holds commits of {', '.join(held)}, "
+                        f"which will not be merged. It runs again on top of {', '.join(owners)}.",
+                    )
+                    _update_board(
+                        run.disk,
+                        run.job_id,
+                        slot,
+                        "queued",
+                        f"re-running {task_spec.id} after {', '.join(owners)}",
+                        task_id=task_spec.id,
+                        title=task_spec.title,
+                        brain=brain_kind,
+                    )
+                    continue
+                if held:
+                    failure_reason = (
+                        f"{branch} holds commits of {', '.join(held)}, which will not be merged "
+                        f"({', '.join(owners)}): Santa never merges those"
+                    )
 
             if failure_reason is None:
                 queue.mark_done(task_spec.id)

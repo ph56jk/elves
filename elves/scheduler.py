@@ -418,10 +418,9 @@ class TaskQueue:
     def requeue(self, task_id: str, reason: str) -> None:
         """Put a running task back in ``pending`` without charging the attempt against its retries.
 
-        Soft handoffs: a dependent that finished in the same wave as an upstream attempt that failed may hold that
-        attempt's commits (it merges the teammate's branch once READY arrives) or code against them, so it runs
-        again, on a fresh branch, after the upstream's retry. Its brain is not excluded; ``reason`` is what its next
-        attempt is told.
+        Soft handoffs: a task that merged a teammate's branch after its READY, in the same wave as that attempt
+        failed, holds commits that must not reach main, through no fault of its own. It runs again, on a fresh
+        branch, after the upstream's retry. Its brain is not excluded; ``reason`` is what its next attempt is told.
         """
         self._require_task(task_id)
         if task_id not in self.running:

@@ -3,7 +3,8 @@
  "baseline": "c3607a2",
  "rerecorded": [
   "coord/integ bb9a4b5: 2f1b3f5 (bridge writes scan for symlinks and keep file modes), d1f87b4 (grep checks that its path exists), 2f2c0e4 (_pushed_head without --short: real git rejects --short with two revisions)",
-  "integ 61801a1: f129eaf (bound exec output collection: every exec passes collect_output=False and an on_output callback)"
+  "integ 61801a1: f129eaf (bound exec output collection: every exec passes collect_output=False and an on_output callback)",
+  "coord/integ e1def4f: 4f480ee (LEAD's soft-handoff guard on e481d78 = ecdf97b: Santa checks a finished branch for commits of attempts that are not merged, one more Santa exec)"
  ],
  "result": {
   "app_url": "https://3000-<sbx:santa>.sandbox.fake-archil.dev",
@@ -113,6 +114,7 @@
   {"box": "santa", "by": "orchestrator", "cmd": "<blob:3832f8e3bdcc:289>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 150}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
   {"box": "santa", "by": "orchestrator", "cmd": "git rev-parse --verify --quiet refs/remotes/origin/elf-1/store", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<C:5bcf3d9f/40>\n"},
   {"box": "santa", "by": "orchestrator", "cmd": "git rev-parse --verify --quiet refs/remotes/origin/elf-3/ui", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<C:8f07d766/40>\n"},
+  {"box": "santa", "by": "orchestrator", "cmd": "<blob:f97c11c4e83e:249>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
   {"box": "santa", "by": "orchestrator", "cmd": "git rev-parse --verify --quiet refs/remotes/origin/elf-1/store", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<C:5bcf3d9f/40>\n"},
   {"box": "santa", "by": "orchestrator", "cmd": "git diff --name-only $(git merge-base HEAD origin/elf-1/store || echo origin/main)..origin/elf-1/store", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "package.json\nsrc/store.js\ntests/store.test.js\n"},
   {"box": "santa", "by": "orchestrator", "cmd": "git log --format='%h %s' --no-merges --author=elf-1@elves.local HEAD..origin/elf-1/store", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<C:5bcf3d9f/7> feat: wish store module\n"},
@@ -831,6 +833,9 @@
    "",
    "module.exports = { handle, sendJson };",
    ""
+  ],
+  "f97c11c4e83e": [
+   "for b in elf-2/api; do if git rev-parse --verify --quiet \"refs/remotes/origin/$b\" >/dev/null; then git merge-base --is-ancestor \"$(git merge-base \"refs/remotes/origin/$b\" refs/remotes/origin/elf-3/ui)\" refs/remotes/origin/main || echo \"$b\"; fi; done"
   ]
  }
 }

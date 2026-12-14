@@ -233,7 +233,7 @@ def test_submission_counts_of_the_property_and_fault_suites_match_the_tests() ->
 
     submission = (ROOT / "SUBMISSION.md").read_text(encoding="utf-8")
     collected = {}
-    for name, count in (("test_scheduler_properties.py", 252), ("test_e2e_faults.py", 36)):
+    for name, count in (("test_scheduler_properties.py", 252), ("test_e2e_faults.py", 37)):
         out = subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "--collect-only", "-p", "no:cacheprovider", f"tests/{name}"],
             cwd=ROOT, capture_output=True, text=True, timeout=120,
@@ -247,7 +247,7 @@ def test_submission_counts_of_the_property_and_fault_suites_match_the_tests() ->
     assert (len(cases), len(seeded) - len(cycles), len(cycles), len(cases) - len(seeded)) == (252, 160, 80, 12)
     assert "runs `252` scheduler property cases. `160` are seeded simulations of random DAGs and flat plans" in submission
     assert "`80` random graphs must report exactly the tasks on a dependency cycle; `12` are targeted cases." in submission
-    assert "seeded random DAGs (`60` seeds)" not in submission and "`36` end-to-end failure injections" in submission
+    assert "seeded random DAGs (`60` seeds)" not in submission and "`37` end-to-end failure injections" in submission
     points = re.findall(r"test_ctrl_c_cancels_and_cleans_up_everything\[([a-z-]+)\]", collected["test_e2e_faults.py"])
     # The QA points stop the showtime lap (test_e2e_faults.LAPS): the pipeline and the dashboard have 6 phases.
     phases = {{"qa": "showtime"}.get(point.split("-", 1)[0], point.split("-", 1)[0]) for point in points}

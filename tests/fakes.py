@@ -172,6 +172,11 @@ class ScriptedSandbox(FakeSandbox):
     def exec(self, command, **kwargs):
         self.commands.append(command)
         st = self.state
+        if "holds" in st and 'git merge-base --is-ancestor "$(git merge-base' in command:
+            # orchestrator._branches_holding: st["holds"](branch, candidate) says if branch holds candidate's commits
+            names = re.search(r"for b in (.*?); do", command).group(1).split()
+            tip = re.search(r'"refs/remotes/origin/\$b" refs/remotes/origin/([^\s)]+)\)', command).group(1)
+            return FakeResult(stdout="".join(f"{name}\n" for name in names if st["holds"](tip, name)))
         if "git merge --no-ff" in command and "origin/elf-2" in command and st.get("conflict") and not st.get("healed"):
             return FakeResult(exit_code=1, stdout="CONFLICT (content): Merge conflict in server.js")
         if "--diff-filter=U" in command:
@@ -3124,7 +3129,9 @@ class WishListScenario:
 
     ``faults`` maps ``(agent, invocation)`` to a fault: ``"crash"``, ``"rate_limit"``, ``"stall"``, ``"zero_tools"``,
     ``"ctrl_c"`` (the brain presses Ctrl+C: ``_thread.interrupt_main()``), ``"ctrl_c_on_start"`` (Ctrl+C just as
-    ``Popen`` returns) or ``"fail"`` (a repair that gives up, saying ``fail_text``).
+    ``Popen`` returns), ``"fail"`` (a repair that gives up, saying ``fail_text``) or ``"fail_after_handoff"`` (an
+    elf that pushes, posts its READY handoff and then dies, after its same-wave dependents may have merged that
+    attempt).
     Agents are ``planner``, ``elf-N``, ``santa`` (repair brains, in order) and ``qa-elf``.
     """
 
@@ -3219,6 +3226,8 @@ class WishListScenario:
         if fault == "fail":
             s.ok("board_update", status="working", summary="looking at the problem")
             return s.finish(self.fail_text, is_error=True)
+        if fault == "fail_after_handoff":
+            return self.elf(s, die_after_handoff=True)
         return body(s)
 
     # -------------------------------------------------------------------------------------------------- elves
@@ -3238,7 +3247,7 @@ class WishListScenario:
             return
         s.ok("write_file", path="README.md", content=readme.rstrip("\n") + "\n\n" + section)
 
-    def elf(self, s: BrainSession) -> int:
+    def elf(self, s: BrainSession, *, die_after_handoff: bool = False) -> int:
         task = self._task_for(s)
         m = re.search(r"branch `([^`]+)`", s.prompt)
         if not m:
@@ -3266,16 +3275,20 @@ class WishListScenario:
                 # Running in parallel in Wave 1: wait briefly for upstream handoff and merge its branch.
                 up_match = re.search(r"\(in this wave, branch ([^)]+)\)", s.prompt)
                 up_branch = up_match.group(1) if up_match else "elf-1/store"
-                seen = ""
-                for _ in range(2):
+                seen, merged, waits = "", False, 2
+                while waits > 0 and not merged:
+                    waits -= 1
                     chunk = s.ok("chat_read", wait_seconds=self.chat_wait_seconds, mentions_only=True)
                     if chunk:
                         self.handoffs_seen.setdefault(s.agent, []).append(chunk)
                         seen += "\n" + chunk
                     if "src/store.js is pushed" in seen:
-                        break
-                if "src/store.js is pushed" in seen:
-                    s.bash(f"git fetch -q origin {up_branch} && git merge -q --no-edit origin/{up_branch}")
+                        code, _ = s.bash(f"git fetch -q origin {up_branch} && git merge -q --no-edit origin/{up_branch}",
+                                         expect=None)
+                        merged = code == 0
+                        if not merged:  # a READY of an earlier, failed attempt: wait for the one for up_branch
+                            seen, waits = "", 2
+                if merged:
                     if "addWish" not in s.read("src/store.js"):
                         raise ScriptError("the upstream store module is not merged into this checkout")
                 else:
@@ -3307,6 +3320,8 @@ class WishListScenario:
         if task["id"] == "ui":
             answer = s.ok("chat_read", wait_seconds=self.chat_wait_seconds, mentions_only=True)
             self.answers.append(answer)
+        if die_after_handoff:
+            return s.finish("API Error: 500 Internal server error", is_error=True)
         s.ok("chat_say", attach_commit=True,
              message=f"@santa {task['id']} is pushed on {branch}; npm test passes.")
         s.ok("board_update", status="done", summary=f"{task['id']} committed and pushed")

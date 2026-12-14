@@ -46,13 +46,33 @@ def test_an_elf_that_crashes_twice_fails_the_job_cleanly(monkeypatch):
     assert "Job " in h.console_text() and "failed" in h.console_text()
 
 
+def test_dependents_that_merged_a_failed_handoff_run_again_so_the_failed_attempt_never_reaches_main(monkeypatch):
+    """elf-1 pushes the store, posts READY and dies; elf-2 and elf-3 have merged that attempt by then (soft handoff).
+
+    Merging them would bring the failed attempt's commit into main (the depth judge's cycle-6 replay): they run again
+    on fresh branches on top of store's retry instead."""
+    h = E2EHarness(monkeypatch, faults={("elf-1", 1): "fail_after_handoff"})
+    h.run()
+    summary = h.assert_clean_exit("done")
+    repo = h.world.job_repo(h.job_id)
+    failed = repo.refs["elf-1/store"]
+    assert h.world.is_ancestor(failed, repo.refs["elf-2/api"]) and h.world.is_ancestor(failed, repo.refs["elf-3/ui"])
+    assert summary["merged_branches"] == ["elf-1/store-r2", "elf-2/api-r2", "elf-3/ui-r2"]
+    assert not h.world.is_ancestor(failed, repo.refs["main"])
+    assert _chat_has(h, "santa", "@elf-2 I am not merging api yet: elf-2/api holds commits of elf-1/store")
+    assert _chat_has(h, "santa", "@elf-3 I am not merging ui yet: elf-3/ui holds commits of elf-1/store")
+    assert summary["qa_rounds"][-1]["passed"] is True
+
+
 def test_a_rate_limited_elf_is_retried(monkeypatch):
     h = E2EHarness(monkeypatch, faults={("elf-1", 1): "rate_limit"})
     h.run()
     summary = h.assert_clean_exit("done")
     elf1 = summary["elf_results"]["elf-1"]
     assert elf1["rate_limited"] is True and "rate limit" in elf1["rate_limit_reason"] and elf1["attempts"] == 2
-    assert summary["merged_branches"][0] == "elf-1/store-r2"
+    # elf-1 never pushed its first attempt, so its dependents hold nothing of it: merged as they are, not re-run.
+    assert summary["merged_branches"] == ["elf-1/store-r2", "elf-2/api", "elf-3/ui"]
+    assert len(h.elf_sessions("elf-2")) == 1 and len(h.elf_sessions("elf-3")) == 1
 
 
 def test_a_stalled_elf_is_stopped_and_retried(monkeypatch):
