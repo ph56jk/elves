@@ -8,12 +8,44 @@ C1 control character except newline and tab is removed; wrapping the result in `
 
 from __future__ import annotations
 
+import os
 import re
+import sys
 from typing import Any
 
 from rich.text import Text
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+# Set by terminals that draw any character through font fallback: Windows Terminal, VS Code (and other
+# TERM_PROGRAM terminals), ConEmu/Cmder.
+MODERN_TERMINAL_MARKERS = ("WT_SESSION", "TERM_PROGRAM", "ConEmuANSI")
+
+
+def _is_console_handle(stream: Any) -> bool:
+    """True when ``stream`` writes to a Windows console screen buffer (not a pipe, a file or a buffer)."""
+    try:
+        fileno = stream.fileno()
+        import ctypes
+        import msvcrt
+
+        mode = ctypes.c_uint32()
+        return bool(ctypes.windll.kernel32.GetConsoleMode(msvcrt.get_osfhandle(fileno), ctypes.byref(mode)))
+    except Exception:  # no fileno (StringIO), not Windows (no msvcrt), a closed or invalid handle
+        return False
+
+
+def classic_windows_console(console: Any) -> bool:
+    """True when ``console`` (a Rich Console) draws in a classic Windows console window (conhost).
+
+    That is what PowerShell and cmd open on Windows 10: Consolas from the Start menu, Lucida Console from Win+R, and
+    no font fallback, so characters such as ✓ (U+2713) show as boxes. Windows Terminal, VS Code and ConEmu say who they
+    are in the environment and keep the Unicode marks, and so does anything that is not a real console: a pipe, a file
+    or a test buffer.
+    """
+    if sys.platform != "win32" or any(os.environ.get(name) for name in MODERN_TERMINAL_MARKERS):
+        return False
+    return _is_console_handle(getattr(console, "file", None))
 
 
 def terminal_safe(value: Any) -> str:

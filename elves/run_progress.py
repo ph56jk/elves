@@ -18,7 +18,7 @@ from typing import Any
 from rich.console import Console
 from rich.text import Text
 
-from .term import safe_text
+from .term import classic_windows_console, safe_text
 from .watch_format import ACTIVE_STYLE, MUTED_STYLE, WARN_STYLE, format_elapsed
 
 PHASE_NAMES = ("INIT", "PLAN", "SPAWN", "WORK", "INTEGRATE", "SHOWTIME & QA")
@@ -84,7 +84,8 @@ def heartbeat(console: Console, label: str, *, interval: float | None = None) ->
     interval = HEARTBEAT_SECONDS if interval is None else interval
     started = time.monotonic()
     if console.is_terminal and not console.is_dumb_terminal:
-        spinner = "dots" if can_draw(console, "⠋") else "line"
+        # Braille dots are missing from a classic Windows console window's fonts too: they would spin as boxes.
+        spinner = "dots" if can_draw(console, "⠋") and not classic_windows_console(console) else "line"
         with console.status(_Elapsed(label, started), spinner=spinner, spinner_style=ACTIVE_STYLE):
             yield
         return

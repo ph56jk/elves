@@ -66,7 +66,8 @@ ACTIVE_STATUSES = frozenset({"starting", "running", "planning", "spawning", "wor
 
 @dataclass(frozen=True)
 class Glyphs:
-    """Status marks; ``ASCII_GLYPHS`` is used when the terminal encoding cannot draw the Unicode ones."""
+    """Status marks; ``ASCII_GLYPHS`` is used when the terminal encoding cannot draw the Unicode ones, and
+    ``WINDOWS_CONSOLE_GLYPHS`` in a classic Windows console window, whose fonts lack some of them."""
 
     done: str
     active: str
@@ -94,6 +95,12 @@ class Glyphs:
 
 UNICODE_GLYPHS = Glyphs(done="✓", active="●", waiting="○", failed="✗", blocked="■", other="·", arrow="›", ellipsis="…")
 ASCII_GLYPHS = Glyphs(done="+", active="*", waiting=".", failed="x", blocked="!", other="-", arrow=">", ellipsis="...")
+# A classic Windows console window (see term.classic_windows_console) draws with Consolas or Lucida Console and has no
+# font fallback: neither font has ✓ (U+2713) or ✗ (U+2717), Lucida Console has no ● (U+25CF), so those came out as
+# boxes. Every mark here is a Windows-1252 or code page 437 character, which both fonts draw.
+WINDOWS_CONSOLE_GLYPHS = Glyphs(
+    done="√", active="•", waiting="○", failed="×", blocked="■", other="·", arrow="›", ellipsis="…"
+)
 
 
 def status_style(status: str | None) -> str:

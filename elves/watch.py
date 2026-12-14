@@ -29,7 +29,7 @@ from .brains import ADAPTERS
 from .cost import describe_cost, estimate_cost
 from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent, WorkshopPlan
 from .report_visuals import safe_time_hms
-from .term import terminal_safe, terminal_safe_data
+from .term import classic_windows_console, terminal_safe, terminal_safe_data
 from .watch_format import (
     ACTIVE_STATUSES,
     ASCII_GLYPHS,
@@ -40,6 +40,7 @@ from .watch_format import (
     PHASES,
     UNICODE_GLYPHS,
     WARN_STYLE,
+    WINDOWS_CONSOLE_GLYPHS,
     Glyphs,
     QAStatus,
     agent_color,
@@ -692,7 +693,10 @@ class WatchView:
     # -- layout -------------------------------------------------------------------------------------------------
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        glyphs = ASCII_GLYPHS if options.ascii_only else UNICODE_GLYPHS
+        if options.ascii_only:
+            glyphs = ASCII_GLYPHS
+        else:  # a classic Windows console window's fonts have no ✓, ✗ or ●
+            glyphs = WINDOWS_CONSOLE_GLYPHS if classic_windows_console(console) else UNICODE_GLYPHS
         wide = options.max_width >= WIDE_MIN_WIDTH
         header = self._header(glyphs, options.max_width)
         replay_banner = self.snapshot.get("replay_banner")
