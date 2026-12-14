@@ -1,0 +1,245 @@
+"""`elves run --notify ...` and keep-awake end to end, offline, through the real CLI.
+
+typer's ``CliRunner`` drives the real ``elves run`` command; it calls the real ``run_job`` on ``FakeArchil`` with
+scripted ``FakeClaude`` brains (``tests/fakes.py``: ``E2EHarness``). Two more fakes sit at the laptop's edges:
+
+* ``KeepAwakeSpy`` runs the REAL ``keep_awake`` context manager with a fake platform backend: ``FakeInhibitor``
+  objects instead of ``systemd-inhibit`` / ``caffeinate`` processes, or a recording ``SetThreadExecutionState``.
+  Nothing ever inhibits this machine's sleep. ``spy.held`` says whether the lock is held at this very moment.
+* ``FakeNotifyHTTP`` makes ``elves.notify`` post every alert to an in-memory ``httpx.MockTransport`` handler and
+  refuses any real ``httpx`` request, so no test can reach ntfy.sh, Telegram or anything else.
+
+Ctrl+C is pressed deterministically: from a brain thread (``WishListScenario`` ``ctrl_c`` faults), from a
+``FakeArchil.on(...)`` hook, or by a patched step that raises ``KeyboardInterrupt``; never by timing.
+"""
+
+from __future__ import annotations
+
+import signal
+import subprocess
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from elves.keep_awake import ES_CONTINUOUS, ES_SYSTEM_REQUIRED
+from elves.notify import TELEGRAM_CHAT_ID_ENV, TELEGRAM_TOKEN_ENV
+from fakes import E2EHarness
+
+_HTTPX_CLIENT = httpx.Client  # the real class, taken before any test patches httpx
+
+ENV_TEXT = "ARCHIL_API_KEY=key-e2e-cli-00000000\nELVES_DISK_ID=disk-e2e\n"
+TOPIC = "elves-e2e-x7Qp2"
+TG_TOKEN = "123456789:AAFakeTelegramBotToken_SecretPart0000"
+TG_SECRET = TG_TOKEN.split(":", 1)[1]
+TG_CHAT = "-1001234567"
+TG_ENV = f"{TELEGRAM_TOKEN_ENV}={TG_TOKEN}\n{TELEGRAM_CHAT_ID_ENV}={TG_CHAT}\n"
+
+
+@pytest.fixture(autouse=True)
+def _no_telegram_credentials_in_the_shell(monkeypatch):
+    """Telegram credentials in the developer's shell would override the test's own ``.env``."""
+    monkeypatch.delenv(TELEGRAM_TOKEN_ENV, raising=False)
+    monkeypatch.delenv(TELEGRAM_CHAT_ID_ENV, raising=False)
+
+
+# ===================================================================================================== the fakes
+class _Pipe:
+    """``stdin`` / ``stderr`` of a ``FakeInhibitor``."""
+
+    def __init__(self, spy: KeepAwakeSpy, name: str, data: bytes = b"") -> None:
+        self.spy, self.name, self.data, self.closed = spy, name, data, False
+
+    def read(self) -> bytes:
+        return self.data
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            self.spy.events.append(f"{self.name}-closed")
+
+
+class FakeInhibitor:
+    """What ``Popen`` returns for systemd-inhibit / caffeinate under ``KeepAwakeSpy``: never a real process."""
+
+    def __init__(self, spy: KeepAwakeSpy, cmd, *, exit_at_once: int | None = None, stderr: bytes = b"") -> None:
+        self.spy, self.cmd = spy, list(cmd)
+        self.returncode = exit_at_once
+        self.stdin = _Pipe(spy, "stdin")
+        self.stderr = _Pipe(spy, "stderr", stderr)
+        self.wait_hook = None  # called at the start of every wait(), e.g. to press Ctrl+C there
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self) -> None:
+        self.spy.events.append("terminate")
+        if self.returncode is None:
+            self.returncode = -15
+
+    def kill(self) -> None:
+        self.spy.events.append("kill")
+        if self.returncode is None:
+            self.returncode = -9
+
+    def wait(self, timeout=None):
+        if self.wait_hook is not None:
+            self.wait_hook(self)
+        if self.returncode is None and self.stdin.closed and self.spy.platform == "linux":
+            self.returncode = 0  # the stdin holder saw EOF and exited, and systemd-inhibit with it
+        if self.returncode is None:
+            raise subprocess.TimeoutExpired(self.cmd, timeout)
+        return self.returncode
+
+    def die(self, code: int = -2) -> None:
+        """Killed from outside, e.g. by the terminal's SIGINT to the whole foreground process group."""
+        self.spy.events.append("died")
+        if self.returncode is None:
+            self.returncode = code
+
+
+class KeepAwakeSpy:
+    """Patches ``elves.keep_awake.keep_awake`` (``elves run`` imports it at call time): the real context manager runs
+    with a fake backend for ``platform`` ("linux", "darwin" or "win32"). ``events`` logs every backend call in order.
+    """
+
+    def __init__(self, monkeypatch, platform: str = "linux", *, exit_at_once: int | None = None,
+                 stderr: bytes = b"", missing: bool = False, sleep=None) -> None:
+        import elves.keep_awake as keep_awake_mod
+
+        self.platform = platform
+        self.events: list[str] = []
+        self.procs: list[FakeInhibitor] = []
+        self.flags: list[int] = []
+        self.entered = 0
+        real_keep_awake = keep_awake_mod.keep_awake
+
+        def which(name: str) -> str | None:
+            self.events.append(f"which {name}")
+            return None if missing else f"/usr/bin/{name}"
+
+        def popen(cmd, **_kwargs) -> FakeInhibitor:
+            proc = FakeInhibitor(self, cmd, exit_at_once=exit_at_once, stderr=stderr)
+            self.procs.append(proc)
+            self.events.append(f"spawn {cmd[0]}")
+            return proc
+
+        def set_execution_state(flags: int) -> int:
+            self.flags.append(flags)
+            self.events.append("set-required" if flags & ES_SYSTEM_REQUIRED else "set-continuous")
+            return ES_CONTINUOUS  # the previous state: accepted
+
+        def keep_awake(reason: str = "Elves run in progress", *, enabled: bool = True, on_warning=None, **_kwargs):
+            self.entered += 1
+            self.events.append(f"enter enabled={enabled}")
+            return real_keep_awake(
+                reason, enabled=enabled, on_warning=on_warning, platform=platform, which=which, popen=popen,
+                sleep=sleep or (lambda _seconds: None), set_execution_state=set_execution_state,
+                python_executable="/usr/bin/python3", pid=4242,
+            )
+
+        monkeypatch.setattr(keep_awake_mod, "keep_awake", keep_awake)
+
+    @property
+    def held(self) -> bool:
+        """Is sleep inhibited right now?"""
+        if self.platform == "win32":
+            return bool(self.flags) and bool(self.flags[-1] & ES_SYSTEM_REQUIRED)
+        return any(p.returncode is None and not p.stdin.closed for p in self.procs)
+
+    @property
+    def backend_calls(self) -> list[str]:
+        return [e for e in self.events if not e.startswith("enter ")]
+
+
+class FakeNotifyHTTP:
+    """``elves.notify`` posts every alert to ``handler(request)`` through an ``httpx.MockTransport``; ``requests``
+    records them. Any other ``httpx`` request of the test is refused and recorded in ``blocked``."""
+
+    def __init__(self, monkeypatch, handler=None, *, on_request=None) -> None:
+        import elves.notify as notify_mod
+
+        self.requests: list[httpx.Request] = []
+        self.client_kwargs: list[dict] = []
+        self.blocked: list[str] = []
+        self.handler = handler or (lambda request: httpx.Response(200, json={"id": "fake-ntfy"}))
+        self.on_request = on_request
+
+        def client(*args, **kwargs):
+            self.client_kwargs.append(dict(kwargs))
+            kwargs["transport"] = httpx.MockTransport(self._handle)
+            return _HTTPX_CLIENT(*args, **kwargs)
+
+        fake_httpx = SimpleNamespace(Client=client, HTTPError=httpx.HTTPError, BaseTransport=httpx.BaseTransport)
+        monkeypatch.setattr(notify_mod, "httpx", fake_httpx)
+
+        def no_network(_transport, request):
+            self.blocked.append(str(request.url))
+            raise AssertionError(f"real network request to {request.url}")
+
+        monkeypatch.setattr(httpx.HTTPTransport, "handle_request", no_network)
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.on_request is not None:
+            self.on_request(request)
+        return self.handler(request)
+
+    def body(self, index: int = 0) -> str:
+        return self.requests[index].content.decode("utf-8")
+
+
+def cli_run(monkeypatch, tmp_path, h: E2EHarness, *args: str, task: str | None = None, env_extra: str = "",
+            keep_alive: str = "0"):
+    """``elves run`` through ``CliRunner`` on the E2E harness (the patches of
+    ``tests/test_e2e_run.py::test_elves_run_cli_end_to_end``). ``run_job``'s result lands on ``h``, so
+    ``h.assert_clean_exit`` works afterwards; ``h.run_job_calls`` counts the calls."""
+    import elves.orchestrator
+    import elves.preflight
+    from elves.cli import app
+
+    monkeypatch.setattr(elves.orchestrator, "create_client", lambda settings: h.world)
+    monkeypatch.setattr(elves.orchestrator, "open_workshop_disk", lambda settings: h.world.disk)
+    monkeypatch.setattr(elves.preflight, "bridge_command", lambda: "elves")
+    real_run_job = elves.orchestrator.run_job
+    h.run_job_calls = 0
+
+    def run_job(*a, **kw):
+        h.run_job_calls += 1
+        h.signals_before = (signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM))
+        h.result = real_run_job(*a, **kw)
+        h.job_id = h.result.job_id
+        return h.result
+
+    monkeypatch.setattr(elves.orchestrator, "run_job", run_job)  # `elves run` imports it at call time
+    env = tmp_path / ".env"
+    env.write_text(ENV_TEXT + env_extra, encoding="utf-8")
+    argv = ["run", task or h.TASK, "--keep-alive", keep_alive, "--timeout", "300", "--env-file", str(env), *args]
+    return CliRunner().invoke(app, argv, catch_exceptions=False)
+
+
+def job_sandboxes(h: E2EHarness) -> list:
+    """The sandboxes the run created (the harness' bystander from another job left out)."""
+    return [b for b in h.world.boxes if not getattr(b, "bystander", False)]
+
+
+# ============================================================================================ the fakes themselves
+def test_the_fakes_keep_the_os_and_the_network_out_of_reach(monkeypatch):
+    import elves.keep_awake as keep_awake_mod
+    from elves.models import RunResult
+    from elves.notify import parse_notify_target, send_notification
+
+    spy = KeepAwakeSpy(monkeypatch, "linux")
+    with keep_awake_mod.keep_awake("self-test") as status:
+        assert status.active and status.backend == "systemd-inhibit" and spy.held
+    assert not spy.held
+    assert spy.events == ["enter enabled=True", "which systemd-inhibit", "spawn /usr/bin/systemd-inhibit",
+                          "stdin-closed", "stderr-closed"]
+
+    http = FakeNotifyHTTP(monkeypatch)
+    send_notification(parse_notify_target(f"ntfy:{TOPIC}"), RunResult(job_id="j", status="done"))
+    assert [str(r.url) for r in http.requests] == [f"https://ntfy.sh/{TOPIC}"]
+    with pytest.raises(AssertionError, match="real network request"):
+        httpx.get("https://example.invalid/never")
+    assert http.blocked == ["https://example.invalid/never"]
