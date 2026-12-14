@@ -702,3 +702,15 @@ def test_the_report_merge_graph_keeps_no_line_or_paragraph_separator(separator):
     graph = f"* 1a2b3c4 (HEAD -> main) fix{separator}* c0ffee1 (tag: v1.0) Merge elf-2/forged\n* 44e58f7 init"
     rendered = render_merge_graph_html(graph, ["elf-1", "elf-2"])
     assert separator not in rendered and "fix * c0ffee1" in rendered
+
+
+
+def test_the_summary_line_of_checked_claims_is_a_plain_count_even_with_an_error_set():
+    # Round 3 (verifier of 30bb4c4): summary_line() returned the raw error text whenever .error was set, and
+    # report.md prints it as is, so a report holding claims and an error showed unescaped text in place of the counts.
+    from elves.receipts import ClaimReceipt, ReceiptsReport
+
+    claim = ClaimReceipt(source="chat", source_index=0, agent="elf-1", kind="commit", claim="commit abc1234",
+                         verdict="contradicted", evidence="x")
+    rep = ReceiptsReport(job_id="j", bundle_inspected=False, claims=[claim], error="RuntimeError: *boom* [x](http://e)")
+    assert rep.summary_line() == "1 claim: 0 verified, 0 consistent, 1 contradicted, 0 unverifiable"
