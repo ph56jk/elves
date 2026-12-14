@@ -20,6 +20,7 @@ from .report import (
     issue_summary_rows,
     job_cost,
     normalize_qa_rounds,
+    planned_ownership,
     planning_summary,
     public_text,
     repo_summary_rows,
@@ -229,7 +230,7 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
         lines.append("")
 
     lines.extend(["## Board", ""])
-    owns = {t.agent: ", ".join(t.owns) for t in plan.tasks} if plan else {}
+    owns = planned_ownership(plan)
     if data.board:
         lines.extend(
             _table(

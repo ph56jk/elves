@@ -665,6 +665,22 @@ def _sandbox_rows(data: ReportData, now_ms: int | None, badge: Any) -> list[str]
     return rows
 
 
+def planned_ownership(plan: WorkshopPlan | None) -> dict[str, str]:
+    """Every file an agent owns across all of its planned tasks, in plan order and without duplicates."""
+    if plan is None:
+        return {}
+    owned_by_agent: dict[str, list[str]] = {}
+    seen_by_agent: dict[str, set[str]] = {}
+    for task in plan.tasks:
+        owned = owned_by_agent.setdefault(task.agent, [])
+        seen = seen_by_agent.setdefault(task.agent, set())
+        for path in task.owns:
+            if path not in seen:
+                seen.add(path)
+                owned.append(path)
+    return {agent: ", ".join(paths) for agent, paths in owned_by_agent.items() if paths}
+
+
 def _review_revision_state(review: dict[str, Any]) -> tuple[str, str]:
     """The concise revision outcome and the recorded reason/caveat, when summary.json has one."""
     label = "yes" if review.get("revised") else "cancelled" if review.get("revision_cancelled") else "no"
@@ -876,7 +892,7 @@ def render_report_html(
 
     sandbox_by_agent = {u.agent: u for u in meta.sandboxes} if meta and meta.sandboxes else {}
     out.append("<h2>Board</h2><table><tr><th>Agent</th><th>Sandbox</th><th>Status</th><th>Summary</th><th>Owns</th></tr>")
-    owns = {t.agent: ", ".join(t.owns) for t in plan.tasks} if plan else {}
+    owns = planned_ownership(plan)
     for b in data.board:
         usage = sandbox_by_agent.get(b.agent)
         borrowed_santa = False
