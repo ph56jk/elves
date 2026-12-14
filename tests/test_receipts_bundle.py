@@ -2,9 +2,45 @@
 
 from __future__ import annotations
 
+import subprocess
+from pathlib import Path
+
 from elves.models import ChatMessage
-from elves.receipts import BundleFacts, verify_job_receipts
+from elves.pull import bundle_key
+from elves.receipts import BundleFacts, inspect_bundle_facts, verify_job_receipts
 from elves.report import ReportData
+from tests.fakes import MemDisk
+
+JOB = "20261214-receipts-bundle"
+IDENT = ["-c", "user.name=santa", "-c", "user.email=santa@elves.local"]
+
+
+def _git(repo: Path, *args: str, data: bytes | None = None) -> str:
+    res = subprocess.run(["git", "-C", str(repo), *IDENT, *args], input=data, capture_output=True, check=True)
+    return res.stdout.decode("utf-8").strip()
+
+
+def _bare_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "santa.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(repo)], check=True)
+    return repo
+
+
+def _file_tree(repo: Path, name: str = "README.md") -> str:
+    blob = _git(repo, "hash-object", "-w", "--stdin", data=b"hello\n")
+    return _git(repo, "mktree", data=f"100644 blob {blob}\t{name}\n".encode())
+
+
+def _commit(repo: Path, tree: str, message: str, *parents: str) -> str:
+    return _git(repo, "commit-tree", tree, *(arg for parent in parents for arg in ("-p", parent)), "-m", message)
+
+
+def _disk_with_bundle(tmp_path: Path, repo: Path) -> MemDisk:
+    bundle = tmp_path / "repo.bundle"
+    _git(repo, "bundle", "create", str(bundle), "--all")
+    disk = MemDisk()
+    disk.put_object(bundle_key(JOB), bundle.read_bytes(), "application/octet-stream")
+    return disk
 
 
 def _commit_verdicts(data: ReportData, facts: BundleFacts | None = None) -> dict[str, tuple[str, str]]:
@@ -62,3 +98,24 @@ def test_a_claim_longer_than_a_recorded_abbreviated_sha_is_not_verified():
     # The bundle records full SHAs, so a longer claim that starts one of them is proven.
     facts = BundleFacts(available=True, commit_shas=frozenset({"c0ffee1234" + "a" * 30}))
     assert _commit_verdicts(data, facts)["commit c0ffee1234"][0] == "verified"
+
+
+def test_commits_reachable_only_from_remote_tracking_refs_are_bundle_truth(tmp_path):
+    # Santa's bundle holds refs/heads/main plus refs/remotes/origin/elf-N/* for the branches it fetched; the commits
+    # of a branch that was never merged are reachable from its remote-tracking ref only.
+    repo = _bare_repo(tmp_path)
+    tree = _file_tree(repo)
+    base = _commit(repo, tree, "init")
+    first = _commit(repo, tree, "store: first", base)
+    tip = _commit(repo, tree, "store: second", first)
+    _git(repo, "update-ref", "refs/heads/main", base)
+    _git(repo, "update-ref", "refs/remotes/origin/elf-2/store", tip)
+
+    facts = inspect_bundle_facts(_disk_with_bundle(tmp_path, repo), JOB)
+    assert facts.available
+    assert {base, first, tip} <= facts.commit_shas
+    assert {"main", "elf-2/store"} <= facts.branches
+    assert facts.head_files == {"README.md"}  # HEAD (main) of the bare mirror is still listed
+
+    data = ReportData(job_id=JOB, chat=_chat(f"pushed at {first[:12]}"))
+    assert _commit_verdicts(data, facts)[f"commit {first[:12]}"] == ("verified", f"commit {first[:7]} present in git bundle")

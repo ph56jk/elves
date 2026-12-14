@@ -340,11 +340,13 @@ def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
                     if norm:
                         branches.add(norm)
 
+            # --mirror (bare) keeps every ref of the bundle: a plain clone fetches refs/heads/* only, and Santa's
+            # bundle reaches the elves' unmerged commits through refs/remotes/origin/* alone.
             repo = work / "repo"
             git.must(
                 None,
                 "clone",
-                "--no-checkout",
+                "--mirror",
                 "--template=",
                 "--no-hardlinks",
                 str(bundle_path),
