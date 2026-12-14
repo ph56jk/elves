@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import os
 import shutil
 import sys
 import time
@@ -23,6 +24,7 @@ for p in (str(REPO_ROOT), str(HERE)):
         sys.path.insert(0, p)
 
 from make_video import (  # noqa: E402
+    _cached_clip_ok,
     _run,
     build_1080p_downscale_command,
     build_master_mux_command,
@@ -52,10 +54,14 @@ def render_scenes(out_dir: Path, *, portrait: bool, scale: int, workers: int, ta
 
     def one(spec) -> Path:
         out = out_dir / f"{tag}_{spec.index:02d}_{spec.slug}.mp4"
+        if _cached_clip_ok(out, spec.render_duration_s):
+            print(f"[{tag}] scene {spec.index} {spec.slug}: cached", flush=True)
+            return out
+        partial = out_dir / f".{out.name}.part.mp4"
         t0 = time.monotonic()
         render_html_sequence_to_mp4(
             build_scene_html(spec.index, portrait=portrait),
-            out,
+            partial,
             duration_s=spec.render_duration_s,
             fps=FPS,
             logical_w=lw,
@@ -65,6 +71,7 @@ def render_scenes(out_dir: Path, *, portrait: bool, scale: int, workers: int, ta
             preset="veryfast",
             threads=3,
         )
+        os.replace(partial, out)
         print(f"[{tag}] scene {spec.index} {spec.slug}: {time.monotonic() - t0:.0f}s", flush=True)
         return out
 
