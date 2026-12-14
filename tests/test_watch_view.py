@@ -17,7 +17,7 @@ from rich.console import Console
 
 from elves.models import BoardEntry, ChatMessage, JobMetadata, LogEvent, TaskSpec
 from elves.qa import QAFinding, QAReport, format_qa_chat_message
-from elves.watch import WatchReader, render_watch_view
+from elves.watch import WatchReader, _contained_line, render_watch_view
 from elves.watch_format import (
     ACTIVE_STYLE,
     AGENT_COLORS,
@@ -349,3 +349,17 @@ def test_board_entries_without_logs_and_log_only_agents_both_get_rows():
     }
     text = frame(snap, 80)
     assert "elf-1" in text and "qa-elf" in text and "$ curl -s /" in text
+
+
+def test_a_run_recorded_before_codex_isolation_explains_contained_mode_instead_of_warning():
+    """Runs #8 and #10 ran codex contained (before 558ff5c). This version isolates codex, so their replay says what
+    contained meant, muted; a brain that is still contained today (devin) keeps the orange warning."""
+    old = _contained_line(["codex"])
+    assert old.plain == (
+        "Contained mode: codex (before codex isolation: no shell, read-only sandbox, empty folder checked after each run)"
+    )
+    assert str(old.style) == "dim" and len(old.plain) <= 120
+    current = _contained_line(["devin"])
+    assert current.plain == "Contained mode: devin (host files checked after each run)"
+    assert str(current.style) == "color(166)"
+    assert "isolation" not in _contained_line(["codex", "devin"]).plain  # one brain still contained: the warning

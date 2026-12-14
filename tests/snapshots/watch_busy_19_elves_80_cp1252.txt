@@ -6,7 +6,8 @@ Tasks:  wave 2 · 10/24 done · 7 running · 5 waiting · 1 failed · 1 blocked
 DAG:    ++++++++++ > *******.x. > ..!.   3 levels
 Cost:   ~$0.730 estimate · 20 sandboxes · 230.6 sandbox-min (19 still running)
 Live:   https://8080-01a2600f.archil.app/live.html
-Contained mode: codex (host files checked after each run)
+Contained mode: codex (before codex isolation: no shell, read-only sandbox,
+empty folder checked after each run)
 
 Agent           | Sandbox       | Status    | Now                          | Ago
 ----------------+---------------+-----------+------------------------------+----

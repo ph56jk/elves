@@ -8,7 +8,8 @@ QA:     ✗ round 1 failed: 2 findings for @elf-2, @elf-3 (6 checks)
 Cost:   ~$0.149 estimate · 4 sandboxes · 47.1 sandbox-min (4 still running)
 App:    https://3000-01a2600f.archil.app
 Live:   https://8080-01a2600f.archil.app/live.html
-Contained mode: codex (host files checked after each run)
+Contained mode: codex (before codex isolation: no shell, read-only sandbox,
+empty folder checked after each run)
 
 Agent            Sandbox         Status   Now                                Ago
 ────────────────────────────────────────────────────────────────────────────────

@@ -25,6 +25,7 @@ from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
 
+from .brains import ADAPTERS
 from .cost import describe_cost, estimate_cost
 from .models import BoardEntry, ChatMessage, JobMetadata, LogEvent, WorkshopPlan
 from .report_visuals import safe_time_hms
@@ -289,6 +290,23 @@ class _Row:
         self.status = entry.status if entry else "-"
 
 
+def _contained_line(kinds: list[str]) -> Text:
+    """The header line for brains a run used in contained mode (no MCP-only isolation).
+
+    A run recorded before this version isolated those brains (codex in Runs #8 and #10, before 558ff5c) gets a
+    muted line saying what contained meant; a brain that is still contained today stays a warning.
+    """
+    adapters = [ADAPTERS.get(str(kind).strip().lower()) for kind in kinds]
+    if adapters and all(a is not None and a.isolation == "isolated" for a in adapters):
+        names = " and ".join(dict.fromkeys(a.name for a in adapters if a is not None))
+        return Text(
+            f"Contained mode: {', '.join(kinds)} (before {names} isolation: no shell, read-only sandbox, empty folder "
+            "checked after each run)",
+            style=MUTED_STYLE,
+        )
+    return Text(f"Contained mode: {', '.join(kinds)} (host files checked after each run)", style=WARN_STYLE)
+
+
 class WatchView:
     """A Rich renderable that lays the job out for the width (and optional height) it is drawn at."""
 
@@ -419,12 +437,7 @@ class WatchView:
         title.append(f" {glyphs.arrow} Job {self.snapshot['job_id']}", style="bold")
         parts: list[Any] = [Rule(title, align="left", style=MUTED_STYLE), grid]
         if meta and meta.contained_brains:
-            parts.append(
-                Text(
-                    f"Contained mode: {', '.join(meta.contained_brains)} (host files checked after each run)",
-                    style=WARN_STYLE,
-                )
-            )
+            parts.append(_contained_line(list(meta.contained_brains)))
         return Group(*parts)
 
     def _phase_line(self, glyphs: Glyphs) -> Text | None:
