@@ -47,7 +47,7 @@ def test_summary_line_shows_the_run10_style_agent_orchestrator_split():
         "orchestrator": {"total": 18, "verified": 18, "consistent": 0, "contradicted": 0, "unverifiable": 0},
     }
     assert report.summary_line() == (
-        "93 claims: 75 agent (58 verified, 17 consistent), 18 orchestrator (18 verified)"
+        "93 claims: 75 agent (58 verified, 17 consistent), 18 orchestrator (18 verified); 0 contradicted, 0 unverifiable"
     )
     assert json.dumps(report.to_dict())
 
@@ -164,5 +164,5 @@ def test_bundled_run10_recording_reproduces_the_priority_split_exactly():
         "orchestrator": {"total": 18, "verified": 18, "consistent": 0, "contradicted": 0, "unverifiable": 0},
     }
     assert report.summary_line() == (
-        "93 claims: 75 agent (58 verified, 17 consistent), 18 orchestrator (18 verified)"
+        "93 claims: 75 agent (58 verified, 17 consistent), 18 orchestrator (18 verified); 0 contradicted, 0 unverifiable"
     )

@@ -544,7 +544,11 @@ class ReceiptsReport:
         if not self.claims and (error := self.error_text()) is not None:
             return f"claims not checked: {error}"  # never "0 claims: ... 0 contradicted" for claims nobody checked
         if provenance := self.provenance_summary():
-            return f"{self.total} claim{'s' if self.total != 1 else ''}: {provenance}"
+            # The split names only the verdicts that occur; the contradicted and unverifiable totals always show.
+            return (
+                f"{self.total} claim{'s' if self.total != 1 else ''}: {provenance}; "
+                f"{self.contradicted} contradicted, {self.unverifiable} unverifiable"
+            )
         return (
             f"{self.total} claim{'s' if self.total != 1 else ''}: "
             f"{self.verified} verified, {self.consistent} consistent, {self.contradicted} contradicted, "
