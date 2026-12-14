@@ -610,9 +610,9 @@ def build_thumbnail_html() -> str:
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/><title>Elves thumbnail</title>
 <style>{_CSS}
 .frame {{ background: radial-gradient(ellipse at 20% 20%, rgba(52,211,153,0.22), transparent 60%), var(--bg); }}
-.shot {{ position: absolute; right: -120px; top: 120px; width: 760px; border-radius: 16px; border: 2px solid var(--line-strong);
+.shot {{ position: absolute; right: -300px; top: 150px; width: 820px; border-radius: 16px; border: 2px solid var(--line-strong);
   transform: perspective(1400px) rotateY(-14deg); box-shadow: 0 30px 90px rgba(0,0,0,0.6); opacity: 0.9; }}
-.txt {{ position: absolute; left: 60px; top: 70px; width: 720px; }}
+.txt {{ position: absolute; left: 60px; top: 70px; width: 720px; z-index: 2; text-shadow: 0 4px 24px rgba(0,0,0,0.85); }}
 .txt .h {{ font-size: 82px; font-weight: 900; line-height: 1.02; letter-spacing: -0.03em; }}
 .txt .s {{ margin-top: 26px; font-size: 32px; color: var(--soft); }}
 .brandx {{ position: absolute; left: 60px; bottom: 50px; font-size: 30px; font-weight: 800; letter-spacing: 0.22em; display: flex; gap: 14px; align-items: center; }}
