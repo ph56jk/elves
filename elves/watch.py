@@ -213,7 +213,7 @@ class WatchReader:
     def fetch(self) -> dict[str, Any]:
         meta = read_job_meta(self.disk, self.job_id)
         if not self._task:
-            self._task = read_task(self.disk, self.job_id).replace("# Task", "").strip()
+            self._task = read_task(self.disk, self.job_id).removeprefix("# Task\n\n").strip()
         if self._plan is None:
             try:
                 self._plan = read_plan(self.disk, self.job_id)
@@ -820,7 +820,7 @@ def _parse_created_ms(meta: JobMetadata | None) -> int | None:
 def load_replay_data(disk: Any, job_id: str) -> dict[str, Any]:
     """Load all persisted job artifacts needed for chronological replay (reads the shared disk only)."""
     meta = read_job_meta(disk, job_id)
-    task = read_task(disk, job_id).replace("# Task", "").strip()
+    task = read_task(disk, job_id).removeprefix("# Task\n\n").strip()
     try:
         plan = read_plan(disk, job_id)
     except Exception:
