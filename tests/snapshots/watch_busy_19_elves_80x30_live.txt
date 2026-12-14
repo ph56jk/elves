@@ -10,7 +10,7 @@ Contained mode: codex (host files checked after each run)
 
 Agent             Sandbox         Status      Now                            Ago
 ────────────────────────────────────────────────────────────────────────────────
-santa             01a2600f…0000   ● working   reading CONTRACT.md             1m
+santa             01a2600f…0000   ● working   waiting for the elves           1m
 elf-1 [claude]    01a2600f…0001   ✓ done      t01 committed and pushed
 elf-11 [claude]   01a2600f…0011   ● working   $ npm test                      5s
 elf-12 [claude]   01a2600f…0012   ● working   $ npm install (running)        12s

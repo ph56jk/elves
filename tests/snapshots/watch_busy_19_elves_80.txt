@@ -10,7 +10,7 @@ Contained mode: codex (host files checked after each run)
 
 Agent             Sandbox         Status      Now                            Ago
 ────────────────────────────────────────────────────────────────────────────────
-santa             01a2600f…0000   ● working   reading CONTRACT.md             1m
+santa             01a2600f…0000   ● working   waiting for the elves           1m
 elf-1 [claude]    01a2600f…0001   ✓ done      t01 committed and pushed
 elf-2 [claude]    01a2600f…0002   ✓ done      t02 committed and pushed
 elf-3 [codex]     01a2600f…0003   ✓ done      t03 committed and pushed

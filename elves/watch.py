@@ -548,13 +548,27 @@ class WatchView:
         )
         return text, Text(self._age(finished.ts_ms) or "", style=WARN_STYLE if quiet else MUTED_STYLE)
 
+    def _summary_is_newer(self, agent: str, entry: BoardEntry) -> bool:
+        events = self.logs.get(agent) or []
+        if not events:
+            return False
+        started = self.in_flight.get(agent)
+        if started is not None and started.ts_ms > events[-1].ts_ms:
+            return False
+        return entry.updated_ms > events[-1].ts_ms
+
     def _row_status(self, agent: str) -> str:
         return next((entry.status for entry in self.board if entry.agent == agent), "")
 
     def _now_cells(self, row: _Row, glyphs: Glyphs) -> tuple[Text, Text]:
-        """Narrow layout: what a working agent is doing now, otherwise its own board summary; and how long ago."""
+        """Narrow layout: what a working agent is doing now, otherwise its own board summary; and how long ago.
+
+        A summary written after the agent's latest finished call is newer than that call (Santa's "waiting for the
+        elves" after his CONTRACT.md write), so it is shown unless a call is running."""
         entry = row.entry
-        if row.status in ACTIVE_STATUSES or entry is None or not entry.summary:
+        if (row.status in ACTIVE_STATUSES or entry is None or not entry.summary) and not (
+            entry is not None and entry.summary and self._summary_is_newer(row.agent, entry)
+        ):
             tool, age = self._tool_cell(row.agent, glyphs, durations=False)
             if tool.plain != "-" or entry is None or not entry.summary:
                 return tool, age
@@ -1013,6 +1027,44 @@ def _replay_index(data: dict[str, Any]) -> _ReplayIndex:
     return index
 
 
+_WALK_STATES = {"working": "running", "done": "completed", "failed": "failed", "blocked": "blocked"}
+
+
+def _walk_elf_tasks(plan: WorkshopPlan | None, index: Any, at_ms: int) -> tuple[dict[str, str], dict[str, Any]]:
+    """Task states at ``at_ms`` from each elf's own board updates, and the task each elf is on.
+
+    The board keeps one row per elf, its latest, so a finished first task would vanish when the elf starts its next.
+    An elf works through its tasks in plan order, posting ``working`` with the task's title when it starts one and
+    ``done`` when it is finished; a task stays completed once its ``done`` is seen.
+    """
+    states: dict[str, str] = {}
+    current: dict[str, Any] = {}
+    if plan is None:
+        return states, current
+    by_agent: dict[str, list[Any]] = {}
+    for task in plan.tasks:
+        by_agent.setdefault(task.agent, []).append(task)
+    for agent, tasks in by_agent.items():
+        seen = bisect_right(index.board_update_ts.get(agent) or [], at_ms)
+        position = 0
+        for _ts, status, summary in (index.board_updates.get(agent) or [])[:seen]:
+            state = _WALK_STATES.get(status or "")
+            if state is None:
+                continue
+            if state == "running":
+                open_tasks = [i for i, task in enumerate(tasks) if states.get(task.id) != "completed"]
+                titled = [i for i in open_tasks if tasks[i].title == summary]
+                if titled:
+                    position = titled[0]
+                elif states.get(tasks[position].id) == "completed" and open_tasks:
+                    position = open_tasks[0]
+            if states.get(tasks[position].id) != "completed":
+                states[tasks[position].id] = state
+        if seen:
+            current[agent] = tasks[position]
+    return states, current
+
+
 def snapshot_at(
     data: dict[str, Any],
     at_ms: int,
@@ -1073,11 +1125,13 @@ def snapshot_at(
                 brain=santa_brain,
             )
         else:
+            integrating = bool(ms_info["merge"] and clamped >= ms_info["merge"] and not at_end)
             board_map["santa"] = BoardEntry(
                 agent="santa",
                 status="working" if not at_end else orig_board.get("santa", BoardEntry(agent="santa", status="done")).status,
-                summary="integrating" if (ms_info["merge"] and clamped >= ms_info["merge"] and not at_end) else "waiting for elves",
-                updated_ms=clamped,
+                # The orchestrator's own words once the plan is written; dated when the phase began, like live.
+                summary="integrating" if integrating else "waiting for the elves",
+                updated_ms=(ms_info["merge"] if integrating else plan_ready_ms) or clamped,
                 brain=santa_brain,
             )
             for task in visible_plan.tasks:
@@ -1093,19 +1147,21 @@ def snapshot_at(
                         brain=brain,
                     )
 
+    walked_states, current_task = _walk_elf_tasks(visible_plan, index, clamped)
     for agent in orig_logs:
         update = index.board_update_at(agent, clamped)
         if update is None:
             continue
         updated_ms, explicit_status, explicit_summary = update
         prev = board_map.get(agent)
+        task = current_task.get(agent)
         board_map[agent] = BoardEntry(
             agent=agent,
             status=explicit_status or (prev.status if prev else "working"),
             summary=explicit_summary or (prev.summary if prev else ""),
             updated_ms=updated_ms,
-            task_id=prev.task_id if prev else None,
-            title=prev.title if prev else None,
+            task_id=task.id if task else (prev.task_id if prev else None),
+            title=task.title if task else (prev.title if prev else None),
             brain=orig_meta.team.get(agent) if orig_meta else (prev.brain if prev else None),
         )
 
@@ -1163,11 +1219,13 @@ def snapshot_at(
         ]
         merge_passed = ms_info["merge"] is not None and clamped >= ms_info["merge"]
         app_visible = at_end or (ms_info["app_live"] is not None and clamped >= ms_info["app_live"])
-        task_states = (
-            dict(orig_meta.task_states)
-            if at_end and orig_meta.task_states
-            else task_states_from_board(reconstructed_board)
-        )
+        if at_end and orig_meta.task_states:
+            task_states = dict(orig_meta.task_states)
+        else:
+            task_states = task_states_from_board(reconstructed_board)
+            for task_id, state in walked_states.items():
+                if task_states.get(task_id) != "completed":
+                    task_states[task_id] = state
         visible_meta = orig_meta.model_copy(
             update={
                 "status": status,
@@ -1177,6 +1235,7 @@ def snapshot_at(
                 "app_url": orig_meta.app_url if app_visible else None,
                 "report_url": orig_meta.report_url if at_end else None,
                 "task_states": task_states,
+                "wave": orig_meta.wave if at_end else 0,
             }
         )
 

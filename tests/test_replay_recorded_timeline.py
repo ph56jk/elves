@@ -1,0 +1,128 @@
+"""The replay of the bundled real runs tells the run's story in order (first-ten-minutes judge, cycle 5).
+
+Santa's row read "writing CONTRACT.md" for 12 replayed minutes while the elves worked, the Tasks line showed the
+final "wave 3" before any task had started, and a finished task fell back to "waiting" once its elf took its next
+task, so Run #10 sat at "6/8 done" from +556 s to the end.
+"""
+
+from __future__ import annotations
+
+import io
+from datetime import timezone
+
+from rich.console import Console
+
+import elves.snapshot as snapshot_mod
+from elves import watch
+from elves.models import BoardEntry, LogEvent, TaskSpec, WorkshopPlan
+from elves.watch import load_replay_data, render_watch_view, replay_time_bounds, snapshot_at
+from elves.watch_format import format_age
+from watch_fixtures import NOW_MS, SEC, busy_snapshot
+
+RUN_10 = "20261210-1622Z-north-pole-workshop-dashboard"
+RUN_8 = "20261210-1611Z-secret-santa-web-app-build-a-s"
+
+
+def _recorded(job_id: str) -> dict:
+    for path in snapshot_mod.bundled_snapshots():
+        snap = snapshot_mod.load_snapshot(path)
+        if snap.job_id == job_id:
+            return load_replay_data(snap.disk(), snap.job_id)
+    raise AssertionError(f"{job_id} is not bundled")
+
+
+def _narrow(snapshot: dict) -> list[str]:
+    buf = io.StringIO()
+    Console(file=buf, width=120, color_system=None, force_terminal=False).print(
+        render_watch_view(snapshot, live=True, tz=timezone.utc)
+    )
+    return buf.getvalue().splitlines()
+
+
+def _row(lines: list[str], agent: str) -> str:
+    return next(line for line in lines if line.split()[:1] == [agent])
+
+
+def test_run_10_replay_shows_santa_waiting_for_the_elves_and_the_wave_only_at_the_end() -> None:
+    data = _recorded(RUN_10)
+    start, end = replay_time_bounds(data)
+    work = _narrow(snapshot_at(data, start + 300 * SEC, speed=30.0))
+    santa = _row(work, "santa")
+    assert "waiting for the elves" in santa and "CONTRACT.md" not in santa
+    plan_ready = watch._replay_index(data).milestones["plan_ready"]
+    assert santa.rstrip().endswith(" " + format_age(start + 300 * SEC - plan_ready))  # waiting since the plan, like live
+    tasks = next(line for line in work if line.startswith("Tasks:"))
+    assert "wave" not in tasks and "4/8 done" in tasks
+
+    final = _narrow(snapshot_at(data, end, speed=30.0))
+    assert "Tasks:  wave 3 · 8/8 done" in [line.rstrip() for line in final]
+
+
+def test_recorded_task_states_only_move_forward_and_every_task_is_done_before_the_end() -> None:
+    for job_id, tasks, multi_task in ((RUN_10, 8, ("stats", "qa")), (RUN_8, 3, ())):
+        data = _recorded(job_id)
+        start, end = replay_time_bounds(data)
+        order = {"pending": 0, "running": 1, "completed": 2}
+        best: dict[str, int] = {}
+        ran: set[str] = set()
+        for at in range(start, end, 2 * SEC):
+            states = snapshot_at(data, at)["meta"].task_states
+            for task_id, state in states.items():
+                assert order[state] >= best.get(task_id, 0), (job_id, at - start, task_id, state)
+                best[task_id] = order[state]
+                if state == "running":
+                    ran.add(task_id)
+        assert len(best) == tasks and set(best.values()) == {2}, (job_id, best)
+        # An elf's second task runs too (the board kept only its first task's id before).
+        assert set(multi_task) <= ran, (job_id, ran)
+
+    data = _recorded(RUN_10)
+    start, _ = replay_time_bounds(data)
+    board = {entry.agent: entry for entry in snapshot_at(data, start + 300 * SEC)["board"]}
+    assert board["elf-4"].task_id == "stats" and board["elf-4"].status == "working"
+
+
+def test_live_now_cell_shows_a_summary_written_after_the_latest_call_unless_a_call_is_running() -> None:
+    def santa_row(snapshot: dict) -> str:
+        return _row(_narrow(snapshot), "santa")
+
+    snapshot = busy_snapshot()  # Santa's "waiting for the elves" (60 s ago) is newer than his CONTRACT.md read (61 s)
+    assert "waiting for the elves" in santa_row(snapshot)
+
+    later_call = LogEvent(ts_ms=NOW_MS - 30 * SEC, agent="santa", tool="read_file", args={"path": "PLAN.md"})
+    snapshot["logs"]["santa"] = [*snapshot["logs"]["santa"], later_call]
+    assert "PLAN.md" in santa_row(snapshot)
+
+    snapshot = busy_snapshot()
+    snapshot["in_flight"]["santa"] = LogEvent(
+        ts_ms=NOW_MS - 10 * SEC, agent="santa", tool="bash", args={"command": "git merge elf-1"}, kind="stream"
+    )
+    assert "git merge elf-1" in santa_row(snapshot) and "(running)" in santa_row(snapshot)
+
+    snapshot = busy_snapshot()
+    snapshot["board"][0] = BoardEntry(
+        agent="santa", status="working", summary="waiting for the elves", updated_ms=NOW_MS - 90 * SEC
+    )
+    assert "CONTRACT.md" in santa_row(snapshot)  # an older summary loses to the newer call
+
+
+def test_an_elf_that_runs_its_tasks_out_of_plan_order_is_followed_by_the_titles_it_posts() -> None:
+    """elf_work.md tells an elf to post board_update ``working`` with its task title; that names the task."""
+    plan = WorkshopPlan(
+        summary="two tasks for one elf",
+        contract="# Contract\n" + "Each task owns its own files and exports, and both share the data shapes. " * 3,
+        tasks=[
+            TaskSpec(id="alpha", agent="elf-1", title="Alpha", instructions="build alpha", owns=["a.js"]),
+            TaskSpec(id="beta", agent="elf-1", title="Beta", instructions="build beta", owns=["b.js"]),
+        ],
+    )
+
+    class Index:
+        board_updates = {"elf-1": [(10, "working", "Beta"), (20, "done", "beta pushed"), (30, "working", "Alpha")]}
+        board_update_ts = {"elf-1": [10, 20, 30]}
+
+    walk = watch._walk_elf_tasks
+    assert walk(plan, Index, 15) == ({"beta": "running"}, {"elf-1": plan.tasks[1]})
+    assert walk(plan, Index, 25) == ({"beta": "completed"}, {"elf-1": plan.tasks[1]})
+    assert walk(plan, Index, 35) == ({"beta": "completed", "alpha": "running"}, {"elf-1": plan.tasks[0]})
+    assert walk(plan, Index, 5) == ({}, {})
