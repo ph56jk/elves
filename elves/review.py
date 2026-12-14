@@ -12,6 +12,7 @@ from .archil_client import redact_secrets
 from .term import terminal_safe
 
 DEFAULT_REVIEW_TIMEOUT_SECONDS = 300
+REVIEWER_IDENTITY_PREFIX = "reviewer-"  # pick_reviewer's name when no teammate slot can review (one-elf teams)
 _VALID_VERDICTS = frozenset({"approve", "request_changes"})
 _VALID_SEVERITIES = frozenset({"high", "medium", "low"})
 
@@ -88,10 +89,19 @@ def pick_reviewer(
             (slot for slot in sorted(agent_brains) if slot != author_slot and agent_brains[slot] == chosen_brain),
             None,
         )
-        return (matching_slot or f"reviewer-{author_slot}"), chosen_brain
+        return (matching_slot or f"{REVIEWER_IDENTITY_PREFIX}{author_slot}"), chosen_brain
 
     other_slot = next((slot for slot in sorted(agent_brains) if slot != author_slot), None)
-    return (other_slot or f"reviewer-{author_slot}"), author_brain
+    return (other_slot or f"{REVIEWER_IDENTITY_PREFIX}{author_slot}"), author_brain
+
+
+def is_reviewer_identity(name: str) -> bool:
+    """True for ``reviewer-<slot>``, the read-only reviewer pick_reviewer names when no teammate slot can review.
+
+    That identity has no task, branch or commits of its own, so reports, patch notes and receipts must not treat
+    it as a working elf. (A teammate slot that reviews, ``elf-N``, stays a worker.)
+    """
+    return str(name).startswith(REVIEWER_IDENTITY_PREFIX)
 
 
 def _embedded_json_dicts(text: str) -> list[dict[str, Any]]:
