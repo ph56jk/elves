@@ -590,7 +590,7 @@ def test_qa_repair_that_leaves_tests_red_stops_cleanly(tmp_path, monkeypatch):
     )
 
     def failing_tests(_sandbox, command, **_kwargs):
-        if command in {"npm install", "npm test"}:
+        if command == "npm test":
             return FakeResult(exit_code=1, stderr="still red")
         return FakeResult()
 
@@ -599,7 +599,7 @@ def test_qa_repair_that_leaves_tests_red_stops_cleanly(tmp_path, monkeypatch):
 
     assert len(rounds) == 1
     assert result.qa_heal_rounds == 1
-    assert "QA repair left the integration tests failing" in console.file.getvalue()
+    assert "the integration tests failed after the QA repair" in console.file.getvalue()
 
 
 def test_qa_repair_crash_is_reported_as_a_clean_warning(tmp_path, monkeypatch):
@@ -631,7 +631,7 @@ def test_qa_app_restart_failures_are_warnings_not_job_failures(tmp_path, monkeyp
 
     monkeypatch.setattr(orchestrator, "exec_with_retry", fake_exec)
     monkeypatch.setattr(orchestrator, "_export_bundle", lambda *a, **kw: None)
-    monkeypatch.setattr(orchestrator, "_wait_for_app", lambda *_args: False)
+    monkeypatch.setattr(orchestrator, "_wait_for_app", lambda *_args: (False, None))
     rounds, _returned = invoke(app_proc=AppProc(kill_error=True))
 
     assert len(rounds) == 1

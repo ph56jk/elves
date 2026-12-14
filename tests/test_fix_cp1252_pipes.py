@@ -67,6 +67,7 @@ def test_disk_tree_falls_back_to_ascii_on_a_cp1252_pipe(monkeypatch, offline_dis
 
     assert result.exit_code == 0, repr(result.exception)
     assert written().splitlines() == [
+        "Archil ledger: 0 sandboxes · 0 recorded execs · 0 uploads · 3 disk objects (28 B) · 0 exposed ports · 0 share links",
         "jobs/j1/ (3 object(s), 28 B)",
         "|-- task.md (25 B)",
         "|-- chat/ (1 object(s), 2 B)",
@@ -84,7 +85,7 @@ def test_disk_tree_keeps_box_drawing_where_the_console_can_print_it(monkeypatch,
 
     assert result.exit_code == 0, repr(result.exception)
     lines = written().splitlines()
-    assert lines[1] == "├── task.md (25 B)" and lines[-1].endswith("└── ghi-chú-ạ.md (1 B)")
+    assert lines[2] == "├── task.md (25 B)" and lines[-1].endswith("└── ghi-chú-ạ.md (1 B)")
     assert render_disk_tree(offline_disk, "j1").splitlines()[1] == "├── task.md (25 B)"  # the default is unchanged
 
 

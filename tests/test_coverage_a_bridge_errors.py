@@ -44,7 +44,7 @@ def test_remote_symlink_resolution_rejects_impossible_scan_entries(core, index, 
 
 
 def test_remote_symlink_resolution_rejects_cycles(core, monkeypatch):
-    monkeypatch.setattr(core, "_remote_symlink_scan", lambda _current: [{"index": 0, "target": "work"}])
+    monkeypatch.setattr(core, "_remote_symlink_scan", lambda _current: ([{"index": 0, "target": "work"}], None))
     with pytest.raises(ValueError, match="too many symlink levels"):
         core._resolve_remote_symlinks("/work/src/app.js")
 
