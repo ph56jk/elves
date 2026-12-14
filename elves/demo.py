@@ -12,7 +12,6 @@ from __future__ import annotations
 import math
 import os
 import re
-import shutil
 import time
 import unicodedata
 import webbrowser
@@ -359,8 +358,14 @@ def pull_target(pull_dest: Path | None) -> Path | None:
         raise DemoError(f"Cannot import the code into {target} ({exc.strerror or exc}); pass --pull with a new or empty folder.") from exc
     if used:
         raise DemoError(f"Cannot import the code into {target}: it is not an empty folder; pass --pull with a new or empty folder.")
-    if shutil.which("git") is None:
-        raise DemoError("--pull needs git on PATH to import the recorded git bundle; install git, or leave out --pull.")
+    # The lookup pull itself uses (absolute PATH entries only), so this check cannot pass where pull then fails.
+    from .pull import _git_executable
+
+    if _git_executable() is None:
+        raise DemoError(
+            "--pull needs git in a folder on PATH given as a full path to import the recorded git bundle; install "
+            "git, or leave out --pull."
+        )
     return target
 
 
