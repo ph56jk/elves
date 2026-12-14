@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .archil_client import exec_with_retry, redact_secrets
-from .workshop import MAX_CHAT_MESSAGES, MAX_MESSAGE_BYTES, listed_size, read_object
+from .workshop import MAX_CHAT_MESSAGES, MAX_MESSAGE_BYTES, ObjectTooLarge, listed_size, read_object
 
 log = logging.getLogger("elves.bridge")
 
@@ -35,6 +35,7 @@ MAX_STREAM_BYTES = 128_000
 CHAT_LAG_MS = 10_000  # how far before the chat_read cursor a message that landed late is still delivered
 MAX_CHAT_WAIT_SECONDS = 60  # one blocked call stays well under the 120 s the bash tool already allows
 CHAT_POLL_SECONDS = 2.0
+MAX_CHAT_READ_TRIES = 5  # downloads of a chat message (one per poll) before a failing one is reported unreadable
 _MENTION = re.compile(r"@([a-zA-Z0-9_-]+)")
 _AGENT_NAME = re.compile(r"elf-\d+|santa")  # mention tokens that must name a real teammate
 _SKIP_DIRS = [".git", "node_modules", "__pycache__", ".venv"]
@@ -314,6 +315,7 @@ class BridgeCore:
         self.team = set(team) if team else None  # known agent names, for @mention checks
         self._last_ts = 0
         self._seen_chat: set[str] = set()  # chat keys chat_read has returned (to replay late arrivals only once)
+        self._chat_retry: dict[str, int] = {}  # chat key -> failed downloads so far (read again on later polls)
         self._read_cursor = 0  # newest chat timestamp this agent has been shown
 
     # ------------------------------------------------------------------ helpers
@@ -602,15 +604,33 @@ class BridgeCore:
             if not m:
                 continue
             ts = int(m.group(1))
-            if ts > after_ms or (include_lag and ts > after_ms - CHAT_LAG_MS and obj.key not in self._seen_chat):
+            if (
+                ts > after_ms
+                or (include_lag and ts > after_ms - CHAT_LAG_MS and obj.key not in self._seen_chat)
+                or obj.key in self._chat_retry  # its download failed: read it again, though the cursor moved on
+            ):
                 entries.append((ts, obj.key, listed_size(obj)))
         # Any sandbox can write chat files: read only the newest few, each one size-checked before it is downloaded.
         entries = sorted(entries, key=lambda entry: entry[:2])[-MAX_CHAT_MESSAGES:]
-        self._seen_chat.update(key for _, key, _ in entries)
         rows = []
         for ts, key, size in entries:
             try:
-                data = json.loads(read_object(self.disk, key, MAX_MESSAGE_BYTES, size=size).decode("utf-8"))
+                raw = read_object(self.disk, key, MAX_MESSAGE_BYTES, size=size)
+            except Exception as exc:
+                # A message not read yet whose download failed (a 503 burst, a read timeout) stays unseen, so the next
+                # polls read it again: marking it seen would lose a mention for good. A key that keeps failing, is too
+                # large to download, or was read before is reported as unreadable, as before.
+                tries = self._chat_retry.pop(key, 0) + 1
+                if tries < MAX_CHAT_READ_TRIES and key not in self._seen_chat and not isinstance(exc, ObjectTooLarge):
+                    self._chat_retry[key] = tries
+                    continue
+                self._seen_chat.add(key)
+                rows.append((ts, "?", f"[{ts}] (unreadable message: {exc})", False))
+                continue
+            self._chat_retry.pop(key, None)
+            self._seen_chat.add(key)
+            try:
+                data = json.loads(raw.decode("utf-8"))
                 if not isinstance(data, dict):
                     raise ValueError("not a chat message object")
             except Exception as exc:
