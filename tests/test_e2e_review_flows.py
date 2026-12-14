@@ -14,12 +14,14 @@ from types import SimpleNamespace
 
 from fakes import FakeArchil, MemDisk, ScriptedClient
 from fakes_review import (
+    EMPTY_WISH_FINDING,
     CodexSession,
     NoBrainCLIs,
     ReviewHarness,
     ReviewScenario,
     ReviewSession,
     parse_bridge_args,
+    stable,
 )
 
 from elves.brains.base import bridge_args
@@ -27,6 +29,14 @@ from elves.brains.base import bridge_args
 BRANCHES = {"elf-1": "elf-1/store", "elf-2": "elf-2/api", "elf-3": "elf-3/ui"}
 TASK_IDS = {"elf-1": "store", "elf-2": "api", "elf-3": "ui"}
 DONE_ROWS = {agent: ("done", task, "claude", f"{task} committed and pushed") for agent, task in TASK_IDS.items()}
+
+
+def review_entry(agent: str, reviewer: str, verdict: str = "approve", *, author_brain: str = "claude",
+                 reviewer_brain: str = "claude", findings=(), revised: bool = False, **extra) -> dict:
+    """The ``summary["reviews"]`` entry expected for ``agent``'s branch (without its wall-clock ``duration_s``)."""
+    return {"agent": agent, "author_brain": author_brain, "branch": BRANCHES[agent], "task_id": TASK_IDS[agent],
+            "reviewer": reviewer, "reviewer_brain": reviewer_brain, "verdict": verdict, "findings": list(findings),
+            "revised": revised, **extra}
 
 
 def run_review(monkeypatch, scenario: ReviewScenario | None = None, **options) -> ReviewHarness:
@@ -171,3 +181,26 @@ def test_a_reviewer_that_called_no_tool_is_skipped_not_trusted(monkeypatch):
     assert h.scen.revision_log == []
     assert f"Review skipped for elf-2/api (claude): {ZERO_TOOLS_REASON}" in [m["message"] for m in h.chat()]
     assert f"Review skipped for elf-2/api (claude): {ZERO_TOOLS_REASON}" in h.console_text()
+
+
+# ------------------------------------------------------------------------------------------------------ Ctrl+C
+
+
+def test_ctrl_c_during_the_revision_cancels_cleanly_and_keeps_the_finished_review(monkeypatch):
+    """The review finished and asked for changes; a Ctrl+C in the revision round must not erase that verdict."""
+    scenario = ReviewScenario(reviews={"elf-2": "request_changes"}, findings={"elf-2": [EMPTY_WISH_FINDING]},
+                              revisions={"elf-2": "ctrl_c"})
+    h = run_review(monkeypatch, scenario)
+    summary = h.assert_clean_exit("cancelled")
+
+    assert [stable(e) for e in summary["reviews"]] == [
+        review_entry("elf-1", "elf-2"),
+        review_entry("elf-2", "elf-1", "request_changes", findings=[EMPTY_WISH_FINDING], revision_cancelled=True),
+    ]
+    (proc,) = h.revision_procs()
+    assert proc.session.agent == "elf-2" and proc.signals == ["SIGTERM"] and proc.returncode == -15
+    assert [e["author"] for e in h.scen.review_log] == ["elf-1", "elf-2"]  # elf-3 was never reviewed
+    origin_head = next(e["origin_head"] for e in h.scen.review_log if e["author"] == "elf-2")
+    assert h.world.job_repo(h.job_id).refs["elf-2/api"] == origin_head  # the revision pushed nothing
+    assert summary["merged_branches"] == []
+    assert '<span class="pill failed">request_changes</span>' in h.report_html()

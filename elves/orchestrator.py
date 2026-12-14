@@ -1589,6 +1589,11 @@ def _run_wave_reviews(
     env_path_str = str(env_file.resolve()) if env_file else None
     stall_timeout = getattr(run.settings, "elves_stall_timeout_seconds", 300)
 
+    def keep_cancelled_revision(entry: dict[str, Any], started: float) -> None:
+        """Ctrl+C in the revision round: the review itself finished, so its verdict and findings stay recorded."""
+        entry.update(revised=False, revision_cancelled=True, duration_s=round(time.monotonic() - started, 1))
+        result.reviews.append(entry)
+
     for slot, branch, task_id in wave_completed:
         if run.cancel.is_set():
             raise KeyboardInterrupt()
@@ -1780,9 +1785,11 @@ def _run_wave_reviews(
                 except Exception:
                     pass
         except KeyboardInterrupt:
+            keep_cancelled_revision(entry, started)
             raise
         except Exception as exc:
             if run.cancel.is_set():
+                keep_cancelled_revision(entry, started)
                 raise KeyboardInterrupt() from None
             print_warning(run.console, f"Revision skipped for {branch}: {redact_secrets(str(exc))[:160]}")
         # The revision brain's own board_update drops the task from the row: show the finished task again.
