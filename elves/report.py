@@ -967,7 +967,8 @@ def render_report_html(
         for rev in review_rows:
             verdict_text = str(rev.get("verdict") or "skipped")
             pill_cls = "done" if verdict_text == "approve" else "failed" if verdict_text == "request_changes" else "working"
-            findings_list = [f for f in (rev.get("findings") or []) if isinstance(f, dict)]
+            raw_f = rev.get("findings")
+            findings_list = [f for f in raw_f if isinstance(f, dict)] if isinstance(raw_f, list) else []
             if findings_list:
                 findings_html = "<ul>" + "".join(
                     f"<li><code>{_esc(f.get('severity', 'medium'))}</code> {_esc(f.get('file', '-'))}"

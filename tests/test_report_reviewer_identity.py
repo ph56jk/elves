@@ -2,9 +2,12 @@
 
 It chats, updates the board and logs tool calls under its own name, so the reports still show it there and in the
 reviews table, but it has no task, branch or commits: it is not counted as an elf nor listed as a worker.
+A malformed ``reviews`` entry in summary.json never breaks the reviews table.
 """
 
 from __future__ import annotations
+
+import pytest
 
 from elves.models import BoardEntry, ChatMessage, JobMetadata, LogEvent, TaskSpec, WorkshopPlan
 from elves.patch_notes import render_patch_notes
@@ -124,3 +127,30 @@ def test_a_teammate_slot_that_reviews_stays_a_worker():
     assert '<div class="k">Elves</div><div class="v">2</div>' in render_report_html(report)
     assert "| Elves | 2 |" in render_report_markdown(report)
     assert "### elf-2" in _md_section(render_patch_notes(report), "Changes")
+
+
+@pytest.mark.parametrize("findings", [3, True, "src/api.js:8 handle the empty body", {"file": "src/api.js"}])
+def test_reviews_tables_survive_findings_that_are_not_a_list(findings):
+    report = _review_job()
+    review = {**report.summary["reviews"][0], "verdict": "request_changes", "findings": findings}
+    report.summary["reviews"] = ["not a review entry", review]
+
+    html = render_report_html(report)
+    md = render_report_markdown(report)
+
+    reviews_html = html.split("<h2>Reviews</h2>", 1)[1].split("</table>", 1)[0]
+    assert reviews_html.count("<tr>") == 2  # the header and the one dict entry
+    assert '<span class="pill failed">request_changes</span></td><td><span class="muted">none</span></td>' in reviews_html
+    assert "| elf-1/api | request_changes | none | no |" in _md_section(md, "Reviews")
+
+
+def test_reviews_tables_keep_the_dict_findings_of_a_findings_list():
+    report = _review_job()
+    finding = {"file": "src/api.js", "line": 8, "severity": "high", "summary": "handle the empty body"}
+    report.summary["reviews"][0].update(verdict="request_changes", findings=[finding, "stray text", 7])
+
+    reviews_html = render_report_html(report).split("<h2>Reviews</h2>", 1)[1].split("</table>", 1)[0]
+    assert "<li><code>high</code> src/api.js:8 &mdash; handle the empty body</li>" in reviews_html
+    assert "stray text" not in reviews_html
+    md_reviews = _md_section(render_report_markdown(report), "Reviews")
+    assert "| request_changes | \\[high\\] src/api.js:8: handle the empty body | no |" in md_reviews

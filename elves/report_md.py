@@ -371,7 +371,8 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
         lines.extend(["## Reviews", ""])
         table_rows = []
         for rev in review_rows:
-            findings_list = [f for f in (rev.get("findings") or []) if isinstance(f, dict)]
+            raw_f = rev.get("findings")
+            findings_list = [f for f in raw_f if isinstance(f, dict)] if isinstance(raw_f, list) else []
             if findings_list:
                 findings_cell = "; ".join(
                     f"[{f.get('severity', 'medium')}] {f.get('file', '-')}"
