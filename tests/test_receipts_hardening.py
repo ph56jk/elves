@@ -516,3 +516,24 @@ def test_the_report_draws_one_merge_graph_row_per_newline(separator):
     assert merge_graph_stats(graph) == (2, 0)
     rendered = render_merge_graph_html(graph, ["elf-1", "elf-2"])
     assert re.findall(r'<span class="gh">([^<]*)</span>', rendered) == ["1a2b3c4", "44e58f7"]
+
+
+# ----------------------------------------------------------------------------- a claim check that failed
+
+
+def test_a_failed_claim_check_never_reads_as_zero_contradicted_claims():
+    # report.job_receipts falls back to an empty report with .error set; its summary line said "0 claims: 0 verified,
+    # 0 consistent, 0 contradicted, 0 unverifiable" (the demo prints it), and the HTML and Markdown reports left the
+    # Receipts section out, as for a job that made no claims.
+    from elves.receipts import ReceiptsReport
+    from elves.report import render_report_html
+    from elves.report_md import render_report_markdown
+
+    rep = ReceiptsReport(job_id="j", bundle_inspected=False, error="RuntimeError: <b>boom</b> & *x*\n\x1b[31mred")
+    assert rep.summary_line() == "claims not checked: RuntimeError: <b>boom</b> & *x* [31mred"
+    data = ReportData(job_id="j", receipts=rep)
+    assert "The claims could not be checked (RuntimeError: &lt;b&gt;boom&lt;/b&gt; &amp; *x*" in render_report_html(data)
+    assert "The claims could not be checked (RuntimeError: \\<b\\>boom\\</b\\> \\& \\*x\\*" in render_report_markdown(data)
+    assert ReceiptsReport(job_id="j", bundle_inspected=False).summary_line() == (
+        "0 claims: 0 verified, 0 consistent, 0 contradicted, 0 unverifiable"
+    )

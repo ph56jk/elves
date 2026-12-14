@@ -79,6 +79,8 @@ def test_a_receipts_failure_never_takes_the_reports_or_the_dashboard_down_and_is
 
     assert publish_report(disk, JOB).startswith("https://share.invalid/")
     assert b"pushed elf-1/api at abc1234" in disk.store[f"jobs/{JOB}/result/report.html"]
+    # The page says the claims were not checked: no Receipts section at all reads as a job that made no claims.
+    assert f"The claims could not be checked ({error}).".encode() in disk.store[f"jobs/{JOB}/result/report.html"]
 
     live = LiveDashboard(disk, JOB)
     assert live.write_now() is True, live.last_error
@@ -88,8 +90,10 @@ def test_a_receipts_failure_never_takes_the_reports_or_the_dashboard_down_and_is
     # Report data whose receipts were never computed goes through the same fallback when rendered.
     bare = ReportData(job_id=JOB, chat=[ChatMessage(ts_ms=1, agent="elf-1", message="pushed at abc1234")])
     page = render_report_html(bare)
-    assert "pushed at abc1234" in page and "<h2>Receipts</h2>" not in page
-    assert "## Receipts" not in render_report_markdown(bare)
+    assert "pushed at abc1234" in page
+    assert f'<h2>Receipts</h2><p class="sub"><span class="fail">The claims could not be checked ({error}).</span>' in page
+    markdown = render_report_markdown(bare)
+    assert f"## Receipts\n\nThe claims could not be checked ({error}). No claim here is verified or contradicted.\n" in markdown
 
     monkeypatch.setattr(cli, "load_settings", lambda _p: Settings(archil_api_key="key-test", elves_disk_id="dsk-1"))
     monkeypatch.setattr(archil_client, "open_workshop_disk", lambda _s: disk)

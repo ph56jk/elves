@@ -436,7 +436,13 @@ class ReceiptsReport:
     def chat_verdict(self, index: int) -> Verdict | None:
         return overall_verdict(item.verdict for item in self.claims if item.source == "chat" and item.source_index == index)
 
+    def error_text(self) -> str | None:
+        """Why the claims were not checked, on one line without control characters; None when they were."""
+        return _clean_text(self.error, limit=300) or "unknown error" if self.error is not None else None
+
     def summary_line(self) -> str:
+        if (error := self.error_text()) is not None:
+            return f"claims not checked: {error}"  # never "0 claims: ... 0 contradicted" for claims nobody checked
         return (
             f"{self.total} claim{'s' if self.total != 1 else ''}: "
             f"{self.verified} verified, {self.consistent} consistent, {self.contradicted} contradicted, "

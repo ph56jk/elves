@@ -927,6 +927,12 @@ def render_report_html(
                 f"<td>{_esc(item.evidence)}</td></tr>"
             )
         out.append("</table>")
+    elif (receipts_error := getattr(receipts, "error_text", lambda: None)()) is not None:
+        out.append(
+            "<h2>Receipts</h2>"
+            f'<p class="sub"><span class="fail">The claims could not be checked ({_esc(receipts_error)}).</span> '
+            "No claim here is verified or contradicted.</p>"
+        )
 
     out.append("<h2>What each agent did</h2>")
     raw_commits = summary.get("commits_by_agent")

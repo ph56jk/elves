@@ -314,6 +314,17 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
     from .report import job_receipts
 
     receipts = data.receipts if data.receipts is not None else job_receipts(data)
+    receipts_error = getattr(receipts, "error_text", lambda: None)()
+    if receipts.total == 0 and receipts_error is not None:
+        lines.extend(
+            [
+                "## Receipts",
+                "",
+                f"The claims could not be checked ({_escape_inline(receipts_error)}). "
+                "No claim here is verified or contradicted.",
+                "",
+            ]
+        )
     if receipts.total > 0:
         lines.extend(["## Receipts", "", receipts.summary_line(), ""])
         lines.extend(
