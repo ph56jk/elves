@@ -36,6 +36,24 @@ CHAT_LAG_MS = 10_000  # how far before the chat_read cursor a message that lande
 MAX_CHAT_WAIT_SECONDS = 60  # one blocked call stays well under the 120 s the bash tool already allows
 CHAT_POLL_SECONDS = 2.0
 MAX_CHAT_READ_TRIES = 5  # downloads of a chat message (one per poll) before a failing one is reported unreadable
+_AUDIT_TEXT_CHARS = 500  # of a string argument kept in the tool log, then "..."
+_AUDIT_REDACT_CHARS = 64 * 1024  # of a long argument redacted before the cut (far more than 500 + any secret)
+
+
+def _audit_text(value: str) -> str:
+    """A string argument as the tool log keeps it: secrets redacted first, then cut to 500 characters + "...".
+
+    Cutting first split a secret that its pattern then no longer matched (its head stayed in the log), and the
+    bearer pattern could eat the "..." that tells receipts a command was cut short.
+    """
+    if len(value) <= _AUDIT_TEXT_CHARS:
+        return redact_secrets(value)
+    redacted = redact_secrets(value[:_AUDIT_REDACT_CHARS])
+    if len(value) <= _AUDIT_REDACT_CHARS and len(redacted) <= _AUDIT_TEXT_CHARS:
+        return redacted  # whole after redaction: nothing was cut
+    return redacted[:_AUDIT_TEXT_CHARS] + "..."
+
+
 _MENTION = re.compile(r"@([a-zA-Z0-9_-]+)")
 _AGENT_NAME = re.compile(r"elf-\d+|santa")  # mention tokens that must name a real teammate
 _BARE_LF = re.compile(r"(?<!\r)\n")  # how read_file shows a CRLF file's line breaks
@@ -339,10 +357,7 @@ class BridgeCore:
         return "/".join(("jobs", self.job_id, *parts))
 
     def _audit(self, tool: str, args: dict[str, Any], duration_ms: int, ok: bool, error: str | None) -> None:
-        safe_args = {
-            k: (redact_secrets(v if len(v) <= 500 else v[:500] + "...") if isinstance(v, str) else v)
-            for k, v in args.items()
-        }
+        safe_args = {k: (_audit_text(v) if isinstance(v, str) else v) for k, v in args.items()}
         entry = {
             "ts_ms": int(time.time() * 1000),
             "agent": self.agent,

@@ -276,3 +276,63 @@ def test_basename_file_claims_cost_no_sort_of_the_tree_per_message():
     assert {c.evidence for c in rep.claims if c.verdict == "consistent"} == {
         "only the file name matches public/app.js in bundle HEAD / touched files"
     }
+
+
+# ----------------------------------------------------------------------------- the bridge's 500-character tool log
+
+
+def _logged_command(command: str) -> str:
+    """The bash command as the bridge's audit log keeps it (BridgeCore._audit), read back like receipts read it."""
+    from elves.bridge import BridgeCore
+    from elves.workshop import read_all_tool_logs
+    from tests.fakes import MemDisk
+
+    disk = MemDisk()
+    BridgeCore(sandbox=None, disk=disk, job_id="20261214-audit", agent="elf-1", cwd="/work")._audit(
+        "bash", {"command": command}, 12, True, None
+    )
+    (event,) = read_all_tool_logs(disk, "20261214-audit")["elf-1"]
+    return event.args["command"]
+
+
+def _starting_at(position: int, head: str, rest: str) -> str:
+    """``head`` + ``rest``, padded in front with a harmless command so that ``rest`` starts at ``position``."""
+    filler = "echo " + "a" * (position - len(head) - len("echo  && ")) + " && "
+    return filler + head + rest
+
+
+@pytest.mark.parametrize(
+    ("head", "secret", "tail"),
+    [
+        ("git push https://elf:", "hunter2-correct-horse-battery-staple", "@github.com/o/r.git main && npm test"),
+        ("curl -s https://api.telegram.org/bot123456789:", "AAH" + "x7Kq2Lm9Np4Rs8Tv" * 2, "/getMe && npm test"),
+        ("export OPENAI_API_KEY=sk-proj-", "Zx81Qw7Er6Ty5Ui4Op3As2Df1Gh0JkLzXcVbN", " && npm test"),
+    ],
+)
+def test_the_tool_log_never_keeps_the_head_of_a_secret_cut_at_500_characters(head, secret, tail):
+    # Cut first, then redact: the cut half of a secret no longer matched its pattern and stayed in the log.
+    logged = _logged_command(_starting_at(490, head, secret + tail))
+    assert secret[:8] not in logged
+    assert logged.endswith("...") and "[REDACTED]" in logged
+
+
+def test_a_command_cut_inside_a_bearer_token_keeps_its_cut_marker():
+    # The bearer pattern allows '.', so redacting after the cut also ate the "..." that marks a command cut short;
+    # receipts then took the command as complete and contradicted the elf: "logged bash commands include no test run".
+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlc2lnbmF0dXJl"
+    command = _starting_at(494, "curl -s -X POST http://localhost:3000/api -H 'Authorization: Bearer ", f"{jwt}'")
+    command += " -d '{\"store\": 1}' && npm test"
+    logged = _logged_command(command)
+    assert len(logged) == 503 and logged.endswith("...")
+    assert _cut_short_in_log(logged)
+    rep = _receipts("12 pass, 0 fail", summary=PASSED_20, logs=[_bash("elf-1", logged)])
+    assert _kind(rep, "tests") == [("12 pass, 0 fail", "consistent")]
+
+
+def test_an_old_log_whose_command_ends_in_a_redaction_marker_may_have_been_cut():
+    # Logs written before the bridge redacted first (both bundled recordings): the bearer pattern could swallow the
+    # cut marker, so a command that ends in [REDACTED] is no proof that the elf ran no tests.
+    logged = "git merge -q --no-edit origin/elf-2/store && " * 9 + "curl -s -H 'Authorization: [REDACTED]"
+    assert _cut_short_in_log(logged)
+    rep = _receipts("12 pass, 0 fail", summary=PASSED_20, logs=[_bash("elf-1", logged)])
+    assert _kind(rep, "tests") == [("12 pass, 0 fail", "consistent")]

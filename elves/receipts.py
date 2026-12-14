@@ -58,10 +58,14 @@ def _mentions_tests(command: str) -> bool:
 
 
 def _cut_short_in_log(command: str) -> bool:
-    """True for a bash command the bridge's tool log cut short: its first 500 characters plus ``...``.
+    """True for a bash command the bridge's tool log may have cut short: its first 500 characters plus ``...``.
 
-    BridgeCore._audit cuts first and redacts secrets afterwards, so a cut command that held a secret is shorter.
+    Logs written before BridgeCore._audit redacted first were cut first and redacted afterwards: a cut command that
+    held a secret is shorter than 500 characters, and the bearer pattern (it allows '.') could swallow the "..."
+    marker, leaving a command that ends in [REDACTED]. Either way the log cannot show that it was complete.
     """
+    if command.endswith("[REDACTED]"):
+        return True
     return command.endswith("...") and (len(command) >= 500 or "[REDACTED]" in command)
 
 
