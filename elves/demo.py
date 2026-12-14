@@ -603,8 +603,8 @@ def run_for_real_steps(*, in_checkout: bool) -> str:
             f"git clone {REPO_URL}",
             "cd elves",
             "uv sync",
-            "# then put your ARCHIL_API_KEY in .env",
             "cp .env.example .env",
+            "# then put your ARCHIL_API_KEY in .env",
         ]
     )
     lines += [

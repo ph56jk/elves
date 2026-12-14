@@ -724,7 +724,10 @@ def test_run_for_real_clones_first_outside_a_checkout_and_every_step_exists(tmp_
 
     outside = run_for_real_steps(in_checkout=False).splitlines()
     assert outside[:3] == [f"git clone {REPO_URL}", "cd elves", "uv sync"]
-    assert outside[4] == "cp .env.example .env" and (ROOT / ".env.example").is_file()
+    # copy first, then edit: a comment telling the reader to edit .env before the cp creates it would be
+    # overwritten by that same cp (PLATFORMS.md orders it copy-first as well)
+    assert outside[3] == "cp .env.example .env" and (ROOT / ".env.example").is_file()
+    assert outside[4].startswith("#") and "ARCHIL_API_KEY in .env" in outside[4]
     inside = run_for_real_steps(in_checkout=True).splitlines()
     assert inside == outside[5:], "a checkout gets neither the clone nor a cp that could overwrite its real .env"
     assert all(len(line) < 80 for line in outside), "an 80-column terminal must not wrap a command mid-word"
