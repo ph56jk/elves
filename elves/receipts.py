@@ -42,6 +42,8 @@ _VERDICT_PRIORITY: dict[Verdict, int] = {"contradicted": 3, "consistent": 2, "ve
 def overall_verdict(verdicts: Iterable[Verdict]) -> Verdict | None:
     """The single verdict that sums up several claims (see ``_VERDICT_PRIORITY``); None for no claims."""
     return max(verdicts, key=lambda v: _VERDICT_PRIORITY[v], default=None)
+
+
 _TEST_CMD_RE = re.compile(
     r"\b(?:npm\s+test|node\s+--test|pytest|jest|vitest|mocha|unittest|cargo\s+test|go\s+test|bun\s+test|deno\s+test)\b",
     re.IGNORECASE,
