@@ -117,9 +117,7 @@ _BRANCH_CONTEXT_RE = re.compile(
     r"\b(?:pushed|merge[sd]?|branch|ready|done|on|at|to|from)\b", re.IGNORECASE
 )
 _NEGATIVE_AFTER_RE = re.compile(
-    r"^\s*(?:not\s+found|not\s+on\s+my\s+branch|does\s+not\s+exist|missing|absent|not\s+run"
-    r"|:?\s*not\s+(?:yet\s+)?(?:pushed|added|committed|merged|written|created|ready)"
-    r"|(?:is|are|was|were)\s+not|(?:is|are|was|were)n['’]?t|never\s+(?:landed|arrived|pushed))\b",
+    r"^\s*(?:not\s+found|not\s+on\s+my\s+branch|does\s+not\s+exist|missing|absent|not\s+run)\b",
     re.IGNORECASE,
 )
 
@@ -163,32 +161,74 @@ _FILE_PATH_RE = re.compile(
     r"|(?:package\.json|server\.js|index\.js|README\.md|app\.js))(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_/-])"
 )
 # A file named after a negation is not a delivery claim ("I never pushed src/x.js, src/y.js", "it never arrived, so
-# tests that need src/store.js skip"), unless a delivery word follows the negation's own chunk ("waited for
-# elf-1/store, then pushed src/api.js") or the file's own chunk says it was delivered ("never mind, src/x.js is
-# pushed"). Clauses end at a sentence end, a semicolon or a line break; a comma, a colon, "but", "then" and "so" end
-# a chunk of one. A file named in a question, or right after a word that says it was not delivered ("needs",
-# "waiting on", "except", "without", "not", "a stub for"), is no claim either, unless the clause goes on with "I
-# pushed" and the like. A negation inside a parenthesis covers only the rest of it: "(attach_commit can't see the
-# branch): server.js" still delivers server.js (a real Run #8 message). Known gap: a heading line ("Not yet:") does
-# not cover the bullet lines under it.
+# tests that need src/store.js skip"), unless a delivery word comes after the negation's own chunk ("waited for
+# elf-1/store, then pushed src/api.js") or right after the file ("never mind, src/x.js is pushed"). Clauses end at a
+# sentence end, a semicolon or a line break. Within one, a comma, a colon, "but", "then", "and pushed" and "I pushed"
+# start a new chunk. Every rule is anchored to a word next to the file or to a negated delivery verb, because looser
+# ones hid real claims (round 3 of the verifiers): "haven't", "won't" and "can't" negate only a delivery verb
+# ("haven't pushed", "can't push"), never an aside ("attach_commit can't see the branch: server.js", a real Run #8
+# message); a question is a clause that opens with "have you", "did elf-1" and the like and ends in "?"; "I pushed it"
+# lifts a dependency only when "it" is the file. Known gaps: a negation inside a parenthesis also covers the files
+# after it, a heading line ("Not yet:") does not cover the bullet lines under it, and "everything but X" is a claim.
 _FILE_NEGATION_RE = re.compile(
-    r"\b(?:did\s+not|didn['’]?t|ha(?:ve|s)\s+not|ha(?:ve|s)n['’]?t|will\s+not|won['’]?t|never|not\s+yet"
-    r"|wait(?:ed|ing)\s+for|no\s+longer)\b",
+    r"\b(?:did\s+not|didn['’]?t|never|not\s+yet|not\s+(?:pushed|merged|committed|added)|wait(?:ed|ing)\s+for"
+    r"|no\s+longer"
+    r"|(?:ha(?:ve|s|d)(?:\s+not|n['’]?t))(?=\s{1,8}(?:yet\s{1,8})?(?:pushed|merged|committed|added|created|written)\b)"
+    r"|(?:can(?:not|['’]?t)|could(?:\s+not|n['’]?t)|won['’]?t|will(?:\s+not)?|I['’]ll|going\s+to)"
+    r"(?=\s{1,8}(?:not\s{1,8})?(?:yet\s{1,8})?(?:push|merge|commit|add|create|write)\b))\b",
     re.IGNORECASE,
 )
 _CLAUSE_BREAK_RE = re.compile(r"[.!?](?=\s)|[;\n]")
-_CHUNK_BREAK_RE = re.compile(r"[,:]|\b(?:but|then|so)\b", re.IGNORECASE)
-_QUESTION_END_RE = re.compile(r"\?(?=\s|\Z)")
-# Right before a file: a dependency the elf waits for (but "the required X" is an adjective), or a file it says it did
-# not deliver.
-_NOT_DELIVERED_BEFORE_RE = re.compile(
-    r"\b(?:needs?|requires?|depends?\s+on|wait(?:s|ed|ing)?\s+(?:for|on)|(?<!\bthe )(?<!\ban )(?<!\ba )(?:needed|required)"
-    r"|except|without|instead\s+of|in\s+place\s+of|not|(?:stub|fake|mock|fallback)s?\s+(?:for|of))"
-    r"\s+(?:(?:the|a|an)\s+)?\Z",
+_CHUNK_BREAK_RE = re.compile(
+    r"[,:]|\b(?:but|then)\b"
+    r"|\band\b(?=\s{1,8}(?:then\s{1,8})?(?:I\s{1,8})?(?:also\s{1,8})?(?:pushed|added|wrote|created|committed|merged)\b)"
+    r"|(?=\bI(?:['’]ve|\s{1,8}have)?\s{1,8}(?:just\s{1,8}|already\s{1,8}|also\s{1,8}|then\s{1,8})?"
+    r"(?:pushed|added|wrote|created|committed|merged)\b)",
     re.IGNORECASE,
 )
-_SELF_DELIVERY_RE = re.compile(
-    r"\bI(?:['’]ve|\s+have)?\s+(?:just\s+|already\s+|now\s+)?(?:pushed|added|wrote|created|committed|merged)\b"
+# Words that lift a negation for the files after them: the elf's delivery words ("owns" is about who owns a file).
+_LIFT_RE = re.compile(r"\b(?:pushed|ready|has|contains|adds|added|wrote|written|created|committed|merged)\b", re.IGNORECASE)
+_QUESTION_END_RE = re.compile(r"\?(?=[*_`'\"”’)]{0,3}(?:\s|\Z))")
+_QUESTION_START_RE = re.compile(
+    r"\s{0,4}(?:@[\w-]{1,40}[,:]?\s{1,4}){0,4}[*_`]{0,3}"
+    r"(?:have|has|had|did|do|does|is|are|was|were|can|could|should|will|would)\s{1,4}"
+    r"(?:you|elf-\d+|santa|it|they|we|he|she|anyone)\b",
+    re.IGNORECASE,
+)
+_MARKS_BEFORE = r"(?:(?:the|a|an)\s{1,4})?[`*\"'“‘]{0,3}\Z"
+# Right before a file: "nothing but X" says X is the one file delivered.
+_ONLY_DELIVERED_BEFORE_RE = re.compile(
+    r"\b(?:anything|nothing)\s{1,4}(?:but|except|other\s{1,4}than|besides|apart\s{1,4}from)\s{1,4}" + _MARKS_BEFORE,
+    re.IGNORECASE,
+)
+# Right before a file: a dependency the elf waits for ("the required X" is an adjective), or a file it says it left out.
+_NOT_DELIVERED_BEFORE_RE = re.compile(
+    r"(?:\b(?:needs?|requires?|depends?\s{1,4}on|wait(?:s|ed|ing)?\s{1,4}(?:for|on)"
+    r"|(?<!\bthe )(?<!\ban )(?<!\ba )(?:needed|required))\s{0,4}:?\s{1,4}(?:[\w-]{1,40}['’]s\s{1,4})?"
+    r"|\b(?:everything|all(?:\s{1,4}\w{1,20})?)\s{1,4}except\s{1,4}"
+    r"|\b(?:without|instead\s{1,4}of|in\s{1,4}place\s{1,4}of|not)\s{1,4}"
+    r"|\b(?:a|an)\s{1,4}(?:stub|fake|mock|fallback)\s{1,4}(?:for|of)\s{1,4})" + _MARKS_BEFORE,
+    re.IGNORECASE,
+)
+# Right after a file (matched at its end; every quantifier is bounded).
+_MARKS_AFTER = r"[`*\"'”’]{0,3}"
+_STATED_DELIVERED_AFTER_RE = re.compile(
+    _MARKS_AFTER + r"\s{1,4}(?:(?:is|are|was|were|has\s{1,4}been|have\s{1,4}been)\s{1,4}"
+    r"(?:now\s{1,4}|already\s{1,4}|also\s{1,4})?(?:pushed|merged|committed|added|in)|pushed|merged|committed|added)\b",
+    re.IGNORECASE,
+)
+_FILE_NOT_DELIVERED_AFTER_RE = re.compile(
+    _MARKS_AFTER + r"\s{0,4}(?:[:(—–-]\s{0,4})?(?:not\s{1,4}(?:yet\s{1,4})?(?:pushed|merged|committed|added|created|written"
+    r"|ready|done)\b|(?:is|are|was|were)(?:\s{1,4}not|n['’]?t)(?:\s{1,4}yet)?(?:\s{1,4}(?:pushed|merged|committed|added"
+    r"|ready|done)\b|\s{0,4}(?=[.,;:!?)]|\Z))|ha(?:s|ve)(?:\s{1,4}not|n['’]?t)\s{1,4}(?:yet\s{1,4})?(?:landed|arrived"
+    r"|been\s{1,4}(?:pushed|merged|committed|added))\b|never\s{1,4}(?:landed|arrived)\b|(?:is|are)\s{1,4}(?:up\s{1,4})?next\b)",
+    re.IGNORECASE,
+)
+_SELF_DELIVERY_AFTER_RE = re.compile(
+    _MARKS_AFTER + r"\s{0,4},?\s{0,4}(?:which\s{1,4}|and\s{1,4})?I(?:['’]ve|\s{1,4}have)?\s{1,4}(?:just\s{1,4}"
+    r"|already\s{1,4}|now\s{1,4})?(?:pushed|added|wrote|created|committed|merged)(?:\s{1,4}(?:it|that|them))?"
+    r"(?=\s{0,4}(?:[.,;:!?)]|\Z))",
+    re.IGNORECASE,
 )
 
 
@@ -196,41 +236,20 @@ def _undelivered_file_positions(text: str) -> Callable[[int, int], bool]:
     """A test for the file tokens of ``text``: is the token at ``start:end`` named as not delivered?
 
     Break, negation and delivery-word positions are found once per message, so each token costs a few bisections and
-    one search of at most 80 characters, never a re-scan of the text before it.
+    a few matches of bounded length, never a re-scan of the text before it.
     """
     clause_break_starts = [m.start() for m in _CLAUSE_BREAK_RE.finditer(text)]
     clause_starts = [0] + [m.end() for m in _CLAUSE_BREAK_RE.finditer(text)]
     chunk_breaks = [(m.start(), m.end()) for m in _CHUNK_BREAK_RE.finditer(text)]
     chunk_break_starts = [start for start, _ in chunk_breaks]
     negations = [m.start() for m in _FILE_NEGATION_RE.finditer(text)]
-    delivery_starts = [m.start() for m in _FILE_CONTEXT_RE.finditer(text)]
-    # Where each negation's cover ends: the ")" of the innermost parenthesis around it, else the end of the text;
-    # outer[i] is the last negation at or before i outside any parenthesis (-1: none).
-    parens = [(m.start(), m.group()) for m in re.finditer(r"[()]", text)]
-    close_of: dict[int, int] = {}
-    stack: list[int] = []
-    for pos, char in parens:
-        if char == "(":
-            stack.append(pos)
-        elif stack:
-            close_of[stack.pop()] = pos
-    covers_until: list[int] = []
-    outer: list[int] = []
-    stack = []
-    next_paren = 0
-    for i, neg in enumerate(negations):
-        while next_paren < len(parens) and parens[next_paren][0] < neg:
-            pos, char = parens[next_paren]
-            if char == "(":
-                stack.append(pos)
-            elif stack:
-                stack.pop()
-            next_paren += 1
-        until = close_of.get(stack[-1], len(text)) if stack else len(text)
-        covers_until.append(until)
-        outer.append(i if until == len(text) else (outer[-1] if outer else -1))
-    self_deliveries = [m.start() for m in _SELF_DELIVERY_RE.finditer(text)]
+    lift_starts = [m.start() for m in _LIFT_RE.finditer(text)]
     questions = [m.start() for m in _QUESTION_END_RE.finditer(text)]
+    opens = [m.start() for m in re.finditer(r"\(", text)]
+    closes = [m.start() for m in re.finditer(r"\)", text)]
+
+    def depth(pos: int) -> int:  # parentheses open at pos (relative: unbalanced text may go below zero)
+        return bisect.bisect_left(opens, pos) - bisect.bisect_left(closes, pos)
 
     def first_from(items: list[int], pos: int) -> int | None:
         i = bisect.bisect_left(items, pos)
@@ -238,29 +257,34 @@ def _undelivered_file_positions(text: str) -> Callable[[int, int], bool]:
 
     def undelivered(start: int, end: int) -> bool:
         clause_start = clause_starts[bisect.bisect_right(clause_starts, start) - 1]
+        window_start = max(clause_start, start - 80)
+        if _ONLY_DELIVERED_BEFORE_RE.search(text, window_start, start):
+            return False
         clause_end = first_from(clause_break_starts, end)
         clause_end = len(text) if clause_end is None else clause_end
         question = first_from(questions, end)
-        if question is not None and question <= clause_end:
+        if question is not None and question <= clause_end and _QUESTION_START_RE.match(text, clause_start):
+            return True
+        if _FILE_NOT_DELIVERED_AFTER_RE.match(text, end):
             return True
         before = bisect.bisect_left(chunk_break_starts, start) - 1
         chunk_start = max(clause_start, chunk_breaks[before][1]) if before >= 0 else clause_start
-        chunk_end = first_from(chunk_break_starts, end)
-        chunk_end = clause_end if chunk_end is None else min(chunk_end, clause_end)
         last = bisect.bisect_left(negations, start) - 1
-        if last >= 0 and covers_until[last] <= start:
-            last = outer[last]  # a negation in a parenthesis that closed before the file covers nothing here
         if last >= 0 and negations[last] >= clause_start:
             if negations[last] >= chunk_start:
                 return True
-            negation_chunk_end = first_from(chunk_break_starts, negations[last]) or start
-            lifted = first_from(delivery_starts, negation_chunk_end)
-            stated_after = first_from(delivery_starts, end)
-            if (lifted is None or lifted >= start) and (stated_after is None or stated_after >= chunk_end):
+            # A delivery word after the negation's chunk lifts it, unless it sits in a parenthesis the file is not in
+            # ("Not yet pushed: src/a.js (has a failing test), src/b.js"). At most 8 are looked at per file.
+            negation_chunk_end = first_from(chunk_break_starts, negations[last] + 1)
+            lifted = False
+            if negation_chunk_end is not None:
+                first = bisect.bisect_left(lift_starts, negation_chunk_end)
+                file_depth = depth(start)
+                lifted = any(pos < start and depth(pos) <= file_depth for pos in lift_starts[first : first + 8])
+            if not lifted and not _STATED_DELIVERED_AFTER_RE.match(text, end):
                 return True
-        if _NOT_DELIVERED_BEFORE_RE.search(text, max(chunk_start, start - 80), start):
-            delivered_later = first_from(self_deliveries, end)
-            return delivered_later is None or delivered_later >= clause_end
+        if _NOT_DELIVERED_BEFORE_RE.search(text, window_start, start):
+            return not _SELF_DELIVERY_AFTER_RE.match(text, end)
         return False
 
     return undelivered

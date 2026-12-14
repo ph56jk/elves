@@ -437,7 +437,7 @@ def test_a_delivery_after_but_then_so_or_a_colon_ends_the_negation(message, expe
         ("I haven't pushed src/store.js yet", []),
         ("I have not pushed src/store.js yet", []),
         ("I won't push src/store.js until elf-1 has merged", []),
-        ("I can't push src/store.js before elf-1 merges", []),
+        ("I can't push src/store.js until elf-1 has merged", []),
         ("src/store.js: not pushed", []),
         ("Pushed src/api.js, not src/store.js", API_ONLY),
         ("src/api.js is pushed, src/store.js is not", API_ONLY),
@@ -462,15 +462,13 @@ def test_more_ways_of_saying_a_file_was_not_delivered(message, expected):
             "and src/api.js, with elf-1/draw (1f4fcf8) merged.",
             [("server.js", "verified"), ("src/api.js", "verified")],
         ),
-        (
-            "Pushed src/api.js (didn't touch src/store.js), src/ghost.js and server.js",
-            [("src/api.js", "verified"), ("src/ghost.js", "contradicted"), ("server.js", "verified")],
-        ),
         ("Pushed src/api.js (I never pushed src/store.js)", API_ONLY),
         ("I never pushed the store (src/store.js), elf-1 owns it", []),
+        ("Not yet pushed: src/store.js (has a failing test), src/cache.js", []),
+        ("@elf-3 it never arrived (so I pushed src/api.js with a fake store)", API_ONLY),
     ],
 )
-def test_a_negation_in_a_parenthesis_covers_only_the_rest_of_it(message, expected):
+def test_an_aside_in_a_parenthesis_neither_hides_nor_delivers_the_files_after_it(message, expected):
     assert _kind(_receipts(message, agent="elf-2", facts=FILE_FACTS), "file") == expected
 
 
@@ -537,3 +535,107 @@ def test_a_failed_claim_check_never_reads_as_zero_contradicted_claims():
     assert ReceiptsReport(job_id="j", bundle_inspected=False).summary_line() == (
         "0 claims: 0 verified, 0 consistent, 0 contradicted, 0 unverifiable"
     )
+
+
+# ----------------------------------------------------------------------------- file claims: round 3 of the verifiers
+
+GHOST = [("src/ghost.js", "contradicted")]
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        # A "?" later in the clause is no question about the files: only a clause that opens with "have you" and the
+        # like and ends in "?" asks.
+        ("Pushed src/ghost.js and src/api.js to elf-2/api, can you review?", [*GHOST, ("src/api.js", "verified")]),
+        ("@santa pushed src/api.js and src/ghost.js to elf-2/api, should I take the store next?", [("src/api.js", "verified"), *GHOST]),
+        ("@santa src/ghost.js is pushed, merge when ready?", GHOST),
+        ("Pushed src/ghost.js: `const port = process.env.PORT ?? 3000` now", GHOST),
+        ("Pushed src/ghost.js (uses `ok ? res : fallback` for the default)", GHOST),
+        (
+            "READY gifts-api c96cae7 (branch elf-3/gifts-api): src/routes/gifts.js exports factory(store) -> handle "
+            "for GET /api/gifts/:id? and POST /api/gifts",
+            [("src/routes/gifts.js", "contradicted")],
+        ),
+        # "I pushed <another file>" does not deliver the file the elf waits for.
+        ("Still waiting on src/store.js, I pushed src/api.js and server.js meanwhile", [("src/api.js", "verified"), ("server.js", "verified")]),
+        ("@santa src/api.js needs src/store.js from elf-1, I pushed src/api.js with a stub store for now", API_ONLY),
+        ("Blocked: src/api.js depends on src/store.js, I've pushed src/api.js against a mock", API_ONLY),
+        ("Requires src/store.js from elf-1, I added a fake for now", []),
+        ("Tests need src/store.js, I pushed src/api.js", API_ONLY),
+        ("src/api.js requires src/store.js, so I pushed src/api.js with a fallback", API_ONLY),
+        # Someone else's "owns", "has" or "hasn't pushed it" after the file does not deliver it.
+        ("Still waiting for: src/store.js (elf-1 hasn't pushed it yet)", []),
+        ("Not yet merged: src/store.js since elf-1 owns it", []),
+        ("Not yet pushed: src/store.js until elf-1 has merged the schema", []),
+        ("Waiting for elf-1: src/store.js has not been pushed yet", []),
+        ("Not yet merged: src/store.js (elf-1 owns it), src/db.js", []),
+        ("I never pushed src/store.js, src/cache.js or src/db.js because elf-1 owns them", []),
+        ("Haven't pushed src/store.js, src/cache.js until elf-1 has merged", []),
+        ("I didn't push src/store.js (blocked: elf-1 owns it), src/cache.js or src/db.js", []),
+        ("(I never pushed src/store.js (elf-1 hasn't merged) or src/cache.js)", []),
+        ("I never so much as pushed src/store.js", []),
+        # haven't / won't / can't negate a delivery verb, never something else in the sentence.
+        (
+            "I haven't changed CONTRACT.md and pushed src/ghost.js and tests/ghost.test.js",
+            [*GHOST, ("tests/ghost.test.js", "contradicted")],
+        ),
+        ("Since elf-1 hasn't merged the store yet I pushed src/ghost.js with a stub", GHOST),
+        (
+            "@santa attach_commit won't attach it and elf-2/server at e9f6be8 has server.js and src/ghost.js",
+            [("server.js", "verified"), *GHOST],
+        ),
+        ("The API contract has not changed and src/ghost.js is pushed", GHOST),
+        ("Pushed src/api.js — haven't run e2e yet — and src/ghost.js", [("src/api.js", "verified"), *GHOST]),
+        ("Didn't wait for elf-1 and pushed my part: src/api.js, src/ghost.js", [("src/api.js", "verified"), *GHOST]),
+        ("Didn't need package.json changes and pushed: src/api.js, src/ghost.js", [("src/api.js", "verified"), *GHOST]),
+        ("I cannot push src/store.js: elf-1 owns that file", []),
+        ("Can't merge src/store.js until elf-1 has pushed", []),
+        # "isn't" / "wasn't" after a file is a fix report unless it says the file is not delivered.
+        ("Fixed and pushed: src/ghost.js isn't throwing on empty input anymore", GHOST),
+        ("src/ghost.js wasn't tracked, so I committed it", GHOST),
+        ("src/ghost.js was not in the repo, I added it", GHOST),
+        ("src/ghost.js isn't a stub anymore: pushed the real store", GHOST),
+        # "nothing but X" delivers X; "the stub for X" is no stand-in.
+        ("I haven't pushed anything but src/ghost.js", GHOST),
+        ("Pushed nothing except src/ghost.js", GHOST),
+        ("I haven't pushed anything except src/ghost.js", GHOST),
+        ("Replaced the stub for src/ghost.js with the real store and pushed it", GHOST),
+        # Marks around the file, and more ways of saying a file is not delivered yet.
+        ("Pushed `src/api.js`, not `src/store.js`", API_ONLY),
+        ("Pushed everything except `src/store.js`", []),
+        ("pushed `src/api.js` without `src/store.js`", API_ONLY),
+        ("pushed `src/api.js`; still waiting on `src/store.js`", API_ONLY),
+        ("Pushed **src/api.js**, not **src/store.js**", API_ONLY),
+        ("Not pushed yet: src/store.js, src/cache.js. Pushed src/api.js", API_ONLY),
+        ("Pushed src/api.js. Not pushed: src/store.js, src/cache.js", API_ONLY),
+        ("Pushed src/api.js, will push src/store.js after elf-1 merges", API_ONLY),
+        ("src/store.js hasn't landed, so I pushed src/api.js", API_ONLY),
+        ("src/store.js has not been pushed yet; pushed src/api.js", API_ONLY),
+        ("Files: src/api.js (pushed), src/store.js (not pushed yet)", API_ONLY),
+        ("Status:\n- src/api.js: pushed\n- src/store.js — not pushed yet", API_ONLY),
+        ("Pushed src/api.js; src/store.js is next", API_ONLY),
+        ("Pushed src/api.js. Depends on: src/store.js (elf-1)", API_ONLY),
+        ("@elf-1 **have you pushed src/store.js?**", []),
+        ("Waiting on elf-1's src/store.js, so I pushed src/api.js with a fake store", API_ONLY),
+    ],
+)
+def test_every_negation_rule_is_anchored_next_to_the_file_or_its_negated_verb(message, expected):
+    # Round 3 of the verifiers on e27e58e: its looser rules hid real claims (a later "?", "haven't" negating another
+    # verb, "is not" after a file) and contradicted files the elf said it waits for ("I pushed" another file, "owns").
+    assert _kind(_receipts(message, agent="elf-2", facts=FILE_FACTS), "file") == expected
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("elf-2/ghost wasn't rebased, merged it as is", [("branch elf-2/ghost", "contradicted")]),
+        ("Fixed and pushed: elf-2/ghost isn't failing anymore", [("branch elf-2/ghost", "contradicted")]),
+        ("Pushed elf-2/ghost at 1234abc is not flaky anymore", [("commit 1234abc", "contradicted"), ("branch elf-2/ghost", "contradicted")]),
+    ],
+)
+def test_branch_and_commit_claims_keep_their_own_after_word_rule(message, expected):
+    # e27e58e widened the after-word rule shared by branch, commit and test claims: "isn't failing" hid these.
+    facts = BundleFacts(available=True, branches=frozenset({"elf-2/api"}), head_files=FILE_FACTS.head_files)
+    rep = _receipts(message, agent="elf-2", facts=facts)
+    assert [(c.claim, c.verdict) for c in rep.claims if c.kind in {"branch", "commit"}] == expected
