@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -236,3 +237,21 @@ def test_an_octopus_merge_line_of_the_merge_graph_records_its_sha():
     graph = "*-.   3988ce4 (HEAD -> main) Merge three\n|\\ \\  \n| | * 1234abc c\n* | | 44e58f7 init"
     rep = _receipts("merged 3988ce4", summary={"merge_graph": graph})
     assert _kind(rep, "commit") == [("commit 3988ce4", "verified")]
+
+
+# ----------------------------------------------------------------------------- commits_by_agent: one entry per commit
+
+
+@pytest.mark.parametrize("separator", ["\r", "\x0b", "\x0c", "\x1c", "\x85", "\u2028"])
+def test_commits_by_agent_keeps_one_entry_per_commit_whatever_its_subject(monkeypatch, separator):
+    # `git log --format='%h %s'` prints one commit per "\n"; splitlines() made a forged entry of the subject's tail.
+    import elves.orchestrator as orchestrator
+
+    stdout = f"c640237 fix{separator}c0ffee1 forged\n44e58f7 init\n"
+    monkeypatch.setattr(
+        orchestrator, "exec_with_retry", lambda *_a, **_kw: SimpleNamespace(exit_code=0, stdout=stdout, stderr="")
+    )
+    entries = orchestrator._git_commits(SimpleNamespace(id="sbx-test"), "main..origin/elf-1/store")
+    assert entries == [f"c640237 fix{separator}c0ffee1 forged", "44e58f7 init"]
+    rep = _receipts("READY store c0ffee1", summary={"commits_by_agent": {"elf-1": entries}})
+    assert _kind(rep, "commit") == [("commit c0ffee1", "contradicted")]

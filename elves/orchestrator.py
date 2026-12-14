@@ -1063,7 +1063,9 @@ def _start_dashboard(run: _Run, *, interval: float) -> tuple[LiveDashboard | Non
 
 def _git_commits(sandbox: Any, rev_range: str) -> list[str]:
     res = exec_with_retry(sandbox, f"git log --format='%h %s' {rev_range}", cwd=WORK, timeout_seconds=60)
-    return [line.strip() for line in res.stdout.splitlines() if line.strip()] if res.exit_code == 0 else []
+    # One commit per "\n": a subject may hold \r, \x0b or \u2028, and splitlines() would turn its tail into a fake
+    # "<sha> <subject>" entry, whose leading SHA receipts then count as a recorded commit.
+    return [line.strip() for line in res.stdout.split("\n") if line.strip()] if res.exit_code == 0 else []
 
 
 def _team_lines(plan: WorkshopPlan, me: str) -> str:
