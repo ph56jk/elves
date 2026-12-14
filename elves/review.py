@@ -103,6 +103,10 @@ def is_reviewer_identity(name: str) -> bool:
     return str(name).startswith(REVIEWER_IDENTITY_PREFIX)
 
 
+# What json raises for text it cannot read: a malformed document, or one nested deeper than its scanner allows.
+_UNREADABLE_JSON = (ValueError, RecursionError)
+
+
 def _embedded_json_dicts(text: str) -> list[dict[str, Any]]:
     decoder = json.JSONDecoder()
     found: list[dict[str, Any]] = []
@@ -113,7 +117,7 @@ def _embedded_json_dicts(text: str) -> list[dict[str, Any]]:
             break
         try:
             obj, end = decoder.raw_decode(text, start)
-        except ValueError:
+        except _UNREADABLE_JSON:
             idx = start + 1
             continue
         if isinstance(obj, dict):
@@ -124,15 +128,19 @@ def _embedded_json_dicts(text: str) -> list[dict[str, Any]]:
 
 def _extract_candidate_texts(raw: str) -> list[str]:
     """Texts that may hold the verdict: each stream frame's texts, newest frame first (a reviewer's final answer
-    comes after any draft verdict it wrote on the way), then the whole raw output."""
+    comes after any draft verdict it wrote on the way), then the whole raw output.
+
+    Frames are split on "\\n" only, as the brain runner captured them: ``str.splitlines()`` also breaks at U+2028,
+    U+2029 and U+0085, which Claude Code (JSON.stringify) and Codex (serde_json) leave raw inside JSON strings.
+    """
     frames: list[list[str]] = []
-    for line in raw.splitlines():
+    for line in raw.split("\n"):
         stripped = line.strip()
         if not stripped:
             continue
         try:
             frame = json.loads(stripped)
-        except ValueError:
+        except _UNREADABLE_JSON:
             continue
         if not isinstance(frame, dict):
             continue
@@ -172,9 +180,9 @@ def _review_dicts(candidate: str) -> list[dict[str, Any]]:
                     nested = json.loads(parsed["result"])
                     if isinstance(nested, dict) and "verdict" in nested:
                         return [nested]
-                except ValueError:
+                except _UNREADABLE_JSON:
                     pass
-    except ValueError:
+    except _UNREADABLE_JSON:
         pass
     # Position order, fenced or not: the embedded scan also finds the objects inside ```json fences, so a draft in a
     # fence never outranks a bare final verdict written after it.
