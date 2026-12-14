@@ -401,3 +401,21 @@ def test_readme_first_screen_says_what_elves_does_and_puts_the_zero_key_demo_bef
     positions = [readme.index(marker) for marker in order]
     assert positions == sorted(positions)
     assert "Todo API run #9: 238 s vs 724 s for run #6, before two speed-ups (3.04×, combined effect" in readme
+
+
+def test_readme_report_screenshot_is_todays_demo_report_of_run_10() -> None:
+    """docs/img/report.png was Run #8's report as rendered on 2026-12-10: old title, present-tense contained notice,
+    no receipts. It is now the report `elves demo` writes for Run #10, and a script regenerates it."""
+    import hashlib
+    import struct
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "![The HTML report elves demo writes for real Run #10](docs/img/report.png)" in readme
+    assert "`uv run --python 3.13 python scripts/make_report_png.py` regenerates it from the bundled recording" in readme
+    script = (ROOT / "scripts" / "make_report_png.py").read_text(encoding="utf-8")
+    assert 'JOB = "20261210-1622Z-north-pole-workshop-dashboard"' in script and "WIDTH = 1400" in script
+    assert "default=2200" in script and "run_demo(" in script  # the report the demo writes, not a hand-made page
+    png = (DOCS / "img" / "report.png").read_bytes()
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", png[16:24]) == (1400, 2200)
+    old = "0d68d939e74fdcf5ab0ab42b3a306b7d1ac3b3d0f6641cfaab1dce9ca955872c"  # 507391b, Run #8 of 2026-12-10
+    assert hashlib.sha256(png).hexdigest() != old

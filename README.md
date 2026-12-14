@@ -282,7 +282,9 @@ Example `elves run` summary output (from live Run `#8`; interactive terminals al
 <details>
 <summary>Screenshots: HTML report & live terminal dashboard</summary>
 
-![Elves Secret Santa HTML report](docs/img/report.png)
+![The HTML report elves demo writes for real Run #10](docs/img/report.png)
+
+*The top of the HTML report `elves demo` writes for real Run #10, 1400 px wide; `uv run --python 3.13 python scripts/make_report_png.py` regenerates it from the bundled recording.*
 
 ![elves demo: the terminal dashboard replaying real Run #10, 5 minutes in](docs/img/watch.png)
 
