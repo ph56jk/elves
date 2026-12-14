@@ -347,6 +347,23 @@ def test_repo_with_a_detached_head_builds_on_master(monkeypatch):
     assert {"src/legacy.js", "src/store.js", "src/api.js"} <= set(h.main_tree())
 
 
+def test_repo_whose_head_names_a_missing_branch_builds_on_the_existing_one(monkeypatch):
+    """A server created with `git init --bare` (HEAD -> main) where only `trunk` was ever pushed: symbolic-ref
+    still answers `main`. Santa must not start the job from that empty, unborn branch."""
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    up = seed_upstream(h.world, REPO_URL, JS_FILES, head="main", head_missing=True, branches={"trunk": None})
+    h.run(repo_url=REPO_URL)
+    summary = h.assert_clean_exit("done")
+    info = summary["repo_info"]
+    assert (info["default_branch"], info["file_count"], info["package_manager"]) == ("trunk", 4, "npm")
+    assert "Default branch: `trunk`" in h.scenario.plans[0] and "src/legacy.js" in h.scenario.plans[0]
+    [contract] = contract_commits(h)
+    assert contract.parents == (up.refs["trunk"],)  # on top of the upstream code, not a new root commit
+    repo = h.world.job_repo(h.job_id)
+    assert "main" not in repo.refs and h.world.is_ancestor(contract.sha, repo.refs["trunk"])
+    assert {"src/legacy.js", "src/store.js", "src/api.js"} <= set(h.main_tree())
+
+
 class AnsweringSandbox:
     """Answers each command with the first ``answers`` entry whose key it contains; anything else succeeds."""
 
@@ -594,3 +611,14 @@ def test_real_git_detached_upstream_head_falls_back_to_master(real):
     assert [c for c in real.sb.commands if c[1] == 2] == [], "a shell syntax error"
     assert git(real, "symbolic-ref", "--short", "HEAD", cwd=real.work).strip() == "master"
     assert git(real, "rev-parse", "HEAD", cwd=real.work).strip() == tip  # the branch tip, not the detached commit
+
+
+@needs_git
+def test_real_git_head_naming_a_missing_branch_falls_back_to_an_existing_one(real):
+    from elves.orchestrator import _clone_and_inspect_repo
+
+    url = make_upstream(real, branch="trunk", commits=2, head="main")  # HEAD -> refs/heads/main, never created
+    main_branch, tree, info = _clone_and_inspect_repo(real.sb, real.repo, url)
+    assert (main_branch, info["file_count"], "package.json" in tree) == ("trunk", 3, True), real.sb.commands
+    assert git(real, "symbolic-ref", "--short", "HEAD", cwd=real.work).strip() == "trunk"
+    assert git(real, "ls-files", cwd=real.work).split() == ["README.md", "history.txt", "package.json"]
