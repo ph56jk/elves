@@ -150,6 +150,27 @@ def large_report_data() -> ReportData:
     return _report_data()
 
 
+def _scaled_report_data(data: ReportData, scale: int = 40) -> ReportData:
+    """A same-shaped smaller input for measured scaling bounds (the large job is 40x this one)."""
+    scaled = ReportData(
+        job_id=data.job_id,
+        task=data.task,
+        meta=data.meta,
+        plan=data.plan,
+        summary=data.summary,
+        board=data.board,
+        chat=data.chat[::scale],
+        tool_logs={agent: events[::scale] for agent, events in data.tool_logs.items()},
+    )
+    scaled.receipts = verify_job_receipts(scaled)
+    return scaled
+
+
+@pytest.fixture(scope="module")
+def small_report_data(large_report_data: ReportData) -> ReportData:
+    return _scaled_report_data(large_report_data)
+
+
 def _seed_replay_disk(disk: MemDisk, chat: list[ChatMessage], logs: dict[str, list[LogEvent]]) -> None:
     job_id = "perf-large"
     write_task(disk, job_id, "Large synthetic performance job")
@@ -192,14 +213,28 @@ def test_watch_replay_large_job_is_time_bounded(large_report_data: ReportData) -
     assert elapsed < 5.0, f"large replay took {elapsed:.2f}s for 160 frames"
 
 
-def test_html_report_large_job_is_time_bounded(large_report_data: ReportData) -> None:
+def _html_seconds(data: ReportData) -> float:
+    started = time.perf_counter()
+    render_report_html(data, now_ms=T0_MS + SPAN_MS)
+    return time.perf_counter() - started
+
+
+def test_html_report_large_job_is_time_bounded(large_report_data: ReportData, small_report_data: ReportData) -> None:
+    small_before = _html_seconds(small_report_data)
+
     started = time.perf_counter()
     html = render_report_html(large_report_data, now_ms=T0_MS + SPAN_MS)
     elapsed = time.perf_counter() - started
 
+    small_after = _html_seconds(small_report_data)
+    baseline = (small_before + small_after) / 2
+
     assert html.count('class="msg"') == CHAT_LINES
     assert 'class="swimlane-svg"' in html
-    assert elapsed < 5.0, f"large HTML report render took {elapsed:.2f}s"
+    # 40x input should cost close to 40x time. Five times that ratio still passes constant-factor
+    # slowdowns on loaded CI, while the quadratic receipt-verdict regrouping was orders of magnitude over it.
+    budget = baseline * 200
+    assert elapsed < budget, f"large HTML render took {elapsed:.2f}s (scaled budget {budget:.2f}s)"
 
 
 def test_markdown_report_large_job_is_time_bounded(large_report_data: ReportData) -> None:
