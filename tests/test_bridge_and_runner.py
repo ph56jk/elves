@@ -105,16 +105,18 @@ def test_clean_claude_env_strips_exact_credentials_without_mutating_the_input():
     assert cleaned == {"PATH": "/bin", "XDG_CONFIG_HOME": "/tmp/xdg"}
 
 
-def test_claude_login_method_returns_none_for_non_json_output(monkeypatch):
-    def fake_run(*args, **kwargs):
-        return SimpleNamespace(stdout="not json")
+def test_claude_login_method_raises_for_non_json_output(monkeypatch):
+    # Not a logged-out status: None would be reported as "not logged in" (tests/test_fix_claude_auth_probe.py).
+    def fake_run(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, 1, stdout="not json", stderr="")
 
     monkeypatch.setattr(
         brain_runner,
         "subprocess",
         SimpleNamespace(run=fake_run, DEVNULL=subprocess.DEVNULL, SubprocessError=subprocess.SubprocessError),
     )
-    assert claude_login_method() is None
+    with pytest.raises(brain_runner.ClaudeAuthProbeError, match="exited 1 without a JSON status: not json"):
+        claude_login_method()
 
 
 @pytest.mark.parametrize("stdout", ["[]", '["loggedIn"]', '"loggedIn"', "null", "42"])

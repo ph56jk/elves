@@ -26,6 +26,7 @@ from .brains.base import (
     resolve_cli_binary,
 )
 from .models import LogEvent
+from .preflight import PreflightError
 from .workshop import append_log_event
 
 _KEEP_ENV_EXACT = frozenset(
@@ -74,16 +75,47 @@ def clean_claude_env(base: dict[str, str] | None = None) -> dict[str, str]:
     return {key: value for key, value in src.items() if _keep_env_var(key)}
 
 
+class ClaudeAuthProbeError(PreflightError):
+    """``claude auth status`` itself failed, so whether Claude Code is logged in is unknown."""
+
+
+_AUTH_PROBE_HINT = "Run `claude auth status` yourself to see what it reports, fix that, then retry."
+
+
 def claude_login_method() -> str | None:
-    """Auth method Claude Code uses once token variables are removed ('claude.ai' = the subscription login)."""
+    """Auth method Claude Code uses once token variables are removed ('claude.ai' = the subscription login).
+
+    ``None`` means Claude Code is not installed or reports no login. A probe that fails any other way raises
+    ``ClaudeAuthProbeError`` naming the failure: callers word ``None`` as "not logged in", which would send a
+    logged-in user to /login.
+    """
     try:
         done = subprocess.run(
             [resolve_cli_binary("claude"), "auth", "status"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
             encoding="utf-8", errors="replace", env=clean_claude_env(),
         )
+    except FileNotFoundError:
+        return None  # not installed: claude_auth_problem() says so
+    except subprocess.TimeoutExpired as exc:
+        raise ClaudeAuthProbeError(
+            f"Could not check the Claude Code login: `claude auth status` did not answer within {exc.timeout}s.",
+            _AUTH_PROBE_HINT,
+        ) from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ClaudeAuthProbeError(
+            f"Could not check the Claude Code login: `claude auth status` could not run ({exc}).", _AUTH_PROBE_HINT
+        ) from exc
+    try:
         info = json.loads(done.stdout)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
+    except (TypeError, ValueError) as exc:
+        # Redact before cutting, so the cut never leaves half a secret the redaction no longer recognises.
+        said = redact_secrets(" ".join(f"{done.stdout or ''} {done.stderr or ''}".split()))[:200]
+        detail = f": {said}" if said else ""
+        raise ClaudeAuthProbeError(
+            f"Could not check the Claude Code login: `claude auth status` exited {done.returncode} without a JSON "
+            f"status{detail}.",
+            _AUTH_PROBE_HINT,
+        ) from exc
     if not isinstance(info, dict):  # valid JSON, but not the status object we expect
         return None
     return str(info.get("authMethod")) if info.get("loggedIn") else None
