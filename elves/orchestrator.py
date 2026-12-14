@@ -833,11 +833,24 @@ def _complete_repo_history(run: _Run, result: RunResult, console: Console, *, ti
     """Fetch the history a shallow ``--repo`` clone left out into Santa's checkout, before it is bundled.
 
     A bundle of shallow history names parents it does not contain, so ``git clone`` of it (``elves pull``, the
-    receipts) fails ("remote did not send all necessary objects"). The rest comes from the URL as given (the
-    clone's ``origin`` lost its credentials), passed in the environment rather than the command. A no-op once the
-    checkout is complete and for fresh runs; the shared ``repo.git`` stays shallow; never fails the job.
+    receipts) fails ("remote did not send all necessary objects"). The rest comes from the URL as given, passed in
+    the environment rather than the command. Never a URL with credentials: by now the elves' install and test
+    commands have run in Santa's sandbox (on the QA re-export their app still runs there), so whatever they left
+    running could read the token; such a URL is cloned in full instead (``_clone_and_inspect_repo``). A no-op once
+    the checkout is complete and for fresh runs; the shared ``repo.git`` stays shallow; never fails the job.
     """
     if not run.repo_url or not (result.repo_info or {}).get("shallow"):
+        return
+    if redact_url_userinfo(run.repo_url) != run.repo_url:
+        console.print(
+            safe_text(
+                f"The --repo URL carries credentials, which Elves does not send into a sandbox once agent code ran "
+                f"there: the git bundle keeps only the last {SHALLOW_CLONE_DEPTH} commits, so `elves pull` cannot "
+                "clone it; continuing.",
+                style="yellow",
+            ),
+            soft_wrap=True,
+        )
         return
     command = (
         'if [ "$(git rev-parse --is-shallow-repository)" = true ]; then '
@@ -1147,15 +1160,21 @@ def _clone_and_inspect_repo(
     max_mb: int = MAX_REPO_SIZE_MB,
     depth: int = SHALLOW_CLONE_DEPTH,
 ) -> tuple[str, str, dict[str, Any]]:
-    """Bare-clone ``repo_url`` (shallow first), enforce size limit, checkout WORK, and profile the repo."""
-    shallow_cmd = (
-        f"git clone -q --bare --depth {depth} --no-single-branch -- "
-        f"{shlex.quote(repo_url)} {shlex.quote(repo)}"
-    )
-    res = exec_with_retry(sandbox, shallow_cmd, timeout_seconds=300, rerun_safe=False)  # run twice: "already exists"
-    if res.exit_code == 0:
-        shallow = True
-    else:
+    """Bare-clone ``repo_url`` (shallow first), enforce size limit, checkout WORK, and profile the repo.
+
+    A URL with credentials is cloned in full: this clone, before any agent code runs in the sandbox, is then the only
+    time the token enters one. A shallow clone would need it again to complete the history for the git bundle
+    (``_complete_repo_history``), after the elves' code ran in Santa's sandbox.
+    """
+    shallow = False
+    if redact_url_userinfo(repo_url) == repo_url:
+        shallow_cmd = (
+            f"git clone -q --bare --depth {depth} --no-single-branch -- "
+            f"{shlex.quote(repo_url)} {shlex.quote(repo)}"
+        )
+        res = exec_with_retry(sandbox, shallow_cmd, timeout_seconds=300, rerun_safe=False)  # twice: "already exists"
+        shallow = res.exit_code == 0
+    if not shallow:
         _sh(
             sandbox,
             f"git clone -q --bare -- {shlex.quote(repo_url)} {shlex.quote(repo)}",
@@ -1180,8 +1199,9 @@ def _clone_and_inspect_repo(
         if first_tok and first_tok[0].isdigit():
             size_kb = int(first_tok[0])
             if size_kb > max_mb * 1024:
+                full = "; a URL with credentials is cloned with its full history" if scrubbed_url != repo_url else ""
                 raise OrchestratorError(
-                    f"Repository exceeds the {max_mb} MB limit ({size_kb // 1024} MB cloned)."
+                    f"Repository exceeds the {max_mb} MB limit ({size_kb // 1024} MB cloned{full})."
                 )
 
     sym = exec_with_retry(sandbox, f"git --git-dir={shlex.quote(repo)} symbolic-ref --short HEAD", timeout_seconds=30)

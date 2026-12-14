@@ -8,8 +8,10 @@ are cloned from upstream repositories seeded with ``tests/fakes_repo.py``; the G
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -18,6 +20,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from rich.console import Console
 from typer.testing import CliRunner
 
 from fakes import SHALLOW_BUNDLE_MARK, FakeArchil, E2EHarness, FakeResult, MemDisk, WishListScenario
@@ -284,12 +287,17 @@ def test_repo_clone_failure_fails_cleanly_and_names_the_repo(monkeypatch):
     assert h.claude.calls == [], "Santa planned although there was no repository"
 
 
-def test_repo_over_the_size_cap_fails_cleanly(monkeypatch):
+@pytest.mark.parametrize(("url", "why"), [
+    (REPO_URL, ""),
+    ("https://x-access-token:ghp_ABCDEFGHIJKLMNOPQRSTuvwxyz0123456789@github.com/octo/private.git",
+     "; a URL with credentials is cloned with its full history"),  # so the cap counts all of it
+], ids=["public", "with-credentials"])
+def test_repo_over_the_size_cap_fails_cleanly(monkeypatch, url, why):
     h = E2EHarness(monkeypatch)
-    seed_upstream(h.world, REPO_URL, JS_FILES, head="main", size_kb=600 * 1024)
-    h.run(repo_url=REPO_URL)
+    seed_upstream(h.world, url, JS_FILES, head="main", size_kb=600 * 1024)
+    h.run(repo_url=url)
     summary = h.assert_clean_exit("failed")
-    assert "Repository exceeds the 500 MB limit (600 MB cloned)." in summary["error"]
+    assert f"Repository exceeds the 500 MB limit (600 MB cloned{why})." in summary["error"]
     assert h.claude.calls == []
 
 
@@ -410,18 +418,58 @@ def test_repo_bundle_of_a_deep_history_can_be_cloned(monkeypatch):
     assert "Could not fetch" not in h.console_text()
 
 
-def test_repo_bundle_of_a_deep_private_history_uses_the_credentials_once_more(monkeypatch):
+def test_a_private_repo_is_cloned_in_full_so_its_token_never_returns_to_a_sandbox(monkeypatch):
+    """A URL with credentials is cloned in full: that clone, before any agent code runs, is the only time the token
+    enters a sandbox. A shallow clone needed the token again to complete the history for the bundle, after the elves'
+    install and test commands had run in Santa's sandbox (and, on the QA re-export, while their app still ran there):
+    anything they left running could read it from that command's environment."""
+    import fakes
+
     token = "ghp_ABCDEFGHIJKLMNOPQRSTuvwxyz0123456789"
     url = f"https://x-access-token:{token}@github.com/octo/private.git"
-    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    sent: list[tuple[str, str, str]] = []  # (sandbox, how, command) for every exec and process given the token
+    bundles: list[str] = []  # Santa's bundle exports: after the first QA round, then the final one
+    for how in ("exec", "run"):
+        real = getattr(fakes.ArchilSandbox, how)
+
+        def spy(self, command, *args, _real=real, _how=how, **kwargs):
+            env = kwargs.get("env") or {}
+            if token in command or any(token in str(v) for v in env.values()):
+                sent.append((self.agent, _how, command))
+            if self.agent == "santa" and "git bundle create" in command:
+                bundles.append(command)
+            return _real(self, command, *args, **kwargs)
+
+        monkeypatch.setattr(fakes.ArchilSandbox, how, spy)
+    h = E2EHarness(monkeypatch)  # QA finds a bug and Santa repairs it: the QA re-export runs, the app still up
     seed_upstream(h.world, url, JS_FILES, head="main", history=60)  # only reachable with the credentials
     h.run(repo_url=url)
     summary = h.assert_clean_exit("done")
-    assert summary["bundle_key"] and SHALLOW_BUNDLE_MARK not in bundle_text(h)
+
+    assert len(bundles) == 2
+    assert sent == [("santa", "exec", f"git clone -q --bare -- {shlex.quote(url)} /workshop/repo.git")]
+    assert summary["repo_info"]["shallow"] is False and not h.world.job_repo(h.job_id).shallow
+    assert summary["bundle_key"] and SHALLOW_BUNDLE_MARK not in bundle_text(h)  # complete: `elves pull` can clone it
     assert h.world.job_repo(h.job_id).origin_url == "https://[REDACTED]@github.com/octo/private.git"
-    assert [c for c in santa(h).commands if token in c and "--unshallow" in c] == []  # passed in the environment
     assert [k for k, v in h.world.disk.store.items() if token.encode() in bytes(v)] == []
     assert token not in h.console_text() and "Could not fetch" not in h.console_text()
+
+
+def test_the_bundle_export_never_sends_a_url_with_credentials_into_santas_sandbox():
+    """Even for a shallow clone of a URL with credentials (no run makes one any more): by the bundle export the elves'
+    install and test commands have run in Santa's sandbox, so the history is not completed with the token; the bundle
+    keeps the shallow history and the console says that `elves pull` cannot clone it."""
+    from elves.orchestrator import _complete_repo_history
+
+    token = "ghp_ABCDEFGHIJKLMNOPQRSTuvwxyz0123456789"
+    santa_box = SimpleNamespace(commands=[], exec=lambda command, **kwargs: santa_box.commands.append(command))
+    run = SimpleNamespace(repo_url=f"https://x-access-token:{token}@github.com/octo/private.git", santa=santa_box)
+    console = Console(file=io.StringIO(), width=300)
+    _complete_repo_history(run, SimpleNamespace(repo_info={"shallow": True}), console, timeout=300)
+
+    assert santa_box.commands == []
+    out = console.file.getvalue()
+    assert "carries credentials" in out and "`elves pull` cannot clone it" in out and token not in out
 
 
 def test_repo_bundle_after_a_failed_run_can_be_cloned(monkeypatch):
