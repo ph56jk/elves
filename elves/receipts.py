@@ -99,7 +99,9 @@ _SHA_PATTERNS = (
     re.compile(r"\(\s*`?([0-9a-f]{7,40})`?\s*\)"),
 )
 _LEADING_SHA_RE = re.compile(r"^([0-9a-f]{7,40})\b")
-_GRAPH_SHA_RE = re.compile(r"^[\s*|/\\-]+\s*([0-9a-f]{7,40})\b")
+# The graph prefix of a `git log --graph` line ("* ", "| * ", "*-.   " for an octopus merge); one character class
+# with no overlapping quantifier, so a long indent is matched in linear time.
+_GRAPH_SHA_RE = re.compile(r"^[\s*|/\\.-]+([0-9a-f]{7,40})\b")
 _BRANCH_RE = re.compile(r"(?:origin/|@)?(elf-\d+[/-][a-z0-9][a-z0-9._/-]*)")
 _BARE_BRANCH_PATTERNS = (
     re.compile(r"\borigin/(elf-\d+)\b(?![/-])", re.IGNORECASE),
@@ -565,7 +567,9 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                         known_shas.add(lead.group(1).lower())
 
     merge_graph = "" if facts.available else str(summary.get("merge_graph") or "")
-    for line in merge_graph.splitlines():
+    # Only "\n" ends a graph line: git keeps \r, \x0b, \x85, \u2028 and friends inside a commit subject, and
+    # str.splitlines() would let such a subject start a fake line led by a forged SHA.
+    for line in merge_graph.split("\n"):
         graph_sha = _GRAPH_SHA_RE.match(line)
         if graph_sha:
             known_shas.add(graph_sha.group(1).lower())

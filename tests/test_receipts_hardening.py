@@ -7,7 +7,7 @@ import time
 import pytest
 
 from elves.models import BoardEntry, ChatMessage, LogEvent
-from elves.receipts import _TEST_CMD_RE, BundleFacts, _cut_short_in_log, verify_job_receipts
+from elves.receipts import _GRAPH_SHA_RE, _TEST_CMD_RE, BundleFacts, _cut_short_in_log, verify_job_receipts
 from elves.report import ReportData
 
 PASSED_20 = {"tests_passed": True, "test_counts": {"passed": 20, "failed": 0, "skipped": 0, "total": 20}}
@@ -213,3 +213,26 @@ def test_a_review_with_a_wrong_shaped_verdict_does_not_crash_receipts(verdict):
     )
     done = [(c.verdict, c.evidence) for c in verify_job_receipts(data).claims if c.kind == "done"]
     assert done == [("unverifiable", "no finished review by reviewer-elf-1 recorded")]
+
+
+# ----------------------------------------------------------------------------- the merge graph: one line per newline, matched in linear time
+
+
+def test_a_long_merge_graph_indent_is_matched_in_linear_time():
+    seconds, _ = _seconds(lambda: _GRAPH_SHA_RE.match(" " * 100_000 + "x"))
+    assert seconds < 0.5
+
+
+@pytest.mark.parametrize("separator", ["\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"])
+def test_a_line_separator_in_a_commit_subject_cannot_forge_a_recorded_sha(separator):
+    # git keeps these characters inside %s, and str.splitlines() splits on them: the subject "fix<sep>* c0ffee1"
+    # would start a fake graph line led by a SHA that no commit has.
+    graph = f"* f766aa1 (HEAD -> main) fix{separator}* c0ffee1 forged\n* 44e58f7 init"
+    rep = _receipts("READY store c0ffee1", "merged f766aa1", summary={"merge_graph": graph})
+    assert dict(_kind(rep, "commit")) == {"commit c0ffee1": "contradicted", "commit f766aa1": "verified"}
+
+
+def test_an_octopus_merge_line_of_the_merge_graph_records_its_sha():
+    graph = "*-.   3988ce4 (HEAD -> main) Merge three\n|\\ \\  \n| | * 1234abc c\n* | | 44e58f7 init"
+    rep = _receipts("merged 3988ce4", summary={"merge_graph": graph})
+    assert _kind(rep, "commit") == [("commit 3988ce4", "verified")]
