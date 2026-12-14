@@ -733,6 +733,8 @@ def test_run_for_real_clones_first_outside_a_checkout_and_every_step_exists(tmp_
     assert outside[4].startswith("#") and "ARCHIL_API_KEY in .env" in outside[4]
     inside = run_for_real_steps(in_checkout=True).splitlines()
     assert inside == outside[5:], "a checkout gets neither the clone nor a cp that could overwrite its real .env"
+    # CLI judge, cycle 8: a fresh checkout has no .env, and the next printed step (`elves init`) needs one
+    assert run_for_real_steps(in_checkout=True, has_env=False).splitlines() == outside[3:]
     assert all(len(line) < 80 for line in outside), "an 80-column terminal must not wrap a command mid-word"
     assert all(line.startswith("# ") or "#" not in line for line in outside), "comments sit on their own lines"
 
@@ -927,3 +929,40 @@ def test_the_demo_report_says_its_disk_counts_leave_out_the_git_objects(tmp_path
     prefix, count = next(iter(sorted(snap.skipped.items())))
     assert count == 126 and prefix.endswith("repo.git/")
     assert f"it left out {prefix} (126 git objects); export/repo.bundle holds the same history." in html
+
+
+def test_the_report_path_is_tried_for_writing_before_the_replay(tmp_path, monkeypatch):
+    """CLI judge, cycle 8: `--report` on a read-only file passed the folder check, the whole replay played, and the
+    write then failed as "Could not play the demo: ... (for example `ls -l .env`)"."""
+    import stat
+
+    fresh =tmp_path / "new" / "report.html"
+    assert report_target(fresh) == fresh.resolve() and not fresh.exists(), "the probe leaves no empty file behind"
+    kept = tmp_path / "kept.html"
+    kept.write_text("old", encoding="utf-8")
+    assert report_target(kept) == kept.resolve() and kept.read_text(encoding="utf-8") == "old"
+    locked = tmp_path / "locked.html"
+    locked.write_text("old", encoding="utf-8")
+    os.chmod(locked, stat.S_IREAD)
+    try:
+        if os.access(locked, os.W_OK):
+            pytest.skip("this user can write a read-only file (root)")
+        with pytest.raises(DemoError, match="Cannot write the report to .*pass --report with a file or folder"):
+            report_target(locked)
+    finally:
+        os.chmod(locked, stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_a_report_write_that_fails_after_the_replay_is_one_demo_error_line(tmp_path, monkeypatch):
+    original = Path.write_text
+
+    def refuse(self, *args, **kwargs):
+        if self.name == "late.html":
+            raise PermissionError(13, "Permission denied")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", refuse)
+    snapshot = load_snapshot(snapshot_mod.find_bundled_snapshot("secret-santa"))
+    with pytest.raises(DemoError, match="Cannot write the report to .*late.html .*Permission denied"):
+        run_demo(snapshot, console=Console(file=io.StringIO(), width=80), replay=False,
+                 report_path=tmp_path / "late.html", open_browser=False)

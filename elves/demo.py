@@ -10,6 +10,7 @@ number comes from the recorded objects.
 from __future__ import annotations
 
 import math
+import os
 import re
 import shutil
 import time
@@ -331,6 +332,16 @@ def report_target(report_path: Path | None) -> Path | None:
         ) from exc
     if target.is_dir():
         raise DemoError(f"Cannot write the report to {target}: it is a folder.")
+    existed = target.exists()
+    try:  # a read-only file or folder fails now, not after the whole replay
+        with open(target, "a", encoding="utf-8"):
+            pass
+    except OSError as exc:
+        raise DemoError(
+            f"Cannot write the report to {target} ({exc.strerror or exc}); pass --report with a file or folder you can write to."
+        ) from exc
+    if not existed:
+        target.unlink(missing_ok=True)
     return target
 
 
@@ -531,8 +542,13 @@ def run_demo(
         )
         html = render_report_html(report_data, banner_html=banner, title_prefix="Elves demo report")
         written = target
-        written.parent.mkdir(parents=True, exist_ok=True)
-        written.write_text(html, encoding="utf-8")
+        try:  # still possible if the path changed during the replay: one line, not "Could not play the demo"
+            written.parent.mkdir(parents=True, exist_ok=True)
+            written.write_text(html, encoding="utf-8")
+        except OSError as exc:
+            raise DemoError(
+                f"Cannot write the report to {written} ({exc.strerror or exc}); pass --report with a file or folder you can write to."
+            ) from exc
         console.print(safe_text(f"Report:   {written}"), soft_wrap=True)
         if open_browser:
             try:
@@ -572,7 +588,8 @@ def run_demo(
         console.print(safe_text("Code:     add --pull DIR to import the code the elves wrote (git bundle, nothing runs)", style="dim"))
 
     console.rule("[bold]Run it for real[/bold]")
-    console.print(safe_text(run_for_real_steps(in_checkout=in_source_checkout())), soft_wrap=True)
+    has_env = Path(".env").is_file() or bool(os.environ.get("ARCHIL_API_KEY"))
+    console.print(safe_text(run_for_real_steps(in_checkout=in_source_checkout(), has_env=has_env)), soft_wrap=True)
     return DemoResult(job_id=job, report_path=written, receipts_line=receipts_line, speed=used_speed, opened=opened, pulled_to=pulled_to)
 
 
@@ -588,25 +605,18 @@ def in_source_checkout(root: Path | None = None) -> bool:
     return any(line.replace(" ", "") == 'name="elves"' for line in text.splitlines())
 
 
-def run_for_real_steps(*, in_checkout: bool) -> str:
+def run_for_real_steps(*, in_checkout: bool, has_env: bool = True) -> str:
     """The commands after the demo, one per line so they paste into bash and Windows PowerShell 5.1 alike.
 
     `elves demo` is often started with `uvx --from git+...` outside any clone, where `uv run elves` would not find
-    Elves, so the clone comes first there. Only a fresh clone gets `cp .env.example .env`: in an existing checkout it
-    could overwrite a real .env. Each comment has its own line (``#`` starts a comment in both shells), so no line is
+    Elves, so the clone comes first there. `cp .env.example .env` is printed for a fresh clone and for a checkout
+    without a .env (``has_env`` false: no .env file and no ARCHIL_API_KEY in the environment), never where it could
+    overwrite a real .env. Each comment has its own line (``#`` starts a comment in both shells), so no line is
     wider than an 80-column terminal and a command never wraps mid-word.
     """
-    lines = (
-        []
-        if in_checkout
-        else [
-            f"git clone {REPO_URL}",
-            "cd elves",
-            "uv sync",
-            "cp .env.example .env",
-            "# then put your ARCHIL_API_KEY in .env",
-        ]
-    )
+    lines = [] if in_checkout else [f"git clone {REPO_URL}", "cd elves", "uv sync"]
+    if not in_checkout or not has_env:
+        lines += ["cp .env.example .env", "# then put your ARCHIL_API_KEY in .env"]
     lines += [
         "# is Claude Code logged in? (Codex is optional)",
         "uv run elves doctor --offline",
