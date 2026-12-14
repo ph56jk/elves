@@ -70,8 +70,20 @@ def test_a_last_round_that_failed_without_findings_follows_the_earlier_findings(
 
 
 def test_a_last_round_without_a_recorded_result_or_findings_is_not_left_out():
+    # Nothing recorded says it failed, so the line says what is known, not "did not pass".
     rounds = [{"round": 1, "checks_run": 3, "findings": []}]
-    assert _known_issues(rounds) == ["- QA round 1 did not pass (status: unknown) without detailed findings."]
+    assert _known_issues(rounds) == [
+        "- QA round 1 has no recorded result (status: unknown) and no detailed findings."
+    ]
+
+
+@pytest.mark.parametrize("status", ["PASSED", "ok", "pass"])
+def test_a_last_round_recorded_as_passed_is_no_known_issue_whatever_its_status_text(status):
+    # Receipts count passed=True (or a "passed" status in any case) as a passed round; the patch notes of the same
+    # report must not say it did not pass.
+    rounds = [{"round": 1, "passed": True, "status": status, "checks_run": 6, "findings": []}]
+    issues = _known_issues(rounds)
+    assert not any(word in line for line in issues for word in ("did not pass", "no recorded result", "failed")), issues
 
 
 @pytest.mark.parametrize(

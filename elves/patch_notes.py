@@ -259,10 +259,22 @@ def render_patch_notes(data: ReportData) -> str:
                 text = _md_text(finding.get("text"))
                 repair = _md_text(finding.get("repair") or qa.get("status"))
                 issue_lines.append(f"- QA round {_md_text(qa['round'])}: {mention}{text} ({repair})")
-    if qa_rounds and qa_rounds[-1]["status"] != "passed" and not qa_rounds[-1]["findings"]:
+    if qa_rounds and not qa_rounds[-1]["findings"]:
+        # Read the last round the way receipts do: passed=True or a "passed" status in any case is a passed round.
+        raw_rounds = summary.get("qa_rounds")
+        raw_last = raw_rounds[-1] if isinstance(raw_rounds, list) and raw_rounds else None
+        passed_flag = raw_last.get("passed") if isinstance(raw_last, dict) else None
         last_status = _single_line(qa_rounds[-1]["status"])
-        outcome = "failed" if last_status == "failed" else f"did not pass (status: {_md_text(last_status)})"
-        issue_lines.append(f"- QA round {_md_text(qa_rounds[-1]['round'])} {outcome} without detailed findings.")
+        last_round = _md_text(qa_rounds[-1]["round"])
+        if passed_flag is True or last_status.lower() == "passed":
+            pass
+        elif passed_flag is False or last_status.lower() == "failed":
+            issue_lines.append(f"- QA round {last_round} failed without detailed findings.")
+        else:
+            issue_lines.append(
+                f"- QA round {last_round} has no recorded result (status: {_md_text(last_status)}) "
+                "and no detailed findings."
+            )
     for agent, viol in sorted(violations_by_agent.items(), key=lambda kv: agent_sort_key(kv[0])):
         if viol:
             issue_lines.append(
