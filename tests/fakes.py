@@ -1260,10 +1260,19 @@ class FakeGit:
                 return 128
             self.out("true\n" if target.shallow else "false\n")
             return 0
-        verify, quiet, short = "--verify" in a, "--quiet" in a or "-q" in a, "--short" in a
+        verify, quiet = "--verify" in a, "--quiet" in a or "-q" in a
+        short_flags = [x for x in a if x == "--short" or x.startswith("--short=")]
+        short = int(short_flags[-1].split("=", 1)[1]) if short_flags and "=" in short_flags[-1] else 7
         abbrev = "--abbrev-ref" in a
+        revs = [x for x in a if not x.startswith("-")]
+        if (verify or short_flags) and len(revs) != 1:
+            # Like real git: --verify, which --short implies, takes exactly one revision
+            # (``git rev-parse --short HEAD origin/x`` dies; Elves once shipped exactly that call).
+            if not quiet:
+                self.err("fatal: Needed a single revision\n")
+            return 1 if quiet else 128
         outs = []
-        for ref in (x for x in a if not x.startswith("-")):
+        for ref in revs:
             if abbrev and ref == "HEAD":
                 wt = self.wt()
                 if wt is None:
@@ -1275,7 +1284,7 @@ class FakeGit:
                 if not quiet:
                     self.err(f"fatal: ambiguous argument '{ref}': unknown revision or path not in the working tree.\n")
                 return 1 if verify else 128
-            outs.append(sha[:7] if short else sha)
+            outs.append(sha[:short] if short_flags else sha)
         self.out("".join(o + "\n" for o in outs))
         return 0
 
