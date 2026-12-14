@@ -154,8 +154,8 @@ def test_other_missing_files_are_not_reported_as_missing_claude():
     exc = FileNotFoundError(2, "No such file or directory", "input.txt")
     message, hint = format_friendly_error(exc)
     assert "Claude Code" not in message
-    assert "Network or operating-system error" in message
-    assert hint is not None and "network connection" in hint
+    assert message == "[Errno 2] No such file or directory: 'input.txt'"  # a missing file, not a network error
+    assert hint is None
 
 
 @pytest.mark.parametrize(

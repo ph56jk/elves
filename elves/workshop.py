@@ -313,7 +313,9 @@ def render_disk_tree(disk: Any, job_id: str) -> str:
     listing = disk.list_objects(prefix, recursive=True)
     objects = getattr(listing, "objects", None) or []
     if not objects:
-        raise FileNotFoundError(f"No objects found on the workshop disk for job {job_id} ({prefix}).")
+        raise FileNotFoundError(
+            f"No objects found on the workshop disk for job {job_id} ({prefix}). Run `elves jobs` to list the job ids."
+        )
 
     entries: list[tuple[str, int]] = []
     repo_count = 0

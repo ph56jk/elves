@@ -212,6 +212,10 @@ def _format_os_error(exc: OSError) -> tuple[str, str | None]:
             _with_detail("Could not access a local file", detail),
             "Check that the file named above exists and that you can write to it (for example `ls -l .env`).",
         )
+    if isinstance(exc, (FileNotFoundError, FileExistsError)):
+        # Something is missing or already there (a mistyped job id, a job without a git bundle, a non-empty pull
+        # destination, a local file): the message names it, and the network hint below would point elsewhere
+        return _finish(detail or ("Not found." if isinstance(exc, FileNotFoundError) else "Already exists."))
     if isinstance(exc, TimeoutError):
         prefix = "Network operation timed out"
     elif isinstance(exc, ConnectionError):

@@ -209,8 +209,8 @@ def test_missing_claude_dispatch_covers_posix_windows_and_message_only_forms(exc
 def test_other_missing_files_do_not_match_the_claude_binary_branch(exc):
     message, hint = format_friendly_error(exc)
     assert "Claude Code" not in message
-    assert "operating-system" in message
-    assert hint is not None and "network connection" in hint
+    assert "No such file or directory" in message and "operating-system" not in message
+    assert hint is None  # a missing file is not a network problem
 
 
 @pytest.mark.parametrize(
