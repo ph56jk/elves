@@ -243,8 +243,15 @@ def test_missing_binary_stops_before_auth(monkeypatch):
     report = run_doctor(settings(), brains=["claude"], offline=True, auth_runner=forbidden_auth)
     result = report.results[0]
     assert result.installed is False
+    assert result.env_clean is True
     assert result.isolation == "not_installed"
     assert result.detail == "'claude' executable not found in PATH"
+
+    console = Console(file=io.StringIO(), force_terminal=False, width=140)
+    console.print(format_doctor_table(report))
+    rendered = console.file.getvalue()
+    assert "not installed" in rendered
+    assert "not logged in" not in rendered
 
 
 def test_offline_success_does_not_touch_archil_and_deduplicates(installed_binaries, monkeypatch):

@@ -372,6 +372,18 @@ def test_codex_auth_and_jsonl_event_parsing():
     risky = adapter.check_auth(AuthRunner(AuthResult(stdout="Logged in using API key")))
     assert risky.billing_risk is True
 
+    noisy_unauth = adapter.check_auth(
+        AuthRunner(
+            AuthResult(
+                stdout="",
+                stderr="WARNING: proceeding even though we could not create PATH aliases\nNot logged in\n",
+                returncode=1,
+            )
+        )
+    )
+    assert noisy_unauth.logged_in is False
+    assert noisy_unauth.detail == "Codex is not logged in"
+
     event = adapter.parse_event(
         json.dumps(
             {

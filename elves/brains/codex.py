@@ -104,6 +104,8 @@ class CodexAdapter(BrainAdapter):
         run = runner or default_auth_runner
         try:
             result = run([resolve_cli_binary("codex"), "login", "status"], env=self.env_allowlist(), timeout=30)
+        except FileNotFoundError:
+            return AuthStatus(False, detail="Codex CLI (`codex`) is not installed or not on PATH")
         except (OSError, subprocess.SubprocessError) as exc:
             return AuthStatus(False, detail=f"codex login status failed: {exc}")
         output = result_output(result)
@@ -124,6 +126,8 @@ class CodexAdapter(BrainAdapter):
                     detail="codex debug models failed; cannot strip built-in apply_patch tool",
                 )
             return AuthStatus(True, auth_method="chatgpt", billing_risk=False, detail="ChatGPT subscription login")
+        if "not logged in" in lower:
+            return AuthStatus(False, detail="Codex is not logged in")
         return AuthStatus(False, detail=output or "Codex is not logged in")
 
     def prepare_invocation(

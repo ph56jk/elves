@@ -162,17 +162,17 @@ def _static_check(adapter: BrainAdapter, auth_runner: Any) -> tuple[BrainDoctorR
         result.ok = False
         return result, False
 
+    env_out = adapter.env_allowlist(dict(_ENV_PROBE))
+    result.env_clean = not any(key in env_out for key in _ENV_SECRET_NAMES)
+    env_detail = "" if result.env_clean else "environment allowlist leaks secret variables"
+
     result.binary_path = shutil.which(adapter.binary_name)
     result.installed = result.binary_path is not None
     if not result.installed:
         result.isolation = "not_installed"
-        result.detail = f"{adapter.binary_name!r} executable not found in PATH"
+        result.detail = _join_detail(env_detail, f"{adapter.binary_name!r} executable not found in PATH")
         result.ok = False
         return result, False
-
-    env_out = adapter.env_allowlist(dict(_ENV_PROBE))
-    result.env_clean = not any(key in env_out for key in _ENV_SECRET_NAMES)
-    env_detail = "" if result.env_clean else "environment allowlist leaks secret variables"
 
     try:
         auth = adapter.check_auth(runner=auth_runner)
@@ -563,7 +563,11 @@ def _redacted_text(value: Any) -> Text:
 def format_doctor_table(report: DoctorReport) -> Table:
     table = Table("Brain", "Enabled", "Auth", "Env Clean", "Isolation", "Tools (MCP / Local)", "Detail")
     for result in report.results:
-        if result.billing_risk:
+        if not result.enabled:
+            auth = "-"
+        elif result.isolation == "not_installed":
+            auth = "not installed"
+        elif result.billing_risk:
             auth = "billing risk"
         elif result.logged_in:
             auth = result.auth_method or "logged in"
