@@ -301,8 +301,9 @@ def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
                         f"Refusing to check out job {job_id}: " + "; ".join(problems[:10])
                         + ". Nothing was written."
                     )
+                # Persist this beyond the initial checkout: a clean HEAD can hide symlink-bearing side branches.
+                git.must(target, "config", "core.symlinks", "false", what="git config")
                 if symlinks:
-                    git.must(target, "config", "core.symlinks", "false", what="git config")
                     warnings.append(_describe_symlinks(git, target, symlinks))
                 git.must(target, "reset", "-q", "--hard", "HEAD", what="git checkout")
         except BaseException:
