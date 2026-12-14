@@ -52,6 +52,7 @@ from .watch_format import (
     phase_index,
     progress_ratio,
     qa_status,
+    running_call_text,
     short_sandbox_id,
     sort_agents,
     status_counts,
@@ -531,8 +532,7 @@ class WatchView:
         started = self.in_flight.get(agent)
         active = status_style("working")
         if started is not None and (finished is None or started.ts_ms > finished.ts_ms):
-            text = Text(tool_call_text(started), style=active)
-            text.append(" (running)", style=active)
+            text = Text(running_call_text(started), style=active)
             return text, Text(self._age(started.ts_ms) or "", style=active)
         if finished is None:
             return Text("-", style=MUTED_STYLE), Text("")

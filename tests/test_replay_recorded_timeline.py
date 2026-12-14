@@ -173,3 +173,28 @@ def test_the_fold_summary_names_the_statuses_that_need_eyes_first() -> None:
         "1 failed: elf-9 · 1 working: qa-elf · 6 done: elf-1, elf-2, elf-3, elf-4, …"
     )
     assert watch._fold_summary(rows, glyphs, max_names=1) == "1 failed: elf-9 · 1 working · 6 done"
+
+
+def test_an_elf_blocked_in_chat_read_shows_as_waiting_for_its_teammate() -> None:
+    """Replay judge, cycle 6: Run #10's soft handoff (elf-2 and elf-3 wait in chat_read for elf-1's READY store)
+    showed as 'chatting (running)', the word the dashboard also uses for posting a message."""
+    data = _recorded(RUN_10)
+    start, _ = replay_time_bounds(data)
+    lines = _narrow(snapshot_at(data, start + 135_000, speed=30.0))
+    for agent in ("elf-2", "elf-3"):
+        assert "waiting for an @mention (up to 60s)" in _row(lines, agent)
+    assert "(running)" in _row(lines, "elf-1") and "chatting" not in "\n".join(lines)
+
+
+def test_running_call_text_names_the_wait_and_keeps_other_calls_running() -> None:
+    from elves.watch_format import running_call_text
+
+    def call(tool: str, **args: object) -> LogEvent:
+        return LogEvent(ts_ms=NOW_MS, agent="elf-2", tool=tool, args=args)
+
+    assert running_call_text(call("chat_read", wait_seconds=60, mentions_only=True)) == "waiting for an @mention (up to 60s)"
+    assert running_call_text(call("chat_read", wait_seconds=2.5)) == "waiting for a chat message (up to 2.5s)"
+    for no_wait in (0, None, True, "60", float("nan")):
+        assert running_call_text(call("chat_read", wait_seconds=no_wait)) == "chatting (running)"
+    assert running_call_text(call("chat_say", message="hi")) == "chatting (running)"
+    assert running_call_text(call("bash", command="npm test")) == "$ npm test (running)"

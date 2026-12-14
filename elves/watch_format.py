@@ -243,6 +243,19 @@ def tool_call_text(event: LogEvent) -> str:
     return tool_activity(event)
 
 
+def running_call_text(event: LogEvent) -> str:
+    """A call still in flight: a ``chat_read`` that blocks for a teammate reads as waiting, not ``chatting``.
+
+    In Run #10 elf-2 and elf-3 sat ~25 s in ``chat_read(wait_seconds=60, mentions_only=True)`` until elf-1's
+    ``READY store`` arrived: the soft handoff the dashboard should show. A finished call keeps ``chatting``."""
+    if (event.tool or "") == "chat_read":
+        wait = event.args.get("wait_seconds")
+        if isinstance(wait, (int, float)) and not isinstance(wait, bool) and math.isfinite(wait) and wait > 0:
+            target = "an @mention" if event.args.get("mentions_only") is True else "a chat message"
+            return f"waiting for {target} (up to {wait:g}s)"
+    return tool_call_text(event) + " (running)"
+
+
 def highlight_mentions(message: str, style_for: Callable[[str], str]) -> Text:
     """Return chat text with every ``@agent`` mention styled by ``style_for``."""
     text = Text()
