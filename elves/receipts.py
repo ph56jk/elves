@@ -45,8 +45,21 @@ def overall_verdict(verdicts: Iterable[Verdict]) -> Verdict | None:
     return max(verdicts, key=lambda v: _VERDICT_PRIORITY[v], default=None)
 
 
+def _cut_short_in_log(command: str) -> bool:
+    """True for a bash command the bridge's tool log cut short: its first 500 characters plus ``...``."""
+    return len(command) >= 500 and command.endswith("...")
+
+
+# A test run is a test runner in command position: at the start, or after a shell separator (&&, ||, ;, |, &, a
+# subshell's "(" or a newline), optionally after env assignments (CI=1) and a launcher (npx, bunx, yarn, pnpm exec,
+# uv run, poetry run, timeout N). A runner named anywhere else is no run: npm i -D jest, grep -r jest src,
+# git commit -m "add jest tests", cat jest.config.js.
 _TEST_CMD_RE = re.compile(
-    r"\b(?:npm\s+test|node\s+--test|pytest|jest|vitest|mocha|unittest|cargo\s+test|go\s+test|bun\s+test|deno\s+test)\b",
+    r"(?:^|[\n;&|]|(?<!\w)\()\s*(?:[A-Za-z_]\w*=\S*\s+)*"
+    r"(?:(?:npx|bunx|yarn|pnpm\s+exec|uv\s+run|poetry\s+run|timeout\s+\S+)\s+)*"
+    r"(?:npm\s+(?:t|test|run\s+test(?::[\w.:-]+)?)|(?:pnpm|yarn|bun)\s+(?:run\s+)?test(?::[\w.:-]+)?|node\s+--test\S*"
+    r"|python3?\s+-m\s+(?:pytest|unittest)|pytest|jest|vitest|mocha|playwright\s+test|cargo\s+test|go\s+test"
+    r"|deno\s+test|make\s+test|tox)(?![^\s;&|)])",
     re.IGNORECASE,
 )
 
@@ -461,12 +474,12 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
     # A tool log shows that an agent ran a test command, never its result: the bridge logs ok=True for every bash call
     # that returned, whatever its exit code (which is not logged), and ok=False only when the call itself failed.
     agents_ran_tests: set[str] = set()
-    agents_without_test_run: set[str] = set()  # bash calls logged, none of them a test command
+    agents_without_test_run: set[str] = set()  # bash calls logged in full, none of them a test command
     for ag, events in data.tool_logs.items():
         commands = [str(ev.args.get("command") or "") for ev in events if ev.tool == "bash"]
         if any(_TEST_CMD_RE.search(cmd) for cmd in commands):
             agents_ran_tests.add(ag)
-        elif commands:
+        elif commands and not any(_cut_short_in_log(cmd) for cmd in commands):
             agents_without_test_run.add(ag)
 
     final_tests_passed = summary.get("tests_passed", meta.tests_passed if meta else None)

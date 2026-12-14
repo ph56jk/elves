@@ -106,3 +106,78 @@ def test_santa_claims_are_checked_against_its_own_integration_run(message, summa
 def test_a_santa_test_command_without_a_recorded_integration_result_is_unverifiable():
     receipt = _test_receipt("20 pass, 0 fail", agent="santa", logs=[_bash("santa", "npm test")])
     assert receipt.verdict == "unverifiable"
+
+
+# ----------------------------------------------------------------------------- recognising a test run (C2)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "npm test",
+        "npm t",
+        "npm run test",
+        "npm run test:unit -- --runInBand",
+        "pnpm test",
+        "pnpm run test",
+        "yarn test",
+        "yarn run test",
+        "bun test",
+        "bun run test",
+        "npx jest --ci",
+        "npx vitest run",
+        "npx mocha tests/",
+        "npx playwright test",
+        "pnpm exec vitest run",
+        "bunx vitest",
+        "yarn jest",
+        "node --test tests/api.test.js",
+        "node --test-reporter=spec tests/api.test.js",
+        "pytest -q",
+        "python -m pytest -q",
+        "python3 -m unittest discover",
+        "uv run pytest -q",
+        "poetry run pytest -q",
+        "cargo test",
+        "go test ./...",
+        "deno test",
+        "make test",
+        "tox -e py312",
+        "npm install --silent && node --test tests/store.test.js",
+        "cd app && npm test",
+        "CI=1 NODE_ENV=test npx jest",
+        "git fetch -q origin elf-1/store && git merge -q --no-edit origin/elf-1/store; npm test 2>&1 | tail -20",
+        "(cd web && npm run test)",
+        "npm run lint || npm test",
+        "npm ci\nnpm test",
+        "timeout 300 npm test",
+    ],
+)
+def test_a_test_runner_in_command_position_is_a_test_run(command):
+    receipt = _test_receipt("12 pass, 0 fail", summary=PASSED_20, logs=[_bash("elf-1", command)])
+    assert receipt.verdict == "consistent", receipt.evidence
+    assert "elf-1 ran a test command" in receipt.evidence
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "npm i -D jest",
+        "grep -r jest src",
+        'git commit -m "add jest tests"',
+        "cat jest.config.js",
+        "pip install pytest",
+        "yarn add -D vitest",
+        'git commit -qm "chore(jest): longer timeout"',
+    ],
+)
+def test_a_test_runner_named_anywhere_else_is_not_a_test_run(command):
+    receipt = _test_receipt("12 pass, 0 fail", summary=PASSED_20, logs=[_bash("elf-1", command)])
+    assert receipt.verdict == "contradicted", receipt.evidence
+
+
+def test_a_command_cut_short_in_the_tool_log_is_no_evidence_of_a_missing_test_run():
+    # The bridge logs the first 500 characters of a command plus "...": a long chain can lose its test step.
+    chained = "git fetch -q origin elf-2/store && git merge -q --no-edit origin/elf-2/store && " * 8 + "npm test"
+    logs = [_bash("elf-1", "ls"), _bash("elf-1", chained[:500] + "...")]
+    assert _test_receipt("12 pass, 0 fail", summary=PASSED_20, logs=logs).verdict == "consistent"
