@@ -11,7 +11,7 @@ You can also pair `--repo` with `--issue` when extending a project from a GitHub
 
 ## What Elves does automatically with `--repo`
 
-1. **URL validation before allocating sandboxes.** `validate_repo_url()` in [elves/repo_inspect.py](../elves/repo_inspect.py) rejects empty values, ASCII control characters, and leading `-` characters (blocking git option-injection payloads such as `--upload-pack=...`) before any sandbox is created.
+1. **URL validation before allocating sandboxes.** `validate_repo_url()` in [elves/repo_inspect.py](../elves/repo_inspect.py) requires a valid remote git URL (`https://`, `http://`, `ssh://`, or `git://` with host and repository path, or SCP-style `user@host:path` such as `git@github.com:org/repo.git`) and rejects empty values, whitespace, ASCII control characters, leading `-` characters (blocking git option-injection payloads such as `--upload-pack=...`), `ext::`, `ftp://`, and `file://` before any sandbox is created.
 2. **Shallow bare clone with clean fallback.** Inside Santa's Archil sandbox (never on your laptop), Elves tries `git clone -q --bare --depth 50 --no-single-branch -- <url> /workshop/repo.git`. If the upstream remote rejects `--depth` (for example, dumb HTTP remotes), it falls back automatically to a full `git clone -q --bare`.
 3. **Credential scrubbing.** Any userinfo embedded in HTTPS URLs (`https://user:token@...`) is redacted via `git remote set-url origin` immediately after the clone so neither sandboxes nor reports retain credentials.
 4. **Repository size cap (`500 MB`).** After bare cloning, Elves checks `du -sk` in Santa's sandbox and stops cleanly if the repository exceeds `MAX_REPO_SIZE_MB` (`500 MB`), avoiding slow copies across forked elf sandboxes.

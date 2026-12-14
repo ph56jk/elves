@@ -13,13 +13,16 @@ The sections below list the concrete symptom first, then the usual cause and fix
 ### Symptoms
 
 - `ARCHIL_API_KEY is not set. Add it to your .env file (see .env.example).`
+- `ARCHIL_API_KEY looks like an Anthropic API key` or `... OpenAI API key` (Elves never prints secret values).
+- `ARCHIL_API_KEY in .env contains whitespace, control characters, or surrounding quotes (value omitted).`
 - `Archil error: ...` with an authentication, authorization, `401`, or `403` message.
 - `uv run elves init` fails before creating or verifying the workshop disk.
 
 ### Causes
 
 - `.env` does not exist in the directory from which you are running Elves, and `ARCHIL_API_KEY` is not exported in your shell.
-- `ARCHIL_API_KEY` is missing, empty, misspelled, or still has the placeholder value from `.env.example`.
+- `ARCHIL_API_KEY` is missing, empty, misspelled, or still has a placeholder value (`key-...`, `your-archil-api-key`, `changeme`, etc.).
+- An Anthropic (`sk-ant-...`) or OpenAI (`sk-...`) key was pasted into `ARCHIL_API_KEY=` instead of an Archil key, or surrounding quotes/whitespace/newlines were left in the value.
 - A stale `ARCHIL_API_KEY` is exported in your shell (process environment variables override `.env`, so editing `.env` alone does not help in that shell).
 - The key was revoked or belongs to another Archil account.
 
@@ -207,6 +210,28 @@ This refusal is intentional. Elves is designed around the local Claude Code subs
 3. Do not put Anthropic keys or tokens in Elves' `.env`; that file is only for Archil and Elves settings. Unsetting `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` in your shell is good hygiene, but Elves ignores them either way.
 
 If your environment only has API-key authentication, use `--mock` for pipeline tests; real Claude mode is deliberately unavailable.
+
+## Codex CLI is not installed or not logged in
+
+### Symptoms
+
+- Running `elves run ... --team claude:1,codex:1` (or `elves doctor`) reports `Codex CLI (codex) is not installed or not on PATH`, `Codex is not logged in`, or refuses API-key auth with `billing_risk`.
+
+### Causes & Fix
+
+- **`codex` binary missing:** Install Codex CLI (`npm install -g @openai/codex`) and sign in with a ChatGPT account, or omit `codex` from `--team`.
+- **Not logged in / API-key auth:** Run `codex login` with your ChatGPT subscription (verify with `codex login status`). Elves rejects metered `OPENAI_API_KEY` / API-key billing auth (`filter_env` strips `OPENAI_*`).
+
+## Invalid `--repo` URL
+
+### Symptoms
+
+- `elves run ... --repo <value>` exits 1 before creating any sandbox with `Invalid --repo URL ...: use a git URL such as https://github.com/owner/repo.git or git@github.com:owner/repo.git.` or `--repo URL must not start with '-'`.
+
+### Causes & Fix
+
+- `validate_repo_url()` accepts only `https://`, `http://`, `ssh://`, or `git://` URLs with both a hostname and a repository path, or SCP-style git remotes (`git@github.com:owner/repo.git`).
+- Bare strings (`not-a-url`), hostless URLs (`https://`), local `file://` or `ftp://` URLs, `ext::` helper transports, whitespace, control characters, and leading `-` flags are rejected. Pass a valid remote git URL or omit `--repo` to start a fresh repository.
 
 ## A brain finishes without calling any tools
 
