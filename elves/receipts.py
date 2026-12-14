@@ -110,8 +110,14 @@ _FILE_CONTEXT_RE = re.compile(
 )
 _FILE_PATH_RE = re.compile(
     r"(?<![A-Za-z0-9_./:-])([A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+\.(?:js|mjs|cjs|ts|tsx|jsx|py|html|css|json|md|yml|yaml|txt)"
-    r"|(?:package\.json|server\.js|index\.js|README\.md|app\.js))(?![A-Za-z0-9_./-])"
+    r"|(?:package\.json|server\.js|index\.js|README\.md|app\.js))(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_/-])"
 )
+# A file named after a negation in its clause ("it never arrived, so tests that need src/store.js skip") is not
+# a delivery claim. Clauses end at a sentence end, a semicolon or a line break (a comma does not end one).
+_FILE_NEGATION_RE = re.compile(
+    r"\b(?:did\s+not|didn['’]?t|never|not\s+yet|wait(?:ed|ing)\s+for|no\s+longer)\b", re.IGNORECASE
+)
+_CLAUSE_BREAK_RE = re.compile(r"[.!?](?=\s)|[;\n]")
 # Notices the orchestrator posts as "santa" (orchestrator.py): a retry or brain switch, a review result, an ownership
 # or post-run check, a repair round, a rejected plan. They report recorded events and quote other agents' words
 # (failure reasons, reviewer notes), so they are not Santa's claims. "Merged ...", "Tests PASSED" and "The app is
@@ -644,6 +650,8 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                     continue
                 if _NEGATIVE_AFTER_RE.match(text[m.end() : m.end() + 28]):
                     continue
+                if _FILE_NEGATION_RE.search(_CLAUSE_BREAK_RE.split(text[: m.start()])[-1]):
+                    continue
                 seen_files.add(fpath)
                 exact = fpath in known_files
                 basename_match = next((kf for kf in sorted(known_files) if kf.endswith("/" + fpath)), None) if "/" not in fpath else None
@@ -651,8 +659,8 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                     verdict = "verified"
                     evidence = f"{fpath} present in bundle HEAD / touched files"
                 elif basename_match:
-                    verdict = "verified"
-                    evidence = f"matches {basename_match} in bundle HEAD"
+                    verdict = "consistent"
+                    evidence = f"only the file name matches {basename_match} in bundle HEAD / touched files"
                 elif file_truth_available:
                     verdict = "contradicted"
                     evidence = f"{fpath} not found in bundle HEAD or ownership touched files"

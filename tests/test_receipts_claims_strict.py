@@ -77,3 +77,45 @@ def test_e2e_reviewer_notes_quoted_by_santa_are_not_santa_claims(monkeypatch):
     assert [(i, _chat_claims(data.receipts, i)) for i in notices] == [(i, []) for i in notices]
     merged = next(i for i, m in enumerate(data.chat) if m.agent == "santa" and m.message.startswith("Merged @"))
     assert {verdict for _kind, verdict in _chat_claims(data.receipts, merged)} == {"verified"}
+
+
+# ------------------------------------------------------------------------------------------- file delivery claims
+
+FILE_FACTS = BundleFacts(available=True, head_files=frozenset({"package.json", "server.js", "src/api.js", "src/app.js"}))
+
+
+def _file_claims(*messages: str, agent: str = "elf-2") -> list[tuple[str, str]]:
+    data = ReportData(
+        job_id="20261214-file-claims",
+        chat=[ChatMessage(ts_ms=1000 + i, agent=agent, message=text) for i, text in enumerate(messages)],
+    )
+    return [(c.claim, c.verdict) for c in verify_job_receipts(data, bundle_facts=FILE_FACTS).claims if c.kind == "file"]
+
+
+def test_a_file_path_that_ends_a_sentence_is_a_claim_but_a_longer_name_is_not_cut():
+    assert _file_claims("I pushed src/api.js.") == [("src/api.js", "verified")]
+    assert _file_claims("I pushed src/ghost.js. Done.") == [("src/ghost.js", "contradicted")]
+    assert _file_claims("I pushed src/api.js.map and src/app.js.bak") == []
+
+
+def test_a_file_named_in_a_negated_clause_is_not_a_delivery_claim():
+    waited = "@santa waited 4 times for elf-1/store to be pushed; it never arrived, so tests that need src/store.js skip."
+    assert _file_claims(waited) == []
+    for negated in (
+        "pushed src/api.js; I did not touch src/store.js",
+        "pushed src/api.js; didn't need src/store.js",
+        "pushed src/api.js; never edited src/store.js",
+        "pushed src/api.js; not yet wired to src/store.js",
+        "pushed src/api.js. I waited for src/store.js, then stubbed it.",
+        "pushed src/api.js. Still waiting for src/store.js from @elf-1.",
+        "pushed src/api.js; no longer touching src/store.js",
+    ):
+        assert _file_claims(negated) == [("src/api.js", "verified")], negated
+    # A negation only covers its own clause, and a later plain mention of the same file still counts.
+    assert _file_claims("I did not finish yesterday. Now I pushed src/api.js") == [("src/api.js", "verified")]
+    assert _file_claims("did not push src/api.js yet. Now I pushed src/api.js") == [("src/api.js", "verified")]
+
+
+def test_a_basename_only_file_match_is_consistent_and_an_exact_path_verified():
+    assert _file_claims("pushed app.js") == [("app.js", "consistent")]
+    assert _file_claims("pushed src/app.js and server.js") == [("src/app.js", "verified"), ("server.js", "verified")]
