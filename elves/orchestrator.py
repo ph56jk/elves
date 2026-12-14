@@ -1758,18 +1758,26 @@ def _run_wave_reviews(
             entry["duration_s"] = round(time.monotonic() - started, 1)
             result.reviews.append(entry)
             print_detail(run.console, f"review ({reviewer_brain}): approved {branch}", style=OK_STYLE)
-            post_chat(run.disk, run.job_id, "santa", f"Review ({reviewer_brain}) approved {branch}.")
+            try:  # best effort: the review is recorded already
+                post_chat(run.disk, run.job_id, "santa", f"Review ({reviewer_brain}) approved {branch}.")
+            except Exception:
+                pass
             continue
 
         top_notes = "; ".join(f.summary for f in review_res.findings[:3]) or "requested changes"
-        print_detail(run.console, f"review ({reviewer_brain}): requested changes on {branch}", style=WARN_STYLE)
-        post_chat(
-            run.disk,
-            run.job_id,
-            "santa",
-            f"@{slot} review ({reviewer_brain}) requested changes on {branch}: {redact_secrets(top_notes)[:220]}",
-        )
-        try:
+        revision_failed = ""
+        try:  # from here on a Ctrl+C keeps the finished review (keep_cancelled_revision)
+            print_detail(run.console, f"review ({reviewer_brain}): requested changes on {branch}", style=WARN_STYLE)
+            try:  # best effort: the revision brain gets the findings in its prompt
+                post_chat(
+                    run.disk,
+                    run.job_id,
+                    "santa",
+                    f"@{slot} review ({reviewer_brain}) requested changes on {branch}: "
+                    f"{redact_secrets(top_notes)[:220]}",
+                )
+            except Exception:
+                pass
             # Before the revision: what Santa's merge would take, and the branch as the author's own mount shows it.
             # The author's before and after tell what the revision pushed, even when Santa's view of it lags behind.
             head_before = origin_head(branch)
@@ -1868,31 +1876,36 @@ def _run_wave_reviews(
             if run.cancel.is_set():
                 keep_cancelled_revision(entry, started)
                 raise KeyboardInterrupt() from None
-            reason = redact_secrets(str(exc))[:200] or type(exc).__name__
-            entry["revision_reason"] = reason
-            print_warning(run.console, f"Revision failed for {branch}: {reason}")
+            revision_failed = redact_secrets(str(exc))[:200] or type(exc).__name__
+            entry["revision_reason"] = revision_failed
+        entry["duration_s"] = round(time.monotonic() - started, 1)
+        result.reviews.append(entry)
+        if revision_failed:  # said after the review is recorded: the warning invites a Ctrl+C, which then keeps it
+            print_warning(run.console, f"Revision failed for {branch}: {revision_failed}")
             try:
                 post_chat(
                     run.disk,
                     run.job_id,
                     "santa",
-                    f"@{slot} your revision of {branch} failed: {reason}. Santa merges the branch as it stands.",
+                    f"@{slot} your revision of {branch} failed: {revision_failed}. Santa merges the branch as it stands.",
                 )
             except Exception:
                 pass
-        # The revision brain's own board_update drops the task from the row: show the finished task again.
-        _update_board(
-            run.disk,
-            run.job_id,
-            slot,
-            "done",
-            f"{task_id} committed and pushed",
-            task_id=task_id,
-            title=task_spec.title,
-            brain=author_brain,
-        )
-        entry["duration_s"] = round(time.monotonic() - started, 1)
-        result.reviews.append(entry)
+        # The revision brain's own board_update drops the task from the row: show the finished task again. Best
+        # effort, after the review is recorded, so neither a failed write nor a Ctrl+C here loses the review.
+        try:
+            _update_board(
+                run.disk,
+                run.job_id,
+                slot,
+                "done",
+                f"{task_id} committed and pushed",
+                task_id=task_id,
+                title=task_spec.title,
+                brain=author_brain,
+            )
+        except Exception:
+            pass
 
 
 def _execute_task_waves(

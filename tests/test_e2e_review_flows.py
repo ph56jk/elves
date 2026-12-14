@@ -531,6 +531,86 @@ def test_a_wait_that_saw_the_pushed_commit_counts_even_when_the_last_read_fails(
     assert entry["revised"] is True and "revision_reason" not in entry
 
 
+@pytest.mark.parametrize(("fault", "status"), [(KeyboardInterrupt, "cancelled"), (OSError, "done")])
+def test_a_failed_board_restore_after_the_revision_keeps_the_review(monkeypatch, fault, status):
+    """Writing the author's finished row back after its revision fails (a disk error, or a Ctrl+C right there): the
+    finished review and its revision stay recorded, and a disk error does not fail the run."""
+    import elves.orchestrator as orchestrator
+
+    scenario = ReviewScenario(reviews={"elf-2": "request_changes"})
+    real_update_board, failed = orchestrator._update_board, []
+
+    def update_board(disk, job_id, agent, row_status, row_summary, **kwargs):
+        if agent == "elf-2" and row_status == "done" and not failed and any(e.get("pushed") for e in scenario.revision_log):
+            failed.append(agent)
+            raise fault("the board write failed")
+        return real_update_board(disk, job_id, agent, row_status, row_summary, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "_update_board", update_board)
+    h = run_review(monkeypatch, scenario)
+    h.assert_clean_exit(status)
+
+    assert failed == ["elf-2"]
+    entry = h.reviews()["elf-2"]
+    assert entry["verdict"] == "request_changes" and entry["revised"] is True
+
+
+@pytest.mark.parametrize(("post", "fault", "status"), [
+    ("approved elf-2/api", OSError, "done"),
+    ("approved elf-2/api", KeyboardInterrupt, "cancelled"),
+    ("requested changes on elf-2/api", OSError, "done"),
+    ("requested changes on elf-2/api", KeyboardInterrupt, "cancelled"),
+])
+def test_a_failed_verdict_post_keeps_the_review(monkeypatch, post, fault, status):
+    """Santa's chat post of a verdict fails (a disk error, or a Ctrl+C right there): the review stays recorded and a
+    disk error does not fail the run. After a failed requested-changes post the revision still runs; a Ctrl+C there
+    cancels it, and the review is kept."""
+    import elves.orchestrator as orchestrator
+
+    verdict = "approve" if post.startswith("approved") else "request_changes"
+    real_post_chat, failed = orchestrator.post_chat, []
+
+    def post_chat(disk, job_id, author, text, *args, **kwargs):
+        if author == "santa" and post in text and not failed:
+            failed.append(text)
+            raise fault("the chat write failed")
+        return real_post_chat(disk, job_id, author, text, *args, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "post_chat", post_chat)
+    h = run_review(monkeypatch, ReviewScenario(reviews={"elf-2": verdict}))
+    h.assert_clean_exit(status)
+
+    assert len(failed) == 1
+    entry = h.reviews()["elf-2"]
+    assert entry["verdict"] == verdict
+    if verdict == "request_changes":
+        assert entry["revised"] is (fault is OSError)
+        assert entry.get("revision_cancelled", False) is (fault is KeyboardInterrupt)
+
+
+@pytest.mark.parametrize(("fault", "status"), [(KeyboardInterrupt, "cancelled"), (OSError, "done")])
+def test_a_failed_post_about_a_failed_revision_keeps_the_review(monkeypatch, fault, status):
+    """The revision fails, and Santa's chat post saying so fails too (a disk error, or a Ctrl+C right there, which the
+    warning printed just before invites): the review and the revision's failure stay recorded."""
+    import elves.orchestrator as orchestrator
+
+    real_post_chat, failed = orchestrator.post_chat, []
+
+    def post_chat(disk, job_id, author, text, *args, **kwargs):
+        if author == "santa" and "your revision of elf-2/api failed" in text and not failed:
+            failed.append(text)
+            raise fault("the chat write failed")
+        return real_post_chat(disk, job_id, author, text, *args, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "post_chat", post_chat)
+    h = run_review(monkeypatch, ReviewScenario(reviews={"elf-2": "request_changes"}, revisions={"elf-2": "fail"}))
+    h.assert_clean_exit(status)
+
+    assert len(failed) == 1
+    entry = h.reviews()["elf-2"]
+    assert entry["verdict"] == "request_changes" and entry["revised"] is False and entry["revision_reason"]
+
+
 # ------------------------------------------------------------------------------------------------------- teams
 UI_FINDING = {"file": "public/app.js", "line": 1, "severity": "medium", "summary": "Add a review marker comment"}
 
