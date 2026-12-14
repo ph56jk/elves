@@ -336,3 +336,37 @@ def test_an_old_log_whose_command_ends_in_a_redaction_marker_may_have_been_cut()
     assert _cut_short_in_log(logged)
     rep = _receipts("12 pass, 0 fail", summary=PASSED_20, logs=[_bash("elf-1", logged)])
     assert _kind(rep, "tests") == [("12 pass, 0 fail", "consistent")]
+
+
+# ----------------------------------------------------------------------------- env values with substitutions
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "PYTHONPATH=$(pwd) pytest -q",
+        "PYTHONPATH=${PWD} pytest",
+        "PORT=${PORT:-3000} npx jest",
+        "NODE_ENV=test PORT=$((3000+1)) npm test",
+        "cd app && DATABASE_URL=sqlite://$(mktemp) npm test",
+    ],
+)
+def test_an_env_value_with_a_substitution_still_prefixes_a_test_run(command):
+    # d4d7132 stopped the assignment value at '(' and '{' (they start other match attempts), which dropped $(...),
+    # ${...} and $((...)) values that the old regex accepted: an honest pytest or jest run became "no test run".
+    assert _TEST_CMD_RE.search(command)
+    rep = _receipts("12 pass, 0 fail", summary=PASSED_20, logs=[_bash("elf-1", command)])
+    assert _kind(rep, "tests") == [("12 pass, 0 fail", "consistent")]
+    assert rep.claims[0].evidence.endswith("elf-1 ran a test command")
+
+
+@pytest.mark.parametrize("command", ["X=$(pwd) echo hi", "A=${B:-jest} npm install", "OUT=$(cat jest.config.js) echo ok"])
+def test_a_substitution_does_not_make_a_non_run_a_test_run(command):
+    assert not _TEST_CMD_RE.search(command)
+
+
+@pytest.mark.parametrize("unit", ["A=$(", "A=${", "A=$((", " A=$(b)", ";a=${b}", "A=$(x)$"])
+def test_a_planted_line_of_substitutions_cannot_stall_the_test_command_scan(unit):
+    line = unit * (120_000 // len(unit))
+    seconds, _ = _seconds(lambda: _TEST_CMD_RE.search(line))
+    assert seconds < 1.0

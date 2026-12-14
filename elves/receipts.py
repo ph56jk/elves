@@ -75,8 +75,8 @@ _MAX_SCANNED_COMMAND = 4096
 
 # A test run is a test runner in command position: at the start, or after a shell separator (&&, ||, ;, |, &, a
 # subshell's "(", a group's "{", a newline, or a quote as in bash -lc "npm test"), optionally after shell keywords
-# and prefixes (if, then, do, !, time, env, sudo -E, nohup), env assignments (CI=1; after FOO="a b" the closing quote
-# starts a match) and a launcher (npx -y,
+# and prefixes (if, then, do, !, time, env, sudo -E, nohup), env assignments (CI=1, PYTHONPATH=$(pwd), PORT=${PORT:-3},
+# N=$((1+2)) without blanks inside; after FOO="a b" the closing quote starts a match) and a launcher (npx -y,
 # bunx, yarn, pnpm, pnpm exec, uv run, poetry run, timeout N). A runner may be path-qualified (./node_modules/.bin/jest,
 # .venv/bin/pytest, python3.12 -m pytest). A runner named anywhere else is no run: npm i -D jest, grep -r jest src,
 # git commit -m "add jest tests", cat jest.config.js. Whitespace inside a command is [ \t] (a newline separates
@@ -85,7 +85,7 @@ _MAX_SCANNED_COMMAND = 4096
 _TEST_CMD_RE = re.compile(
     r"(?:^|[\n;&|\"'{]|(?<!\w)\()[ \t]*+"
     r"(?:(?:time|env|sudo(?:[ \t]+-[^\s;&|()\"'{]++)*+|nohup|exec|command|then|do|else|if|while|until|!)[ \t]+"
-    r"|[A-Za-z_]\w*+=[^\s;&|()\"'{]*+[ \t]+)*"
+    r"|[A-Za-z_]\w*+=(?:[^\s;&|()\"'{$]++|\$\(\(?[^\s;&|()\"'{]*+\)?\)|\$\{[^\s;&|()\"'{}]*+\}|\$)*+[ \t]+)*"
     r"(?:(?:(?:npx|bunx)(?:[ \t]+-{1,2}[\w-]++)*+|yarn|pnpm(?:[ \t]+exec)?|uv[ \t]+run|poetry[ \t]+run"
     r"|timeout[ \t]+[^\s;&|()\"'{]++)[ \t]+)*"
     r"(?:npm[ \t]+(?:t|test|run[ \t]+test(?::[\w.:-]+)?)|(?:pnpm|yarn|bun)[ \t]+(?:run[ \t]+)?test(?::[\w.:-]+)?"
