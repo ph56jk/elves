@@ -395,3 +395,17 @@ def test_every_bundled_recording_is_a_real_job_listed_in_the_results(path):
     assert recorded.job_id in published, "elves/demo_data may only hold recordings of published real runs"
     assert recorded.note, "say which live run this is (`elves export --note`)"
     assert path.name == f"{recorded.job_id}.snapshot.json.gz"
+
+def test_missing_key_hint_points_at_the_demo_only_when_a_recording_ships(monkeypatch, tmp_path):
+    from elves import preflight
+
+    monkeypatch.delenv("ARCHIL_API_KEY", raising=False)
+    cases = [(Settings(), tmp_path / "none.env"), (Settings(archil_api_key="key-..."), tmp_path / "none.env")]
+    (tmp_path / "empty.env").write_text("ELVES_DISK_ID=\n", encoding="utf-8")
+    cases.append((Settings(), tmp_path / "empty.env"))
+    for bundled, expect in (([], False), ([tmp_path / "x.snapshot.json.gz"], True)):
+        monkeypatch.setattr(snapshot_mod, "bundled_snapshots", lambda bundled=bundled: bundled)
+        for settings, env_file in cases:
+            with pytest.raises(preflight.PreflightError) as caught:
+                preflight.check_archil_key(settings, env_file)
+            assert ("No key yet? `elves demo` replays a recorded real run offline" in caught.value.hint) is expect

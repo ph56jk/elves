@@ -79,6 +79,17 @@ def _read_env_file(path: Path) -> dict[str, str | None]:
 # ----------------------------------------------------------------------------- Archil settings
 
 
+def _demo_hint() -> str:
+    """Point a first-time user without a key at the offline demo, but only when a recording ships with Elves."""
+    try:
+        from .snapshot import bundled_snapshots
+
+        bundled = bundled_snapshots()
+    except Exception:
+        return ""
+    return " No key yet? `elves demo` replays a recorded real run offline (no sandbox, no LLM)." if bundled else ""
+
+
 def check_archil_key(settings: Settings, env_file: Path | str | None = None) -> None:
     """Fail with the exact file to edit when the key is missing or still the ``.env.example`` placeholder."""
     path = env_file_path(env_file)
@@ -89,17 +100,17 @@ def check_archil_key(settings: Settings, env_file: Path | str | None = None) -> 
                 f"ARCHIL_API_KEY is not set and there is no {path} (looked for {path.resolve()}; "
                 "see .env.example).",
                 "In the repository root run `cp .env.example .env`, put your Archil API key on its "
-                "ARCHIL_API_KEY= line, then retry.",
+                "ARCHIL_API_KEY= line, then retry." + _demo_hint(),
             )
         raise PreflightError(
             f"ARCHIL_API_KEY is not set in {path} or in your shell (see .env.example).",
-            f"Put your Archil API key on the ARCHIL_API_KEY= line of {path}, then retry.",
+            f"Put your Archil API key on the ARCHIL_API_KEY= line of {path}, then retry." + _demo_hint(),
         )
     lower_key = key.lower()
     if lower_key in PLACEHOLDER_KEYS:
         raise PreflightError(
             f"ARCHIL_API_KEY still has a placeholder value ({key!r}) from .env.example.",
-            f"Replace it in {path} with your real Archil API key, then retry.",
+            f"Replace it in {path} with your real Archil API key, then retry." + _demo_hint(),
         )
     if key.startswith("sk-ant-"):
         raise PreflightError(
