@@ -116,7 +116,7 @@ Safe-hands mode ([guide](SAFE_HANDS.md)): creates one labelled, TTL-limited Arch
 
 ## `elves watch JOB`
 
-Shows a live view of one job, read only from the shared disk: a header (task, status, phase strip, wave and task-DAG progress, QA status, cost, URLs), one row per agent (brain badge, sandbox id, status, what it is doing now and its latest tool call, with calls still running marked), and the latest chat messages. At 140 columns or more the board adds task, summary and call-count columns; at 80 columns it stays compact, and with many agents it folds finished rows into one line so the frame fits the terminal (19 elves fit in 24 rows). Colours keep 3:1 contrast on light and dark terminals, and the status glyphs fall back to ASCII on legacy encodings.
+Shows a live view of one job, read only from the shared disk: a header (task, status, phase strip, wave and task-DAG progress, QA status, cost, URLs), one row per agent (brain badge, sandbox id, status, what it is doing now and its latest tool call, with calls still running marked), and the latest chat messages. At 140 columns or more the board adds task, summary and call-count columns; at 80 columns it stays compact. When the agents do not all fit the terminal's height, it keeps the busiest rows (failed, blocked, then working; Santa first until he is done) and folds the rest into one line that names them by status. A replay frame capped to the terminal also leaves out the recorded dashboard link and shortens the contained-mode line; the final frame prints both. Colours keep 3:1 contrast on light and dark terminals, and the status glyphs fall back to ASCII on legacy encodings.
 
 | Option | Default | Meaning |
 |---|---|---|

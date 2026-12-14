@@ -290,18 +290,20 @@ class _Row:
         self.status = entry.status if entry else "-"
 
 
-def _contained_line(kinds: list[str]) -> Text:
+def _contained_line(kinds: list[str], *, short: bool = False) -> Text:
     """The header line for brains a run used in contained mode (no MCP-only isolation).
 
     A run recorded before this version isolated those brains (codex in Runs #8 and #10, before 558ff5c) gets a
-    muted line saying what contained meant; a brain that is still contained today stays a warning.
+    muted line saying what contained meant; a brain that is still contained today stays a warning. ``short`` leaves
+    out the folder check so the line fits 80 columns in a replay frame capped to the terminal's height; the final
+    frame and live watch keep the whole line.
     """
     adapters = [ADAPTERS.get(str(kind).strip().lower()) for kind in kinds]
     if adapters and all(a is not None and a.isolation == "isolated" for a in adapters):
         names = " and ".join(dict.fromkeys(a.name for a in adapters if a is not None))
+        checked = "" if short else ", empty folder checked after each run"
         return Text(
-            f"Contained mode: {', '.join(kinds)} (before {names} isolation: no shell, read-only sandbox, empty folder "
-            "checked after each run)",
+            f"Contained mode: {', '.join(kinds)} (before {names} isolation: no shell, read-only sandbox{checked})",
             style=MUTED_STYLE,
         )
     return Text(f"Contained mode: {', '.join(kinds)} (host files checked after each run)", style=WARN_STYLE)
@@ -424,9 +426,12 @@ class WatchView:
             suffix = " (Archil compute only)"
             fits = _LABEL_WIDTH + len(cost) + len(suffix) <= width
             grid.add_row("Cost:   ", Text(cost + (suffix if fits else ""), style=""))
+        # A replay frame capped to the terminal's height leaves out the recorded dashboard link (its sandbox is gone;
+        # the final frame still prints it): at 80x24 its two folded lines cost Run #10's replay most of its elf rows.
+        capped_replay = bool(self.height and self.snapshot.get("replay_banner"))
         for label, url, style in (
             ("App:    ", meta.app_url if meta else None, OK_STYLE),
-            ("Live:   ", meta.dashboard_url if meta else None, LINK_STYLE),
+            ("Live:   ", None if capped_replay else (meta.dashboard_url if meta else None), LINK_STYLE),
             ("Report: ", meta.report_url if meta else None, LINK_STYLE),
         ):
             if url:
@@ -437,7 +442,7 @@ class WatchView:
         title.append(f" {glyphs.arrow} Job {self.snapshot['job_id']}", style="bold")
         parts: list[Any] = [Rule(title, align="left", style=MUTED_STYLE), grid]
         if meta and meta.contained_brains:
-            parts.append(_contained_line(list(meta.contained_brains)))
+            parts.append(_contained_line(list(meta.contained_brains), short=capped_replay))
         return Group(*parts)
 
     def _phase_line(self, glyphs: Glyphs) -> Text | None:

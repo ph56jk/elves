@@ -147,19 +147,50 @@ def test_the_demo_gives_one_duration_for_each_recorded_run() -> None:
         assert f" {shown} at 30x" in replay_title((end - start) / 1000, 30.0)
 
 
-def test_an_80x24_frame_keeps_the_working_qa_elf_and_folds_the_done_santa() -> None:
+def _capped_frame(data: dict, at_ms: int, height: int, speed: float = 30.0) -> list[str]:
+    buf = io.StringIO()
+    Console(file=buf, width=80, height=height, color_system=None, force_terminal=False).print(
+        render_watch_view(snapshot_at(data, at_ms, speed=speed), height=height, live=True, tz=timezone.utc)
+    )
+    return buf.getvalue().splitlines()
+
+
+def test_a_short_frame_keeps_the_working_qa_elf_and_folds_the_done_santa() -> None:
     """Replay judge, cycle 6: during Run #10's QA phase an 80x24 terminal kept Santa's done "app live" row and folded
-    qa-elf, the one agent still working, into '6 done · 1 working: elf-1, elf-2, elf-…'."""
+    qa-elf, the one agent still working, into '6 done · 1 working: elf-1, elf-2, elf-…'. 80x24 now has room for both
+    (see below), so this checks the same priority two rows shorter, where one agent row fits."""
     data = _recorded(RUN_10)
     start, _ = replay_time_bounds(data)
-    buf = io.StringIO()
-    Console(file=buf, width=80, height=24, color_system=None, force_terminal=False).print(
-        render_watch_view(snapshot_at(data, start + 840_000, speed=30.0), height=24, live=True, tz=timezone.utc)
-    )
-    lines = buf.getvalue().splitlines()
-    assert len(lines) <= 23 and "● working" in _row(lines, "qa-elf")
+    lines = _capped_frame(data, start + 840_000, 22)
+    assert len(lines) <= 21 and "● working" in _row(lines, "qa-elf")
     assert not any(line.split()[:1] == ["santa"] for line in lines)
     assert "7 done: santa, elf-1, elf-2" in _row(lines, "+7")
+
+
+def test_an_80x24_replay_frame_folds_no_working_elf_and_leaves_out_the_dead_dashboard_link() -> None:
+    """CLI judge, cycle 8: an 80x24 replay of Run #10 showed one of its six elves in 85 of 122 frames and folded
+    working elves behind '+N more' in 33. The recorded Live: URL (its sandbox is gone) took two folded lines and the
+    contained caption two. Capped replay frames leave the link out and fit the caption on one line; the final frame,
+    drawn without a height, keeps both."""
+    for job, speed in ((RUN_10, 30.7), (RUN_8, 10.0)):
+        data = _recorded(job)
+        start, end = replay_time_bounds(data)
+        for at in range(start, end, 15_000):
+            lines = _capped_frame(data, at, 24, speed)
+            folded = next((line for line in lines if line.startswith("+")), "")
+            assert len(lines) <= 23 and "working" not in folded, (job, (at - start) // 1000, folded)
+            assert not any(line.startswith("Live:") for line in lines)
+            assert "Contained mode: codex (before codex isolation: no shell, read-only sandbox)" in lines
+    data = _recorded(RUN_10)
+    start, end = replay_time_bounds(data)
+    lines = _capped_frame(data, start + 300_000, 24)
+    assert len([line for line in lines if line.startswith("elf-")]) >= 4
+    buf = io.StringIO()
+    Console(file=buf, width=80, color_system=None, force_terminal=False).print(
+        render_watch_view(snapshot_at(data, end, speed=30.7), tz=timezone.utc)
+    )
+    final = buf.getvalue()
+    assert "Live:   https://8080-" in final and "empty folder checked after each run" in " ".join(final.split())
 
 
 def test_the_fold_summary_names_the_statuses_that_need_eyes_first() -> None:
