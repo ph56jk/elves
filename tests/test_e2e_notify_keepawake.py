@@ -15,6 +15,7 @@ Ctrl+C is pressed deterministically: from a brain thread (``WishListScenario`` `
 
 from __future__ import annotations
 
+import json
 import signal
 import subprocess
 from types import SimpleNamespace
@@ -281,12 +282,6 @@ def test_cli_ctrl_c_during_the_failure_bundle_export_still_prints_the_summary_an
     assert "Traceback" not in out.output
 
 
-# ======================================================================= the alert keeps Elves' own identifiers
-
-
-# ==================================================================== a mistyped --notify never echoes a token
-
-
 # ============================================================== keep-awake warnings are printed literally
 @pytest.mark.parametrize(
     "stderr",
@@ -460,3 +455,342 @@ def test_ctrl_c_on_a_hung_alert_skips_it_and_keeps_the_exit_status(monkeypatch, 
     assert f"Warning: ntfy:{TOPIC} notification skipped (interrupted)." in out.stderr, out.stderr
     assert "Sent completion alert" not in out.output and "Traceback" not in out.output
     assert not ka.held
+
+
+# ============================================================================ scenarios: one alert per finished run
+
+
+def _lines(body: str) -> list[str]:
+    return [line for line in body.splitlines() if not line.startswith("Duration: ")]  # the run's own time
+
+
+def test_a_done_run_sends_exactly_one_alert_with_its_links_and_exits_0(monkeypatch, tmp_path):
+    h = E2EHarness(monkeypatch)
+    ka = KeepAwakeSpy(monkeypatch, "linux")
+    http = FakeNotifyHTTP(monkeypatch)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    assert out.exit_code == 0, out.output
+    h.assert_clean_exit("done")
+    assert h.run_job_calls == 1
+    (request,) = http.requests
+    assert request.method == "POST" and str(request.url) == f"https://ntfy.sh/{TOPIC}"
+    assert http.client_kwargs[0]["follow_redirects"] is False and http.client_kwargs[0]["timeout"] == 10.0
+    assert request.headers["Title"] == f"Elves done: {h.job_id}"
+    assert request.headers["Priority"] == "default" and request.headers["Tags"] == "white_check_mark"
+    assert request.headers["Click"] == h.result.report_url
+    lines = _lines(http.body())
+    assert lines[0] == "Status: done (4 passed, 0 failed, 0 skipped)"
+    # --keep-alive 0: Santa (the only thing serving the app) is gone by now. Whether the alert marks the App link
+    # offline is notify.py's formatting, owned elsewhere; only the link itself is pinned here.
+    assert lines[1].startswith(f"App: {h.result.app_url}")
+    assert lines[2:] == [f"Report: {h.result.report_url}", f"Pull: uv run elves pull {h.job_id}"]
+    assert f"Sent completion alert via ntfy:{TOPIC}." in out.stdout
+    assert out.stderr == "", out.stderr
+    # One systemd-inhibit, held for the whole run and released at the end.
+    (proc,) = ka.procs
+    assert proc.cmd[:5] == ["/usr/bin/systemd-inhibit", "--what=idle", "--who=Elves",
+                            "--why=Elves run waiting on agents and Archil sandboxes", "--mode=block"]
+    assert not ka.held and ka.events[-2:] == ["stdin-closed", "stderr-closed"]
+    assert not http.blocked
+
+
+def test_a_failed_run_sends_one_failure_alert_and_exits_1(monkeypatch, tmp_path):
+    h = E2EHarness(monkeypatch, faults={("santa", 1): "fail"})  # Santa gives up on the merge-conflict repair
+    ka = KeepAwakeSpy(monkeypatch, "darwin")
+    http = FakeNotifyHTTP(monkeypatch)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    assert out.exit_code == 1, out.output
+    summary = h.assert_clean_exit("failed")
+    assert "Santa's repair round 1 failed" in summary["error"]
+    (request,) = http.requests
+    assert request.headers["Title"] == f"Elves failed: {h.job_id}"
+    assert request.headers["Priority"] == "high" and request.headers["Tags"] == "x"
+    assert request.headers["Click"] == h.result.report_url
+    lines = _lines(http.body())
+    assert lines[0].startswith("Status: failed") and f"Report: {h.result.report_url}" in lines
+    (error_line,) = [line for line in lines if line.startswith("Error: ")]
+    assert "Santa's repair round 1 failed" in error_line and len(error_line) <= len("Error: ") + 200
+    assert f"Sent completion alert via ntfy:{TOPIC}." in out.stdout
+    (proc,) = ka.procs
+    assert proc.cmd == ["/usr/bin/caffeinate", "-i", "-w", "4242"]
+    assert "terminate" in ka.events and not ka.held
+
+
+def test_a_cancelled_run_sends_one_cancelled_alert_exits_1_and_releases_keep_awake(monkeypatch, tmp_path):
+    h = E2EHarness(monkeypatch, faults={("elf-1", 1): "ctrl_c"})  # Ctrl+C from elf-1's brain thread
+    ka = KeepAwakeSpy(monkeypatch, "win32")
+    http = FakeNotifyHTTP(monkeypatch)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    assert out.exit_code == 1, out.output  # docs/CLI.md: status 1 unless the job ends done
+    summary = h.assert_clean_exit("cancelled")
+    assert summary["error"] == "cancelled by user"
+    assert "Cancelled. Deleting the sandboxes of job" in out.stdout and "Traceback" not in out.output
+    assert ka.events == ["enter enabled=True", "set-required", "set-continuous"] and not ka.held
+    (request,) = http.requests
+    assert request.headers["Title"] == f"Elves cancelled: {h.job_id}"
+    assert request.headers["Priority"] == "high" and request.headers["Tags"] == "x"
+    lines = _lines(http.body())
+    assert lines[0] == "Status: cancelled" and lines[-1] == "Error: cancelled by user", lines
+
+
+# ======================================================== scenarios: a failed delivery never changes the exit code
+def _timeout(request):
+    raise httpx.ReadTimeout("timed out", request=request)
+
+
+@pytest.mark.parametrize(
+    "handler, reason",
+    [
+        (lambda request: httpx.Response(503, text="busy"), "ntfy returned HTTP 503: busy"),
+        (_timeout, "ntfy request failed: timed out"),
+        (lambda request: httpx.Response(302, headers={"Location": "https://evil.invalid/"}), "ntfy returned HTTP 302"),
+    ],
+    ids=["http-503", "timeout", "redirect"],
+)
+def test_a_failed_ntfy_delivery_warns_on_stderr_and_the_run_still_exits_0(monkeypatch, tmp_path, handler, reason):
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    ka = KeepAwakeSpy(monkeypatch, "win32")
+    http = FakeNotifyHTTP(monkeypatch, handler)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    assert out.exit_code == 0, out.output
+    h.assert_clean_exit("done")
+    assert len(http.requests) == 1  # never retried, a redirect never followed
+    assert f"Warning: could not send ntfy:{TOPIC} notification ({reason}" in out.stderr, out.stderr
+    assert "Sent completion alert" not in out.output and "Traceback" not in out.output
+    assert not ka.held
+
+
+def test_a_failed_telegram_delivery_never_prints_the_token_and_the_run_still_exits_1(monkeypatch, tmp_path):
+    def handler(request):  # an upstream that echoes the full URL (bot token included) in its error body
+        return httpx.Response(500, text=f"upstream failed on {request.url} token={TG_TOKEN}")
+
+    h = E2EHarness(monkeypatch, faults=CRASH_TWICE)
+    KeepAwakeSpy(monkeypatch, "win32")
+    http = FakeNotifyHTTP(monkeypatch, handler)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", "telegram", env_extra=TG_ENV)
+    assert out.exit_code == 1, out.output
+    h.assert_clean_exit("failed")
+    (request,) = http.requests
+    assert str(request.url) == f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage"
+    payload = json.loads(request.content)
+    assert payload["chat_id"] == TG_CHAT and payload["disable_web_page_preview"] is True
+    assert payload["text"].startswith(f"Elves failed: {h.job_id}\n\nStatus: failed")
+    assert "Warning: could not send telegram notification (Telegram returned HTTP 500" in out.stderr, out.stderr
+    assert TG_SECRET not in out.output and "[REDACTED]" in out.stderr
+    # Nothing on the shared disk (which every sandbox of the job can read) carries the token either.
+    assert not [key for key, value in h.world.disk.store.items() if TG_SECRET.encode() in value]
+
+
+def test_a_telegram_token_in_the_shell_reaches_the_alert_but_never_a_brain(monkeypatch, tmp_path):
+    monkeypatch.setenv(TELEGRAM_TOKEN_ENV, TG_TOKEN)
+    monkeypatch.setenv(TELEGRAM_CHAT_ID_ENV, TG_CHAT)
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    KeepAwakeSpy(monkeypatch, "win32")
+    envs: list[dict] = []
+    for name in ("Popen", "run"):  # every brain, planner and QA call goes through FakeClaude
+        real = getattr(h.claude, name)
+
+        def recording(argv, _real=real, **kwargs):
+            envs.append(dict(kwargs.get("env") or {}))
+            return _real(argv, **kwargs)
+
+        monkeypatch.setattr(h.claude, name, recording)
+    http = FakeNotifyHTTP(monkeypatch)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", "telegram")
+    assert out.exit_code == 0, out.output
+    h.assert_clean_exit("done")
+    (request,) = http.requests
+    assert str(request.url) == f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage"
+    assert "Sent completion alert via telegram." in out.stdout and TG_SECRET not in out.output
+    assert envs and not [env for env in envs if any("TELEGRAM" in key for key in env) or TG_SECRET in json.dumps(env)]
+
+
+@pytest.mark.parametrize(
+    "env_extra, missing",
+    [
+        ("", [TELEGRAM_TOKEN_ENV, TELEGRAM_CHAT_ID_ENV]),
+        (f"{TELEGRAM_CHAT_ID_ENV}={TG_CHAT}\n", [TELEGRAM_TOKEN_ENV]),
+        (f"{TELEGRAM_TOKEN_ENV}={TG_TOKEN}\n", [TELEGRAM_CHAT_ID_ENV]),
+    ],
+    ids=["none", "chat-id-only", "token-only"],
+)
+def test_telegram_without_credentials_fails_before_any_sandbox_or_keep_awake(monkeypatch, tmp_path, env_extra,
+                                                                             missing):
+    h = E2EHarness(monkeypatch)
+    ka = KeepAwakeSpy(monkeypatch, "linux")
+    http = FakeNotifyHTTP(monkeypatch)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", "telegram", env_extra=env_extra)
+    assert out.exit_code == 1, out.output
+    assert f"Telegram notification requires {' and '.join(missing)}" in out.stderr, out.stderr
+    assert TG_SECRET not in out.output and TG_CHAT not in out.output
+    assert h.run_job_calls == 0 and job_sandboxes(h) == [] and not h.world.disk.store
+    assert ka.entered == 0 and not http.requests and not h.claude.calls
+
+
+# =================================================================== scenarios: Ctrl+C outside run_job
+@pytest.mark.parametrize("where", ["load_settings", "check_run", "telegram_credentials"])
+def test_ctrl_c_before_the_job_exits_130_with_no_side_effects(monkeypatch, tmp_path, where):
+    import elves.cli
+    import elves.notify
+    import elves.preflight
+
+    h = E2EHarness(monkeypatch)
+    ka = KeepAwakeSpy(monkeypatch, "linux")
+    http = FakeNotifyHTTP(monkeypatch)
+    module, name = {"load_settings": (elves.cli, "load_settings"), "check_run": (elves.preflight, "check_run"),
+                    "telegram_credentials": (elves.notify, "resolve_telegram_credentials")}[where]
+    monkeypatch.setattr(module, name, _interrupt)
+    notify = "telegram" if where == "telegram_credentials" else f"ntfy:{TOPIC}"
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", notify, env_extra=TG_ENV)
+    assert out.exit_code == 130, out.output  # typer's exit status for an interrupted command
+    assert "Traceback" not in out.output
+    assert h.run_job_calls == 0 and job_sandboxes(h) == [] and ka.entered == 0 and not http.requests
+
+
+def test_ctrl_c_during_the_summary_exits_130_with_keep_awake_released_and_no_alert(monkeypatch, tmp_path):
+    """The run is over and cleaned up; the summary is local printing, so a Ctrl+C there interrupts the command
+    (unlike one that skips a hung alert): exit 130, no alert, sleep inhibition released."""
+    import elves.run_summary
+
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    ka = KeepAwakeSpy(monkeypatch, "win32")
+    http = FakeNotifyHTTP(monkeypatch)
+    real_print_run_summary = elves.run_summary.print_run_summary
+
+    def summary_then_ctrl_c(*args, **kwargs):
+        real_print_run_summary(*args, **kwargs)
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(elves.run_summary, "print_run_summary", summary_then_ctrl_c)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    h.assert_clean_exit("done")
+    assert out.exit_code == 130 and "Traceback" not in out.output, out.output
+    assert f"Elves run summary: {h.job_id}" in out.stdout
+    assert not http.requests
+    assert ka.events == ["enter enabled=True", "set-required", "set-continuous"] and not ka.held
+
+
+def test_ctrl_c_while_keep_awake_is_released_comes_after_the_summary_and_the_alert(monkeypatch, tmp_path):
+    """Releasing systemd-inhibit waits up to 0.3 s (+1 s +1 s). A Ctrl+C there ends the command with 130, but the
+    summary and the alert are already out and the inhibitor's stdin is closed (nothing stays held)."""
+    import elves.keep_awake as keep_awake_mod
+
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    ka = KeepAwakeSpy(monkeypatch, "linux")
+    http = FakeNotifyHTTP(monkeypatch)
+    real_release_process = keep_awake_mod._release_process
+
+    def release_with_ctrl_c(proc, **kwargs):
+        def ctrl_c(p):
+            p.wait_hook = None
+            raise KeyboardInterrupt()
+
+        proc.wait_hook = ctrl_c
+        return real_release_process(proc, **kwargs)
+
+    monkeypatch.setattr(keep_awake_mod, "_release_process", release_with_ctrl_c)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    h.assert_clean_exit("done")
+    assert out.exit_code == 130 and "Traceback" not in out.output, out.output
+    assert f"Elves run summary: {h.job_id}" in out.stdout and len(http.requests) == 1
+    assert not ka.held and {"stdin-closed", "stderr-closed"} <= set(ka.events)
+
+
+# ================================================== scenarios: the inhibitor dies of the user's own Ctrl+C
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_an_inhibitor_killed_by_the_same_ctrl_c_does_not_disturb_the_exit(monkeypatch, tmp_path, platform):
+    """In a terminal, Ctrl+C sends SIGINT to the whole foreground process group: systemd-inhibit / caffeinate die
+    of it at the same moment as the run is cancelled. Releasing an already dead inhibitor must be quiet."""
+    import fakes
+
+    h = E2EHarness(monkeypatch, faults={("elf-1", 1): "ctrl_c"})
+    ka = KeepAwakeSpy(monkeypatch, platform)
+    http = FakeNotifyHTTP(monkeypatch)
+    real_interrupt_main = fakes._thread.interrupt_main
+
+    def ctrl_c_to_the_process_group(*args):
+        for proc in ka.procs:
+            proc.die(-2)
+        real_interrupt_main(*args)
+
+    monkeypatch.setattr(fakes._thread, "interrupt_main", ctrl_c_to_the_process_group)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    assert out.exit_code == 1, out.output
+    h.assert_clean_exit("cancelled")
+    assert "Traceback" not in out.output and "Warning" not in out.stderr, out.stderr
+    assert "died" in ka.events and "terminate" not in ka.events and "kill" not in ka.events
+    assert {"stdin-closed", "stderr-closed"} <= set(ka.events) and not ka.held
+    (request,) = http.requests
+    assert request.headers["Title"] == f"Elves cancelled: {h.job_id}"
+
+
+def test_a_real_inhibitor_child_killed_by_the_same_ctrl_c_is_reaped_quietly(monkeypatch, tmp_path):
+    """The same with a REAL child process standing in for systemd-inhibit (a Python stdin holder: it inhibits
+    nothing): the Ctrl+C kills it, then the real release closes the pipes of a dead process and reaps it."""
+    import sys
+
+    import elves.keep_awake as keep_awake_mod
+    import fakes
+
+    h = E2EHarness(monkeypatch, faults={("elf-1", 1): "ctrl_c"})
+    children: list[subprocess.Popen] = []
+    real_keep_awake = keep_awake_mod.keep_awake
+
+    def popen(cmd, **kwargs):
+        assert cmd[0] == "/usr/bin/systemd-inhibit" and kwargs["stdin"] == subprocess.PIPE
+        child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], **kwargs)
+        children.append(child)
+        return child
+
+    def keep_awake_with_a_real_child(reason="Elves run in progress", *, enabled=True, on_warning=None, **_kwargs):
+        return real_keep_awake(reason, enabled=enabled, on_warning=on_warning, platform="linux",
+                               which=lambda name: f"/usr/bin/{name}", popen=popen, python_executable=sys.executable)
+
+    monkeypatch.setattr(keep_awake_mod, "keep_awake", keep_awake_with_a_real_child)
+    http = FakeNotifyHTTP(monkeypatch)
+    real_interrupt_main = fakes._thread.interrupt_main
+
+    def ctrl_c_to_the_process_group(*args):
+        for child in children:
+            child.kill()
+        real_interrupt_main(*args)
+
+    monkeypatch.setattr(fakes._thread, "interrupt_main", ctrl_c_to_the_process_group)
+    try:
+        out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+        assert out.exit_code == 1, out.output
+        h.assert_clean_exit("cancelled")
+        assert "Traceback" not in out.output and "Warning" not in out.stderr, out.stderr
+        (child,) = children
+        assert child.returncode is not None  # reaped: no zombie
+        assert child.stdin.closed and child.stderr.closed
+        assert len(http.requests) == 1
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+                child.wait(30)
+
+
+# ================================================================== scenarios: keep-awake off, or unavailable
+def test_no_keep_awake_never_touches_the_backend(monkeypatch, tmp_path):
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    ka = KeepAwakeSpy(monkeypatch, "linux")
+    http = FakeNotifyHTTP(monkeypatch)
+    out = cli_run(monkeypatch, tmp_path, h, "--no-keep-awake", "--notify", f"ntfy:{TOPIC}")
+    assert out.exit_code == 0, out.output
+    h.assert_clean_exit("done")
+    assert ka.events == ["enter enabled=False"] and ka.backend_calls == [] and not ka.procs and not ka.flags
+    assert out.stderr == "" and len(http.requests) == 1
+
+
+def test_a_missing_inhibitor_warns_once_on_stderr_and_the_run_goes_on(monkeypatch, tmp_path):
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
+    ka = KeepAwakeSpy(monkeypatch, "linux", missing=True)
+    out = cli_run(monkeypatch, tmp_path, h)
+    assert out.exit_code == 0, out.output
+    h.assert_clean_exit("done")
+    assert ka.events == ["enter enabled=True", "which systemd-inhibit"]
+    assert out.stderr.count("Warning:") == 1
+    assert "Warning: systemd-inhibit was not found; the laptop may sleep during this run." in out.stderr
+    assert "Warning" not in out.stdout
