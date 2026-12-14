@@ -2497,6 +2497,50 @@ def _integration_failure(install: Any, tested: Any) -> str:
     return f"{step} failed"
 
 
+def _record_test_run(result: RunResult, install: Any, tested: Any) -> None:
+    """Record one install-and-test run of Santa's tree as the job's test result (``tested`` is ``install`` when the
+    install failed). The counts describe this run only: an unparseable rerun must not keep a failing run's numbers."""
+    result.tests_passed = install.exit_code == 0 and tested.exit_code == 0
+    result.test_output = redact_secrets((tested.stdout or "") + (tested.stderr or ""))[-3000:]
+    result.test_counts = parse_test_counts((tested.stdout or "") + "\n" + (tested.stderr or ""))
+
+
+# Step 4 of santa_integrate.md, run once more by the orchestrator: what the install and tests passed on is what ships.
+_COMMIT_TESTED_TREE = 'git add -A && (git diff --cached --quiet || git commit -qm "fix: commit the repair Santa tested")'
+
+
+def _ship_tested_tree(santa: Any, merged_branches: list[str]) -> str | None:
+    """After a repair round whose install and tests passed: make main hold that tree, or return why it cannot.
+
+    The tests run on Santa's working tree, but only commits ship (the push, the bundle ``elves pull`` reads), so a
+    repair the brain left uncommitted (its bash chain cut by a timeout, a refused hook, a brain that stopped early)
+    is committed here, as the prompt's last step would have. A repair may also back out a merge (``git reset --hard
+    HEAD~1``) that the merge loop already checked: every branch recorded as merged must still be in HEAD.
+    """
+    committed = exec_with_retry(santa, _COMMIT_TESTED_TREE, cwd=WORK, timeout_seconds=60)
+    if committed.exit_code != 0:
+        detail = redact_secrets((committed.stdout or "") + (committed.stderr or "")).strip()[-300:]
+        return f"Santa's tested repair could not be committed: {detail or 'git commit failed'}"
+    if not merged_branches:
+        return None
+    check = exec_with_retry(
+        santa,
+        " ".join(
+            f"git merge-base --is-ancestor {shlex.quote('origin/' + branch)} HEAD || echo {shlex.quote(branch)};"
+            for branch in merged_branches
+        ),
+        cwd=WORK,
+        timeout_seconds=60,
+    )
+    if check.exit_code != 0:
+        return "could not check that Santa's repair kept every merged branch in main"
+    printed = {line.strip() for line in (check.stdout or "").splitlines()}
+    missing = [branch for branch in merged_branches if branch in printed]  # the names echoed, nothing else
+    if missing:
+        return f"Santa's repair took merged branch(es) out of main: {', '.join(missing)}"
+    return None
+
+
 def _integrate(
     run: _Run,
     plan: WorkshopPlan,
@@ -2637,22 +2681,25 @@ def _integrate(
         if branch_name not in result.merged_branches:
             result.merged_branches.append(branch_name)
 
+    repaired = False
     while True:
         install = exec_with_retry(santa, plan.integration.install, cwd=WORK, timeout_seconds=300)
         tested = (
             exec_with_retry(santa, plan.integration.test, cwd=WORK, timeout_seconds=300) if install.exit_code == 0 else install
         )
-        output = redact_secrets((tested.stdout or "") + (tested.stderr or ""))[-3000:]
-        result.tests_passed = install.exit_code == 0 and tested.exit_code == 0
-        result.test_output = output
-        # counts describe this run only: an unparseable rerun must not keep the failing run's numbers
-        result.test_counts = parse_test_counts((tested.stdout or "") + "\n" + (tested.stderr or ""))
+        _record_test_run(result, install, tested)
+        output = result.test_output
         if result.tests_passed:
             break
         what = _integration_failure(install, tested)
         if mock or result.integration_heal_rounds >= MAX_HEAL_ROUNDS:
             raise OrchestratorError(f"integration {what}:\n" + output[-800:])
         heal(f"{what} after merging all branches", output, _TIMED_OUT_NOTE if "timed out" in what else "")
+        repaired = True
+    if repaired:
+        problem = _ship_tested_tree(santa, result.merged_branches)
+        if problem:
+            raise OrchestratorError(problem)
     # Santa's merges and repairs only (the elves' own commits are listed under their names). Merges of
     # earlier waves were already pushed, so they are not in this range: keep them, oldest first.
     santa_commits = result.commits_by_agent.setdefault("santa", [])
@@ -2899,7 +2946,12 @@ def _run_qa_loop(
             if install.exit_code != 0 or tested.exit_code != 0:
                 print_warning(console, f"the integration {_integration_failure(install, tested)} after the QA repair")
                 break
+            problem = _ship_tested_tree(run.santa, result.merged_branches)
+            if problem:
+                print_warning(console, f"{problem}; the QA repair is not shipped")
+                break
             _sh(run.santa, f"git push -q origin {shlex.quote(main_branch)}", cwd=WORK, what="santa: push QA repair")
+            _record_test_run(result, install, tested)  # main now ships the repaired tree: its run is the job's
             _export_bundle(run, result, console, when=" after the QA repairs")  # `elves pull` gets repaired code
             try:
                 app_proc.kill()
@@ -3418,18 +3470,20 @@ def run_job(
         run.phase("INTEGRATE")
         set_status("integrating")
         run.stage("Santa is merging the elf branches")
-        _integrate(
-            run,
-            plan,
-            result,
-            main_branch=main_branch,
-            mock=mock,
-            brain_dir=brain_dir,
-            env_file=child_env_file,
-            completed_branches=completed_branches,
-            premerged_branches=premerged_branches,
-        )
-        meta.tests_passed = result.tests_passed
+        try:
+            _integrate(
+                run,
+                plan,
+                result,
+                main_branch=main_branch,
+                mock=mock,
+                brain_dir=brain_dir,
+                env_file=child_env_file,
+                completed_branches=completed_branches,
+                premerged_branches=premerged_branches,
+            )
+        finally:  # failed tests are a result too: `elves watch` must not show "not run" beside summary.json's false
+            meta.tests_passed = result.tests_passed
         counts_text = format_test_counts(result.test_counts)
         print_detail(
             console,

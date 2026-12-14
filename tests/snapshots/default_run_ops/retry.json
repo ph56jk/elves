@@ -6,7 +6,8 @@
   "integ 61801a1: f129eaf (bound exec output collection: every exec passes collect_output=False and an on_output callback)",
   "coord/integ e1def4f: 4f480ee (LEAD's soft-handoff guard on e481d78 = ecdf97b: Santa checks a finished branch for commits of attempts that are not merged, one more Santa exec)",
   "opus4-e2e f3ee1ea: dd2d84d (LEAD's guard v2: _branches_holding checks every merge base against main, the branches that will be merged and the candidate's upstreams, so siblings of a done upstream and a retry resuming its own attempt are not held; the guard command text changes)",
-  "opus4-e2e f3ee1ea: 0c04dc1 (LEAD's guard v3, from devin10-fuzz-say's seed 9: a wave's failures settle before any held-commits check, so the store is also checked against api's crashed attempt, one more Santa exec)"
+  "opus4-e2e f3ee1ea: 0c04dc1 (LEAD's guard v3, from devin10-fuzz-say's seed 9: a wave's failures settle before any held-commits check, so the store is also checked against api's crashed attempt, one more Santa exec)",
+  "coord/integ e21e167: opus4-x2 fix(orchestrator): a repair ships the tree its tests passed on (after a QA repair's tests pass, Santa commits the tested tree and checks every merged branch is still in HEAD before the push: two more Santa execs)"
  ],
  "result": {
   "app_url": "https://3000-<sbx:santa>.sandbox.fake-archil.dev",
@@ -201,6 +202,8 @@
   ]},
   {"box": "santa", "by": "orchestrator", "cmd": "npm install", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 300}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "\nup to date, audited 1 package in 120ms\n\nfound 0 vulnerabilities\n"},
   {"box": "santa", "by": "orchestrator", "cmd": "npm test", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 300}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<blob:7c06f9cb4a37:269>"},
+  {"box": "santa", "by": "orchestrator", "cmd": "git add -A && (git diff --cached --quiet || git commit -qm \"fix: commit the repair Santa tested\")", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
+  {"box": "santa", "by": "orchestrator", "cmd": "<blob:29e5f1acc958:217>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
   {"box": "santa", "by": "orchestrator", "cmd": "git push -q origin main", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 120}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
   {"box": "santa", "by": "orchestrator", "cmd": "mkdir -p /workshop/export && git bundle create /workshop/export/repo.bundle --all", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 120}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
   {"box": "santa", "by": "orchestrator", "op": "process.kill", "process": "npm start", "process_cwd": "/work"},
@@ -464,6 +467,9 @@
    "tests/store.test.js",
    "tests/ui.test.js",
    ""
+  ],
+  "29e5f1acc958": [
+   "git merge-base --is-ancestor origin/elf-1/store HEAD || echo elf-1/store; git merge-base --is-ancestor origin/elf-3/ui HEAD || echo elf-3/ui; git merge-base --is-ancestor origin/elf-2/api-r2 HEAD || echo elf-2/api-r2;"
   ],
   "2e08e62bc911": [
    "for i in $(seq 1 30); do if git fetch -q --prune origin; then missing=0; for r in refs/remotes/origin/elf-2/api-r2; do git show-ref --verify --quiet \"$r\" >/dev/null || missing=1; done; [ \"$missing\" = 0 ] && exit 0; fi; sleep 2; done; git fetch -q --prune origin"

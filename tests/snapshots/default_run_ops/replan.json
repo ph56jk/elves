@@ -3,7 +3,8 @@
  "baseline": "c3607a2",
  "rerecorded": [
   "coord/integ bb9a4b5: 2f1b3f5 (bridge writes scan for symlinks and keep file modes), d1f87b4 (grep checks that its path exists), 2f2c0e4 (_pushed_head without --short: real git rejects --short with two revisions)",
-  "integ 61801a1: f129eaf (bound exec output collection: every exec passes collect_output=False and an on_output callback)"
+  "integ 61801a1: f129eaf (bound exec output collection: every exec passes collect_output=False and an on_output callback)",
+  "coord/integ e21e167: opus4-x2 fix(orchestrator): a repair ships the tree its tests passed on (after a QA repair's tests pass, Santa commits the tested tree and checks every merged branch is still in HEAD before the push: two more Santa execs)"
  ],
  "result": {
   "app_url": "https://3000-<sbx:santa>.sandbox.fake-archil.dev",
@@ -192,6 +193,8 @@
   ]},
   {"box": "santa", "by": "orchestrator", "cmd": "npm install", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 300}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "\nup to date, audited 1 package in 120ms\n\nfound 0 vulnerabilities\n"},
   {"box": "santa", "by": "orchestrator", "cmd": "npm test", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 300}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<blob:7c06f9cb4a37:269>"},
+  {"box": "santa", "by": "orchestrator", "cmd": "git add -A && (git diff --cached --quiet || git commit -qm \"fix: commit the repair Santa tested\")", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
+  {"box": "santa", "by": "orchestrator", "cmd": "<blob:894b0989d158:211>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
   {"box": "santa", "by": "orchestrator", "cmd": "git push -q origin main", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 120}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
   {"box": "santa", "by": "orchestrator", "cmd": "mkdir -p /workshop/export && git bundle create /workshop/export/repo.bundle --all", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 120}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
   {"box": "santa", "by": "orchestrator", "op": "process.kill", "process": "npm start", "process_cwd": "/work"},
@@ -617,6 +620,9 @@
    "# todo 0",
    "# duration_ms 42.5",
    ""
+  ],
+  "894b0989d158": [
+   "git merge-base --is-ancestor origin/elf-1/store HEAD || echo elf-1/store; git merge-base --is-ancestor origin/elf-2/api HEAD || echo elf-2/api; git merge-base --is-ancestor origin/elf-3/ui HEAD || echo elf-3/ui;"
   ],
   "9e84e6c8ffc3": [
    "const http = require('http');",
