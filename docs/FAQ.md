@@ -28,7 +28,7 @@ Honest answer: hackathon and individual developers typically already pay for Cla
 
 ## What does a run cost on Archil?
 
-Measured Archil compute estimates (`sandbox minutes * (vCPUs * $0.055/vCPU-h + GiB * $0.020/GiB-h)`, ~$0.19/h per default `2 vCPU / 4 GiB` sandbox; recorded in [docs/RESULTS.md](RESULTS.md) and [README](../README.md#verified-live-runs)):
+Measured Archil compute estimates (`sandbox minutes * (vCPUs * $0.055/vCPU-h + GiB * $0.020/GiB-h)`, Archil's published Developer and Team rates from [archil.com/pricing](https://archil.com/pricing), read 2026-12-14; ~$0.19/h per default `2 vCPU / 4 GiB` sandbox; recorded in [docs/RESULTS.md](RESULTS.md) and [README](../README.md#verified-live-runs)):
 
 | Live Run | Task | Team & spawn | Total / Plan / Work | Est. Archil compute | Tests & HTTP Acceptance |
 |---|---|---|---|---|---|

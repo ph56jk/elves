@@ -254,7 +254,7 @@ Example `elves run` summary output (from live Run `#8`; interactive terminals al
 ### Cost & TTL formulas
 
 - Each job uses `N + 1` primary sandboxes (default 2 vCPUs, 4096 MiB on `node:24-bookworm`, ~$0.19/hour).
-- **Archil compute estimate:** `sandbox minutes × (vCPUs × $0.055/vCPU-hour + GiB × $0.020/GiB-hour)` (excludes LLM subscriptions, disk storage, and egress).
+- **Archil compute estimate:** `sandbox minutes × (vCPUs × $0.055/vCPU-hour + GiB × $0.020/GiB-hour)`, Archil's published Developer and Team rates ([archil.com/pricing](https://archil.com/pricing), read 2026-12-14); excludes LLM subscriptions, disk storage, and egress.
 - **TTLs:** Elves scale via `elf_ttl_seconds(brain_timeout)` (`max(1800, 2 * brain_timeout + 600)`); Santa starts with `santa_ttl_seconds(brain_timeout, keep_alive_minutes)` and calls `set_timeout(keep_alive * 60)` once live. Lower `--keep-alive` (or `0`) to delete Santa immediately after the run.
 
 ### Troubleshooting
@@ -288,7 +288,7 @@ Example `elves run` summary output (from live Run `#8`; interactive terminals al
 - The planner is opinionated toward small Node/CommonJS/npm web applications listening on port 3000 (`--repo` seeds existing git repositories, not arbitrary language buildpacks).
 - `--mock` uses a fixed tiny Node app plan to demonstrate orchestration rather than solving arbitrary prompts.
 - File ownership is validated in the plan and emphasized in prompts, not enforced as a filesystem ACL inside a checkout.
-- Concurrent elf sandboxes are capped at `19` (leaving `1` of Archil's default `20` account limit for Santa); larger `depends_on` DAGs reuse sandboxes across waves.
+- Concurrent elf sandboxes are capped at `19` (leaving `1` of the Developer plan's `20` concurrent sandboxes for Santa); larger `depends_on` DAGs reuse sandboxes across waves. Archil's Free plan allows `5` concurrent sandboxes and sessions of up to 30 minutes ([archil.com/pricing](https://archil.com/pricing), read 2026-12-14): Santa plus the default 3 elves fits, a 6-elf team (7 sandboxes) does not. Elves has not been run on a Free account.
 - Only `claude` and `codex` are enabled as brains; `devin` and `pi` adapters exist but are disabled by policy, and `agy`, `opencode` and `hermes` have no adapter.
 - Santa has at most two integration repair rounds (`MAX_HEAL_ROUNDS = 2`); unresolved conflicts or failing tests fail the job.
 - Secret redaction is regex-based; cleanup is best-effort with Archil TTLs as backstop; exposed app URLs and 7-day report share links are temporary bearer URLs.

@@ -148,3 +148,15 @@ def test_architecture_security_and_say_docs_match_the_code_and_the_capture() -> 
         assert "acknowledged" not in _doc(name), f"{name}: say-watch-mock.txt shows no acknowledgement"
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "verify_quickstart" not in ci and "`verify_quickstart.sh`)" not in _doc("PLATFORMS.md")
+
+
+def test_cost_rates_cite_archils_price_list() -> None:
+    """$0.055/vCPU-hour and $0.020/GiB-hour are the Developer/Team prices on archil.com/pricing (read 2026-12-14)."""
+    from elves import cost
+
+    assert (cost.VCPU_HOUR_USD, cost.GIB_HOUR_USD) == (0.055, 0.020)
+    assert "https://archil.com/pricing" in (cost.__doc__ or "")
+    readme, faq = (ROOT / "README.md").read_text(encoding="utf-8"), _doc("FAQ.md")
+    for name, text in (("README.md", readme), ("FAQ.md", faq)):
+        assert "published Developer and Team rates" in text and "(https://archil.com/pricing), read 2026-12-14" in text, name
+    assert "Archil's Free plan allows `5` concurrent sandboxes" in readme and "Elves has not been run on a Free account" in readme

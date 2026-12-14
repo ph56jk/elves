@@ -2,6 +2,7 @@
 
 This is an estimate for the demo, never a bill: it uses the sandbox sizes Elves requested and the time between
 creating and deleting each sandbox as measured on the laptop. Storage, network and the shared disk are not included.
+The two rates are Archil's published Developer and Team plan prices (https://archil.com/pricing, read 2026-12-14).
 """
 
 from __future__ import annotations
