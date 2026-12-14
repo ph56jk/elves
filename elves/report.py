@@ -38,6 +38,7 @@ from .report_visuals import (
     sort_agents,
     utc_iso,
 )
+from .watch_format import short_sandbox_id
 from .workshop import (
     job_prefix,
     read_all_tool_logs,
@@ -138,10 +139,20 @@ def _receipt_group_verdict(claims: list[Any]) -> str:
 
 
 def _short_task(task: str, limit: int = 110) -> str:
-    """First non-empty task line, redacted, collapsed and clipped to at most ``limit`` characters."""
+    """Task headline: first non-empty line without Markdown heading marks, collapsed and clipped."""
     text = public_text(str(task))
-    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
-    first = re.sub(r"\s+", " ", first)
+    first = ""
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if re.match(r"^#{1,6}(?:\s|$)", line):
+            # Keep the whitespace after the opening hashes so an empty heading's closing hashes are stripped too.
+            line = re.sub(r"^#{1,6}(?=\s|$)", "", line)
+            line = re.sub(r"\s+#+\s*$", "", line).strip()
+        if line:
+            first = re.sub(r"\s+", " ", line)
+            break
     if len(first) <= limit:
         return first
     cut = first[: limit - 3]
@@ -542,7 +553,7 @@ def _sandbox_rows(data: ReportData, now_ms: int | None, badge: Any) -> list[str]
             state = '<span class="pill done">deleted</span>'
         rows.append(
             f'<tr><td class="nowrap">{badge(usage.agent)}</td>'
-            f"<td><code>{_esc(usage.sandbox_id[:12] or '-')}</code></td>"
+            f"<td><code>{_esc(short_sandbox_id(usage.sandbox_id) or '-')}</code></td>"
             f'<td class="nowrap">{usage.vcpu} vCPU &middot; {usage.mem_mib / 1024:g} GiB</td>'
             f'<td class="num">{seconds / 60:.1f} min</td>'
             f'<td class="num">{_esc(approx_usd(usd))}</td>'
@@ -746,7 +757,7 @@ def render_report_html(
         owned_html = f"<code>{_esc(owned)}</code>" if owned else '<span class="muted">-</span>'
         if usage and usage.sandbox_id:
             state = "live" if usage.ended_ms is None else "done"
-            sandbox_html = f"<code>{_esc(usage.sandbox_id[:12])}</code> <span class=\"muted\">({_esc(state)})</span>"
+            sandbox_html = f"<code>{_esc(short_sandbox_id(usage.sandbox_id))}</code> <span class=\"muted\">({_esc(state)})</span>"
         else:
             sandbox_html = '<span class="muted">-</span>'
         out.append(

@@ -10,6 +10,7 @@ from .models import LogEvent
 from .report import (
     _CANONICAL_GITHUB_ISSUE_RE,
     ReportData,
+    _short_task,
     brain_assignments,
     brain_summary_rows,
     contained_brain_kinds,
@@ -22,6 +23,7 @@ from .report import (
     repo_summary_rows,
 )
 from .report_visuals import agent_sort_key, format_test_counts, safe_float, safe_int, safe_time_hms
+from .watch_format import short_sandbox_id
 
 _NOTABLE_MARKDOWN_TOOLS = {"bash", "write_file", "edit_file", "read_file", "grep"}
 _MAX_TOOL_EVENTS_PER_AGENT = 40
@@ -114,7 +116,9 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
     brain_rows = brain_summary_rows(data)
     qa_rounds = normalize_qa_rounds(summary.get("qa_rounds"))
 
-    lines: list[str] = [f"# {_multiline(data.task or (meta.task if meta else data.job_id))}", ""]
+    full_task = data.task or (meta.task if meta else data.job_id)
+    headline = _short_task(full_task) or data.job_id
+    lines: list[str] = [f"# {_multiline(headline)}", ""]
     job_bits = [f"Job {_multiline(data.job_id)}"]
     if meta:
         job_bits.append(f"mode {_multiline(meta.mode)}")
@@ -130,6 +134,9 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
                 "",
             ]
         )
+
+    if full_task.strip() and full_task.strip() != headline:
+        lines.extend(["## Task", "", _multiline(full_task), ""])
 
     heal_rounds = safe_int(summary.get("heal_rounds", 0))
     if "integration_heal_rounds" in summary or "qa_heal_rounds" in summary:
@@ -241,7 +248,7 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
                 [
                     [
                         _agent_label(usage.agent, brains),
-                        f"{usage.sandbox_id[:12]} ({'live' if usage.ended_ms is None else 'done'})"
+                        f"{short_sandbox_id(usage.sandbox_id)} ({'live' if usage.ended_ms is None else 'done'})"
                         if usage.sandbox_id
                         else "-",
                         "live" if usage.ended_ms is None else "done",

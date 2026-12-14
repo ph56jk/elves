@@ -96,8 +96,8 @@ def test_integrate_records_ownership_checks_and_reports_render_results(monkeypat
     )
     rendered_html = render_report_html(data)
     rendered_md = render_report_markdown(data)
-    assert "sbx-12345678" in rendered_html
-    assert "sbx-12345678 (done)" in rendered_md
+    assert "sbx-1234…abcd" in rendered_html
+    assert "sbx-1234…abcd (done)" in rendered_md
     assert "violations: server.js" in rendered_md
 
 
