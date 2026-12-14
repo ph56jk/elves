@@ -2,6 +2,7 @@
   "version": 1,
   "generated_at": "2026-12-10 16:39 UTC",
   "command": "elves bench examples/secret-santa.md examples/todo-api.md examples/north-pole.md",
+  "note": "The Team column is each job's recorded team (meta.json). That command alone cannot produce it: one `elves bench` call gives every task the same `--team`, all Claude without one, and codex, a contained brain at the time, also needed `--allow-contained`. The per-job team specs were not recorded.",
   "totals": {
     "jobs": 3,
     "done": 3,

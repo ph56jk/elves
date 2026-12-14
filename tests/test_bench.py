@@ -154,6 +154,7 @@ def test_the_committed_results_file_matches_the_renderer():
             command=doc.get("command", ""),
             generated_at=doc.get("generated_at", ""),
             out_dir=ROOT / "docs",
+            note=doc.get("note", ""),
         )
     else:
         assert results_md == empty
@@ -501,3 +502,19 @@ def test_report_links_say_the_day_their_seven_day_share_ends(tmp_path):
     (tmp_path / "demo-run").mkdir()
     (tmp_path / "demo-run" / "README.md").write_text("# copies\n", encoding="utf-8")
     assert "[demo-run/](demo-run/README.md)" in render_results_markdown(rows, out_dir=tmp_path)
+
+
+def test_results_say_the_recorded_command_did_not_set_the_mixed_teams():
+    """Numbers judge, cycle 6: one `elves bench` call gives every task the same --team (all Claude without one), so the
+    recorded command cannot have produced the three different teams in the table."""
+    doc = json.loads((ROOT / "docs" / "RESULTS.json").read_text(encoding="utf-8"))
+    teams = {tuple(sorted(row["team"].values())) for row in doc["rows"]}
+    if "--team" not in doc["command"] and len(teams) > 1:
+        assert "The per-job team specs were not recorded." in doc.get("note", "")
+        results_md = (ROOT / "docs" / "RESULTS.md").read_text(encoding="utf-8")
+        recorded = results_md.index("Recorded ")
+        assert results_md.index("That command alone cannot produce it") > recorded
+    rows = [BenchRow(example="t.md", title="T", job_id="j", status="done")]
+    plain = render_results_markdown(rows, command="elves bench")
+    noted = render_results_markdown(rows, command="elves bench", note="Teams set  by\nhand.")
+    assert noted == plain.replace("`elves bench`.\n\n", "`elves bench`.\n\nTeams set by hand.\n\n", 1) != plain

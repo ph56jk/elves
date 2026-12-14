@@ -418,8 +418,9 @@ def render_results_markdown(
     command: str = "",
     generated_at: str = "",
     out_dir: Path | None = None,
+    note: str = "",
 ) -> str:
-    """RESULTS.md; with no rows this is the committed template."""
+    """RESULTS.md; with no rows this is the committed template. ``note`` is a provenance paragraph under "Recorded"."""
     lines = ["# Elves bench results", "", _INTRO, ""]
     if not rows:
         lines += [
@@ -453,9 +454,10 @@ def render_results_markdown(
         recorded += f" with {_code(command)}"
     tests = total["tests"]
     acc = total["acceptance"]
+    lines += [recorded + ".", ""]
+    if note.strip():
+        lines += [" ".join(note.split()), ""]
     lines += [
-        recorded + ".",
-        "",
         f"**{total['done']}/{total['jobs']} jobs done** · tests {tests['passed']} passed, {tests['failed']} failed, "
         f"{tests['skipped']} skipped · acceptance {acc['passed']}/{acc['total']} checks · "
         f"{_plural(total['merge_conflicts'], 'conflict')} · {_plural(total['heal_rounds'], 'heal round')} · "

@@ -4,6 +4,8 @@
 
 Recorded 2026-12-10 16:39 UTC with `elves bench examples/secret-santa.md examples/todo-api.md examples/north-pole.md`.
 
+The Team column is each job's recorded team (meta.json). That command alone cannot produce it: one `elves bench` call gives every task the same `--team`, all Claude without one, and codex, a contained brain at the time, also needed `--allow-contained`. The per-job team specs were not recorded.
+
 **3/3 jobs done** · tests 109 passed, 0 failed, 0 skipped · acceptance 51/51 checks · 0 conflicts · 0 heal rounds · 24m 20s in total · ~$0.406 Archil estimate
 
 ## Results
