@@ -234,3 +234,25 @@ def test_readme_receipts_counts_are_the_ones_receipts_prints_for_the_recordings(
         ticked = re.sub(r"(\d+)", r"`\1`", line)  # README writes numbers as code
         assert f"Run `{run}` ({ticked})" in readme, (run, line)
     assert set(found) == {"#8", "#10"} and all(" 0 contradicted" in line for line in found.values())
+
+
+def test_readme_run_table_ratios_and_costs_come_from_the_recorded_numbers() -> None:
+    """Numbers judge, cycle 5: a work-phase ratio sat in a total-time table, the baseline showed an illustrative cost
+    from a summary-box example (the estimator came after the run), and a fuzz run time had no record."""
+    import re
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    rows = {line.split("|")[1].strip(): line for line in readme.splitlines() if line.startswith("| ") and "`2026" in line}
+    timings = {
+        run: [float(x) for x in re.search(r"`([\d.]+)s / ([\d.]+)s / ([\d.]+)s`", line).groups()]
+        for run, line in rows.items()
+        if re.search(r"`[\d.]+s / [\d.]+s / [\d.]+s`", line)
+    }
+    total = timings["Phase 5 #4"][0] / timings["Phase 5 #7"][0]
+    work = timings["Phase 5 #4"][2] / timings["Phase 5 #7"][2]
+    assert (round(total, 2), round(work, 2)) == (2.23, 2.75)
+    assert f"{total:.2f}× faster in total than #4 ({work:.2f}× in the work phase; different team)" in rows["Phase 5 #7"]
+    assert "~$0.072" not in rows["Baseline"] and "cost not recorded" in rows["Baseline"]
+    index = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+    assert "over 3× cheaper" not in index and "up to 3.5× cheaper in Archil sandbox compute" in index
+    assert "29.9 min" not in _doc("FAQ.md")
