@@ -313,6 +313,8 @@
     font-family: var(--font-mono);
   }
   .hero-links a { color: var(--muted); }
+  .hero-try { margin: 18px 0 6px; color: var(--muted); font-size: 0.95rem; }
+  .hero-cmd pre { margin: 0; }
   .hero-links a:hover { color: var(--accent); }
 
   /* Fork Animation Card */
@@ -948,6 +950,10 @@
           <a href="RESULTS.md" data-gh>RESULTS.md</a>
           <a href="FAQ.md" data-gh>FAQ.md</a>
         </div>
+        <p class="hero-try">No Archil key? Replay real Run #10 on your laptop (no sandboxes, no LLM calls):</p>
+        <div class="code-block hero-cmd">
+          <pre data-copy>uvx --from git+https://github.com/ph56jk/elves elves demo</pre>
+        </div>
       </div>
 
       <figure class="fork-card" aria-label="Run #8 fork topology: Santa stops, forks into elf-1, elf-2 (claude, 0 local tools) and elf-3 (codex, contained in this run) and restarts, in 8.8 seconds">
@@ -1018,7 +1024,7 @@
     <div class="stats" role="list" aria-label="Verified benchmark highlights">
       <div class="stat" role="listitem"><b class="mint">10/10</b><span>live Archil runs done (+1 baseline)</span></div>
       <div class="stat" role="listitem"><b>8.8 s</b><span>stop Santa, fork 3 or 6 elves, restart</span></div>
-      <div class="stat" role="listitem"><b class="mint">3.04×</b><span>faster Todo API run, #9 vs #6 (two speed-ups combined)</span></div>
+      <div class="stat" role="listitem"><b class="mint">~$0.31</b><span>Archil compute estimate, Run #10: 7 sandboxes, 98.5 sandbox-min</span></div>
       <div class="stat" role="listitem"><b>51/51</b><span>HTTP checks (runs #8–#10)</span></div>
       <div class="stat" role="listitem"><b class="mint">0</b><span>merge conflicts in 11 runs</span></div>
     </div>
@@ -1029,7 +1035,7 @@
   <div class="wrap">
     <p class="kicker">Real run #10 &middot; replayed from the log</p>
     <h2 id="replay-title">Six elves, two models, one shared Archil disk</h2>
-    <p class="intro">On 2026-12-10 Santa forked its sandbox into three Claude elves and three Codex elves. They posted READY with commit ids, fetched each other&rsquo;s branches from the git remote on the shared disk, confirmed before Santa merged, and shipped a live app. Every line below is from that run&rsquo;s recorded team chat, played back at 20&times;, and at 160&times; through quiet stretches (&raquo; on the clock). The clock always shows the run&rsquo;s own time.</p>
+    <p class="intro">On 2026-12-10 Santa forked its sandbox into three Claude elves and three Codex elves (this run predates Codex isolation: its Codex elves ran contained, with no shell, in a read-only sandbox and an empty folder checked after each run; Elves now runs Codex MCP-only). They posted READY with commit ids, fetched each other&rsquo;s branches from the git remote on the shared disk, confirmed before Santa merged, and shipped a live app. Every line below is from that run&rsquo;s recorded team chat, played back at 20&times;, and at 160&times; through quiet stretches (&raquo; on the clock). The clock always shows the run&rsquo;s own time.</p>
 
     <div class="replay-card" data-replay>
       <div class="replay-head">
@@ -1120,11 +1126,11 @@
   <div class="wrap">
     <p class="kicker">Real numbers</p>
     <h2 id="results-title">10/10 Phase 5 runs done. 0 conflicts. 51/51 HTTP checks (runs #8–#10).</h2>
-    <p class="intro">Every number below comes from live Archil runs. Runs #8–#10 are archived in <a href="RESULTS.md" data-gh>RESULTS.md</a> and <a href="demo-run/README.md" data-gh>docs/demo-run/</a>, Run #5 as its Markdown report; the other rows, including the #6 and #7 baselines, are kept only in <a href="../README.md" data-gh>README.md</a>. Runs with Wave 1 parallel cross-elf soft handoffs were up to <strong>3.04×</strong> faster and up to 3.5× cheaper in Archil sandbox compute than the #5/#6 runs before soft handoffs. Those runs also predate <code>2e45941</code>, the removal of a four-minute idle wait, so these are combined-effect comparisons; the cleaner like-for-like comparison (same task and team) is #7 → #8 = <strong>1.21×</strong> (n=1). Phase 5 is the series of 10 live runs recorded on 2026-12-10; with Wave 1 soft handoffs, a task that needs another elf's code starts in the same wave and merges that elf's branch once it is announced READY.</p>
+    <p class="intro">Every number below comes from live Archil runs. Runs #8–#10 are archived in <a href="RESULTS.md" data-gh>RESULTS.md</a> and <a href="demo-run/README.md" data-gh>docs/demo-run/</a>, Run #5 as its Markdown report; the other rows, including the #6 and #7 baselines, are kept only in <a href="../README.md" data-gh>README.md</a>. Runs with Wave 1 parallel cross-elf soft handoffs were up to <strong>3.04×</strong> faster and up to 3.5× cheaper in Archil sandbox compute than the #5/#6 runs before soft handoffs. Those runs also predate <code>2e45941</code>, the removal of a four-minute idle wait, so these are combined-effect comparisons; the closest pair is #7 → #8 = <strong>1.21×</strong> (n=1; same example and team, but <code>41d6a97</code> added 11 acceptance checks to the task file between the two runs). Phase 5 is the series of 10 live runs recorded on 2026-12-10; with Wave 1 soft handoffs, a task that needs another elf's code starts in the same wave and merges that elf's branch once it is announced READY.</p>
 
     <div class="bench-box">
       <div class="bench-box-head">
-        <h3>Before soft handoffs vs Wave 1 parallel soft handoffs</h3>
+        <h3>Before vs after two speed-ups (idle-wait fix + Wave 1 soft handoffs)</h3>
         <span>Lower wall time &amp; Archil cost estimate</span>
       </div>
       <div class="compare-list">
@@ -1168,7 +1174,7 @@
           <div><span>Archil est.</span><b>~$0.054</b></div>
           <div><span>Tests (p/f/s)</span><b>30 / 0 / 0</b></div>
           <div><span>HTTP checks</span><b>11/11 pass</b></div>
-          <div><span>QA checks</span><b>65/65 (0 bugs)</b></div>
+          <div><span>QA checks (QA elf's own count)</span><b>65/65 (0 bugs)</b></div>
           <div><span>Conflicts</span><b>0 / 0 heal</b></div>
           <div style="grid-column: 1 / -1;"><span>Receipts &amp; artifacts</span><b>38 claims · 0 contradicted</b> (33 verified, 5 consistent) · <a href="demo-run/report.md" data-gh>report.md</a> · <a href="demo-run/PATCH_NOTES.md" data-gh>PATCH_NOTES.md</a></div>
         </div>
@@ -1189,7 +1195,7 @@
           <div><span>Archil est.</span><b>~$0.041</b></div>
           <div><span>Tests (p/f/s)</span><b>28 / 0 / 0</b></div>
           <div><span>HTTP checks</span><b>16/16 pass</b></div>
-          <div><span>QA checks</span><b>92/92 (0 bugs)</b></div>
+          <div><span>QA checks (QA elf's own count)</span><b>92/92 (0 bugs)</b></div>
           <div><span>Conflicts</span><b>0 / 0 heal</b></div>
         </div>
       </article>
@@ -1209,7 +1215,7 @@
           <div><span>Archil est.</span><b>~$0.312</b></div>
           <div><span>Tests (p/f/s)</span><b>51 / 0 / 0</b></div>
           <div><span>HTTP checks</span><b>24/24 pass</b></div>
-          <div><span>QA checks</span><b>138/138 (0 bugs)</b></div>
+          <div><span>QA checks (QA elf's own count)</span><b>138/138 (0 bugs)</b></div>
           <div><span>Conflicts</span><b>0 (22 commits)</b></div>
           <div style="grid-column: 1 / -1;"><span>Receipts &amp; artifacts</span><b>93 claims · 0 contradicted</b> (76 verified, 17 consistent) · <a href="demo-run/north-pole-report.md" data-gh>north-pole-report.md</a> · <a href="demo-run/north-pole-PATCH_NOTES.md" data-gh>north-pole-PATCH_NOTES.md</a></div>
         </div>
@@ -1324,7 +1330,7 @@
       </div>
       <div class="sdk-item">
         <code>disk.share()</code>
-        <span>Mints a 7-day share link to a copy of the self-contained report at <code>shared-reports/&lt;id&gt;/report.html</code>, outside every sandbox's mount.</span>
+        <span>Mints a 7-day share link to a copy of the self-contained report at <code>shared-reports/&lt;id&gt;/report.html</code>, outside every sandbox's mount (since <code>76a54cf</code> on 2026-12-14, tested offline; the recorded Runs #8–#10 signed <code>jobs/&lt;id&gt;/result/report.html</code>).</span>
       </div>
       <div class="sdk-item">
         <code>Sandbox.exec / run</code>

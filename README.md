@@ -17,7 +17,7 @@ Give Santa (the planner) one task. Santa writes a strict contract, forks its san
 
 **Video:** `VIDEO_URL_HERE` · [Replay of real Run #10's team chat](https://ph56jk.github.io/elves/#replay) · [Live page](https://ph56jk.github.io/elves/) · [Benchmark results](docs/RESULTS.md) · [FAQ](docs/FAQ.md) · [Submission](SUBMISSION.md)
 
-**No Archil key yet? Start here.** Replay the recorded live Run #10 (Santa + 6 elves on Archil) on your laptop: dashboard, claim receipts and HTML report, with no key, no sandboxes and no LLM calls.
+**No Archil key yet? Start here.** Replay the recorded live Run #10 (Santa + 3 Claude and 3 Codex elves on Archil) on your laptop: dashboard, claim receipts and HTML report, with no key, no sandboxes and no LLM calls.
 
 ```bash
 uvx --from git+https://github.com/ph56jk/elves elves demo
@@ -31,7 +31,7 @@ In a clone it is `uv run elves demo`; `elves demo secret-santa` replays the shor
 
 | Reliability | Speed | Verification |
 |---|---|---|
-| 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s to stop Santa, fork 3 or 6 elves and restart him · Todo API run #9: 238 s vs 724 s for run #6, before two speed-ups (3.04×, combined effect; like-for-like #7 → #8: 1.21×, n=1) | 109/109 elf-written app tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
+| 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s to stop Santa, fork 3 or 6 elves and restart him · Todo API run #9: 238 s vs 724 s for run #6, before two speed-ups (3.04×, combined effect; closest pair #7 → #8: 1.21×, n=1, after the task file gained acceptance checks) | 109/109 elf-written app tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
 
 *Phase 5* is the series of 10 live Archil runs recorded on 2026-12-10 (`#1`–`#10`; the baseline ran earlier that day). *Wave 1 soft handoffs* (`cdb253d`): a task that needs another elf's code no longer waits for a later wave; it starts in the same wave, writes against `CONTRACT.md` and merges the teammate's branch once its READY message arrives. A *combined effect* compares runs from before and after two changes, Wave 1 and `2e45941` (which removed a four-minute idle wait).
 
@@ -142,7 +142,7 @@ See [docs/SECURITY.md](docs/SECURITY.md) for the full code-and-test matrix and h
 
 In the initial baseline run (`20261210-0844Z-build-a-tiny-secret-santa-web`, Santa + 3 elves = 4 Archil sandboxes), wall clock was `380s` (`plan 287s, parallel work 63s`, `integrate 5.5s`, `showtime 3s`, `report 7.3s`) with `0 merge conflicts, 0 repair rounds` before tuning `medium` default effort, `sandbox.fork()`, and parallel cross-elf soft handoffs.
 
-| Run | Job ID | Task | Team & spawn | Outcome | Total / Plan / Work | Conflicts / Repairs | Tests & Acceptance | QA checks | Ownership / Security | Archil est. | Notes |
+| Run | Job ID | Task | Team & spawn | Outcome | Total / Plan / Work | Conflicts / Repairs | Tests & Acceptance | QA checks (QA elf's own count) | Ownership / Security | Archil est. | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Baseline | `20261210-0844Z-build-a-tiny-secret-santa-web` | Secret Santa | `claude:3` (`create`) | done | `380s / 287s / 63s` | `0 / 0` | `PASS` | — | `isolated` | — | Pre-medium effort & pre-fork baseline; cost not recorded (the estimator, `c9b77a2`, came after this run) |
 | Phase 5 #1 | `20261210-1158Z-secret-santa-web-app-build-a-s` | [examples/secret-santa.md](examples/secret-santa.md) | `claude:3` (`create`) | done | `226.4s / 42.6s / 123.8s` | `0 / 0` | `PASS` | `52/52` (0 findings) | `isolated` | — | Pre-merge `opus-judge` baseline |

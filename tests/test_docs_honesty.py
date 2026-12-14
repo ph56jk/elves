@@ -62,7 +62,8 @@ def test_readme_and_submission_lead_with_the_demo_and_state_exact_run_scope() ->
     assert demo in submission
     assert "10/10 Phase 5 runs + 1 baseline done" in readme
     assert "10 end-to-end live Archil runs" not in readme, "Baseline + Phase 5 #1-#10 is 11 runs"
-    assert "like-for-like #7 → #8: 1.21×, n=1" in readme
+    assert "closest pair #7 → #8: 1.21×, n=1, after the task file gained acceptance checks" in readme
+    assert "like-for-like" not in readme
     assert "10/10 Phase 5 live Archil runs + 1 baseline" in submission
     assert "`devin`, `pi`, `agy`, `opencode`, and `hermes` remain disabled" not in readme
 
@@ -426,3 +427,78 @@ def test_readme_report_screenshot_is_todays_demo_report_of_run_10() -> None:
     assert png[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", png[16:24]) == (1400, 2200)
     old = "0d68d939e74fdcf5ab0ab42b3a306b7d1ac3b3d0f6641cfaab1dce9ca955872c"  # 507391b, Run #8 of 2026-12-10
     assert hashlib.sha256(png).hexdigest() != old
+
+
+def _run10_meta() -> dict:
+    import json
+
+    import elves.snapshot as snapshot_mod
+
+    snapshot = snapshot_mod.load_snapshot(snapshot_mod.find_bundled_snapshot("north-pole"))
+    return {"meta": json.loads(snapshot.objects["meta.json"]), "summary": json.loads(snapshot.objects["result/summary.json"])}
+
+
+def test_the_7_to_8_comparison_says_the_task_file_gained_acceptance_checks_in_between() -> None:
+    """Numbers judge, cycle 7: README, site and brand called #7 -> #8 "like-for-like (same task and team)", but
+    41d6a97 (14:46 UTC, between Run #7 at 14:26 and Run #8 at 16:11) added 11 acceptance checks to the task file."""
+    import elves.snapshot as snapshot_mod
+
+    example = (ROOT / "examples" / "secret-santa.md").read_text(encoding="utf-8")
+    block = example.split("```acceptance", 1)[1].split("```", 1)[0]
+    assert len([line for line in block.splitlines() if line.strip()]) == 11
+    run8 = snapshot_mod.load_snapshot(snapshot_mod.find_bundled_snapshot("secret-santa"))
+    assert run8.job_id.startswith("20261210-1611Z") and "## Acceptance checks" in run8.objects["task.md"].decode("utf-8")
+    site = _doc("index.html")
+    assert "<code>41d6a97</code> added 11 acceptance checks to the task file between the two runs" in site
+    assert "`41d6a97` added 11 acceptance checks to the task file between those runs" in _doc("brand.md")
+    for text in (site, _doc("brand.md"), (ROOT / "README.md").read_text(encoding="utf-8")):
+        assert "cleaner like-for-like" not in text and "like-for-like #7" not in text and "same task and team" not in text
+
+
+def test_site_hero_offers_the_zero_key_demo_and_a_recorded_archil_cost() -> None:
+    """First-ten-minutes judge, cycle 7: the site hero had no command a visitor without a key could run, and its
+    3.04x card compared Elves with its own earlier runs. The cost card is read from Run #10's recording."""
+    site = _doc("index.html")
+    hero = site[site.index('<div class="hero-grid">'): site.index('<div class="stats"')]
+    assert "<pre data-copy>uvx --from git+https://github.com/ph56jk/elves elves demo</pre>" in hero
+    meta = _run10_meta()["meta"]
+    boxes = meta["sandboxes"]
+    minutes = sum(box["ended_ms"] - box["started_ms"] for box in boxes) / 60000
+    assert len(boxes) == 7 and f"{minutes:.1f}" == "98.5"
+    assert '<b class="mint">~$0.31</b><span>Archil compute estimate, Run #10: 7 sandboxes, 98.5 sandbox-min</span>' in site
+    assert "| 15m 21s | ~$0.312 (+≤~$0.006 keep-alive) |" in _doc("RESULTS.md")
+
+
+def test_qa_check_counts_say_the_qa_elf_counted_them() -> None:
+    """Numbers judge, cycle 7: "QA checks 138/138" sat beside the HTTP acceptance checks the orchestrator runs, but
+    the QA elf reports its own count (elves/qa.py parses the JSON report it writes)."""
+    site = _doc("index.html")
+    assert site.count("<span>QA checks (QA elf's own count)</span>") == 3 and "<span>QA checks</span>" not in site
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "| Tests & Acceptance | QA checks (QA elf's own count) | Ownership / Security |" in readme
+
+
+def test_site_share_copy_note_and_replay_intro_match_the_recorded_runs() -> None:
+    """Archil judge, cycle 7: the site said the share link points at shared-reports/<id>/report.html, which is
+    76a54cf's path (2026-12-14); Runs #8-#10 signed jobs/<id>/result/report.html. The replay intro did not say that
+    Run #10's Codex elves ran contained, before Codex isolation."""
+    site = _doc("index.html")
+    assert "(since <code>76a54cf</code> on 2026-12-14, tested offline; the recorded Runs #8–#10 signed" in site
+    assert 'SHARED_REPORTS_PREFIX = "shared-reports"' in (ROOT / "elves" / "report.py").read_text(encoding="utf-8")
+    intro = site[site.index('<section class="alt" id="replay"'):]
+    intro = intro[: intro.index("</p>", intro.index('<p class="intro">'))]
+    assert "this run predates Codex isolation: its Codex elves ran contained" in intro
+
+
+def test_submission_archil_row_gives_recorded_evidence_not_a_list_of_calls() -> None:
+    """Archil judge, cycle 7: SUBMISSION.md's "Uses Archil meaningfully" row was a bare list of SDK calls."""
+    submission = (ROOT / "SUBMISSION.md").read_text(encoding="utf-8")
+    row = next(line for line in submission.splitlines() if line.startswith("| **Uses Archil platform meaningfully**"))
+    assert "(docs/ARCHIL_NOTES.md#measured-live-fork-spike-2026-12-10)" in row
+    assert "### Measured live fork spike (2026-12-10)" in _doc("ARCHIL_NOTES.md")
+    run10 = _run10_meta()
+    meta, summary = run10["meta"], run10["summary"]
+    assert len(meta["sandboxes"]) == 7 and "7 sandboxes (1 created, 6 forked; stop, fork and restart in 8.8 s)" in row
+    assert len(summary["merged_branches"]) == 8 and "8 elf branches pushed to `/workshop/repo.git` and merged" in row
+    assert meta["app_url"].startswith("https://3000-") and meta["dashboard_url"].startswith("https://8080-")
+    assert "ports 3000 and 8080 exposed, 1 `disk.share` link" in row and meta["report_url"]

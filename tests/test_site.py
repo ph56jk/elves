@@ -195,7 +195,8 @@ def test_no_stray_placeholders_in_site_or_brand(path: Path) -> None:
 
 def test_site_states_benchmark_scope_and_brain_status_exactly() -> None:
     index_text = INDEX_HTML.read_text(encoding="utf-8")
-    assert "combined-effect comparisons" in index_text and "#7 → #8 = <strong>1.21×</strong> (n=1)" in index_text
+    assert "combined-effect comparisons" in index_text and "#7 → #8 = <strong>1.21×</strong> (n=1; same example" in index_text
+    assert "like-for-like" not in index_text, "41d6a97 added 11 acceptance checks to the task between #7 and #8"
     assert "cut wall time up to" not in index_text, "3.04x also includes 2e45941; it is not soft handoffs alone"
     assert "real Archil runs done" not in index_text and "live Archil runs done (+1 baseline)" in index_text
     # First-10-seconds judge, cycle 6: the hero cards used "Phase 5" and "(combined)" two sections before the site
@@ -204,7 +205,8 @@ def test_site_states_benchmark_scope_and_brain_status_exactly() -> None:
     stats = stats[: stats.index("</section>")]
     assert "Phase 5" not in stats and "(combined)" not in stats and "3–6" not in stats
     assert "<span>stop Santa, fork 3 or 6 elves, restart</span>" in stats
-    assert "<span>faster Todo API run, #9 vs #6 (two speed-ups combined)</span>" in stats
+    # Cycle-7 judges: 3.04x compares Elves with its own earlier runs; the card now shows what a run costs on Archil.
+    assert '<b class="mint">~$0.31</b><span>Archil compute estimate, Run #10: 7 sandboxes, 98.5 sandbox-min</span>' in stats
     hero_links = index_text[index_text.index('<div class="hero-links">'):]
     hero_links = hero_links[: hero_links.index("</div>")]
     assert '<a href="FAQ.md" data-gh>FAQ.md</a>' in hero_links and "brand.md" not in hero_links
