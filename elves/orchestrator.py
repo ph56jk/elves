@@ -3349,28 +3349,36 @@ def run_job(
                 if dep in by_id and by_id[dep].agent != t.agent
             )
         )
-        post_chat(
-            disk,
-            job_id,
-            "santa",
-            "Plan ready: "
-            + "; ".join(f"@{t.agent} takes '{t.title}'" for t in plan.tasks)
-            + (f". Handoffs: {', '.join(handoffs)}" if handoffs else "")
-            + ". Read CONTRACT.md and own only your files.",
-        )
-        update_board(disk, job_id, "santa", "planning", "plan written")
-        for t in plan.tasks:
-            _update_board(
+        # Announcements only (each elf gets its task in its prompt; nothing reads these back): a failed disk write
+        # must not fail the job right after Santa's planning call.
+        try:
+            post_chat(
                 disk,
                 job_id,
-                t.agent,
-                "queued",
-                t.title,
-                task_id=t.id,
-                title=t.title,
-                brain=agent_brains.get(t.agent),
+                "santa",
+                "Plan ready: "
+                + "; ".join(f"@{t.agent} takes '{t.title}'" for t in plan.tasks)
+                + (f". Handoffs: {', '.join(handoffs)}" if handoffs else "")
+                + ". Read CONTRACT.md and own only your files.",
             )
-        update_board(disk, job_id, "santa", "working", "waiting for the elves")
+        except Exception:
+            pass
+        try:
+            update_board(disk, job_id, "santa", "planning", "plan written")
+            for t in plan.tasks:
+                _update_board(
+                    disk,
+                    job_id,
+                    t.agent,
+                    "queued",
+                    t.title,
+                    task_id=t.id,
+                    title=t.title,
+                    brain=agent_brains.get(t.agent),
+                )
+            update_board(disk, job_id, "santa", "working", "waiting for the elves")
+        except Exception:
+            pass
         lap("plan_s")
 
         # 3. SPAWN (parallel): prefer Santa fork when supported, else fall back to fresh sandboxes.
@@ -3492,14 +3500,17 @@ def run_job(
             + (f" ({counts_text})" if counts_text else ""),
             style=OK_STYLE if result.tests_passed else BAD_STYLE,
         )
-        post_chat(
-            disk,
-            job_id,
-            "santa",
-            f"Merged {', '.join('@' + a for a in result.merged_branches)}"
-            + (f" (conflicts in {', '.join(result.merge_conflicts)}, repaired)" if result.merge_conflicts else "")
-            + f". Tests {'PASSED' if result.tests_passed else 'FAILED'}.",
-        )
+        try:  # the merges are pushed and tested: a failed write of this announcement must not fail the job
+            post_chat(
+                disk,
+                job_id,
+                "santa",
+                f"Merged {', '.join('@' + a for a in result.merged_branches)}"
+                + (f" (conflicts in {', '.join(result.merge_conflicts)}, repaired)" if result.merge_conflicts else "")
+                + f". Tests {'PASSED' if result.tests_passed else 'FAILED'}.",
+            )
+        except Exception:
+            pass  # an announcement only
         _export_bundle(run, result, console)
         lap("integrate_s")
 
