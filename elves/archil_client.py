@@ -81,7 +81,6 @@ def create_elf_sandbox(
 _SECRET_PATTERNS = [
     re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}"),
     re.compile(r"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_\-]{20,}"),
-    re.compile(r"\bkey-[A-Za-z0-9_\-]{8,}"),
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]{8,}"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{8,}"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{16,}"),
@@ -94,9 +93,48 @@ def redact_url_userinfo(text: str) -> str:
     return re.sub(r"(https?://)[^/@\s]+@", r"\1[REDACTED]@", text)
 
 
+_KEY_SECRET_RE = re.compile(r"\bkey-[A-Za-z0-9_\-]{8,}")
+# ``make_job_id`` starts with ``YYYYMMDD-HHMMZ-`` and appends a hyphenated task slug. A key-looking slug component
+# inside such a public identifier is prose, not a credential; anywhere else the same characters remain secret-shaped.
+_GENERATED_JOB_ID_RE = re.compile(r"[0-9]{8}-[0-9]{4}Z-[A-Za-z0-9._-]{1,185}\Z")
+_JOB_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+_MAX_JOB_ID_CHARS = 200  # keep in step with validate_job_id's [A-Za-z0-9][A-Za-z0-9._-]{0,199}
+
+
+def _job_id_token_containing(text: str, start: int, end: int) -> str | None:
+    """Return the bounded contiguous job-id-charset token around ``start:end``, if it is a generated job id."""
+    left = start
+    for _ in range(_MAX_JOB_ID_CHARS):
+        if left == 0 or text[left - 1] not in _JOB_ID_CHARS:
+            break
+        left -= 1
+    else:
+        return None  # longer than any valid job id even before the key-shaped match
+
+    right = end
+    for _ in range(_MAX_JOB_ID_CHARS):
+        if right == len(text) or text[right] not in _JOB_ID_CHARS:
+            break
+        right += 1
+    else:
+        return None  # dot or other valid-id characters continue beyond the length limit
+
+    candidate = text[left:right]
+    if len(candidate) <= _MAX_JOB_ID_CHARS and ".." not in candidate and _GENERATED_JOB_ID_RE.fullmatch(candidate):
+        return candidate
+    return None
+
+
+def _redact_key_secret(match: re.Match[str]) -> str:
+    if _job_id_token_containing(match.string, match.start(), match.end()) is not None:
+        return match.group(0)
+    return "[REDACTED]"
+
+
 def redact_secrets(text: str) -> str:
     """Replace anything that looks like a token or API key with ``[REDACTED]``."""
     text = redact_url_userinfo(text)
+    text = _KEY_SECRET_RE.sub(_redact_key_secret, text)
     for pattern in _SECRET_PATTERNS:
         text = pattern.sub("[REDACTED]", text)
     return text
