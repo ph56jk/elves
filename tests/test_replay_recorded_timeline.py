@@ -145,3 +145,31 @@ def test_the_demo_gives_one_duration_for_each_recorded_run() -> None:
         final = "\n".join(_narrow(snapshot_at(data, end, speed=30.0)))
         assert f"+{shown} / {shown}" in final and f"elapsed={shown}" in final, job_id
         assert f" {shown} at 30x" in replay_title((end - start) / 1000, 30.0)
+
+
+def test_an_80x24_frame_keeps_the_working_qa_elf_and_folds_the_done_santa() -> None:
+    """Replay judge, cycle 6: during Run #10's QA phase an 80x24 terminal kept Santa's done "app live" row and folded
+    qa-elf, the one agent still working, into '6 done · 1 working: elf-1, elf-2, elf-…'."""
+    data = _recorded(RUN_10)
+    start, _ = replay_time_bounds(data)
+    buf = io.StringIO()
+    Console(file=buf, width=80, height=24, color_system=None, force_terminal=False).print(
+        render_watch_view(snapshot_at(data, start + 840_000, speed=30.0), height=24, live=True, tz=timezone.utc)
+    )
+    lines = buf.getvalue().splitlines()
+    assert len(lines) <= 23 and "● working" in _row(lines, "qa-elf")
+    assert not any(line.split()[:1] == ["santa"] for line in lines)
+    assert "7 done: santa, elf-1, elf-2" in _row(lines, "+7")
+
+
+def test_the_fold_summary_names_the_statuses_that_need_eyes_first() -> None:
+    def row(agent: str, status: str) -> watch._Row:
+        return watch._Row(agent, BoardEntry(agent=agent, status=status))
+
+    rows = [row(f"elf-{i}", "done") for i in range(1, 7)]
+    rows[3:3] = [row("qa-elf", "working"), row("elf-9", "failed")]
+    glyphs = watch.UNICODE_GLYPHS
+    assert watch._fold_summary(rows, glyphs) == (
+        "1 failed: elf-9 · 1 working: qa-elf · 6 done: elf-1, elf-2, elf-3, elf-4, …"
+    )
+    assert watch._fold_summary(rows, glyphs, max_names=1) == "1 failed: elf-9 · 1 working · 6 done"

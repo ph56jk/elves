@@ -617,14 +617,9 @@ class WatchView:
             table.add_row(*cells)
         message_column = 4 if wide else 3  # Summary when wide, Now when narrow
         if hidden:
-            counts: dict[str, int] = {}
-            for row in hidden:
-                counts[row.status] = counts.get(row.status, 0) + 1
-            names = ", ".join(row.agent for row in hidden[:6]) + (f", {glyphs.ellipsis}" if len(hidden) > 6 else "")
-            detail = " · ".join(f"{count} {status}" for status, count in counts.items())
             cells = [Text("") for _ in table.columns]
             cells[0] = Text(f"+{len(hidden)} more", style=MUTED_STYLE)
-            cells[message_column] = Text(f"{detail}: {names} (taller terminal: every row)", style=MUTED_STYLE)
+            cells[message_column] = Text(f"{_fold_summary(hidden, glyphs)} (taller terminal: every row)", style=MUTED_STYLE)
             table.add_row(*cells)
         if not rows and not hidden:
             cells = [Text("-", style=MUTED_STYLE) for _ in table.columns]
@@ -699,18 +694,42 @@ class WatchView:
         yield Group(*parts)
 
 
+_FOLD_PRIORITY = {"failed": 0, "blocked": 1, "working": 2, "planning": 2, "queued": 4, "done": 5}
+
+
 def _fold_rows(rows: list[_Row], keep: int) -> tuple[list[_Row], list[_Row]]:
-    """Keep Santa and the busiest agents (in their usual order); fold the rest into one summary row."""
-    priority = {"failed": 0, "blocked": 1, "working": 2, "planning": 2, "queued": 4, "done": 5}
+    """Keep the busiest agents (in their usual order), Santa first while not done; fold the rest into one row.
+
+    A done Santa ranks like any done agent: on an 80x24 terminal, Run #10's QA phase otherwise kept Santa's
+    "app live" row and folded away qa-elf, the one agent still working."""
 
     def rank(item: tuple[int, _Row]) -> tuple[int, int]:
         index, row = item
-        return (-1 if row.agent == "santa" else priority.get(row.status, 3), index)
+        if row.agent == "santa" and row.status != "done":
+            return (-1, index)
+        return (_FOLD_PRIORITY.get(row.status, 3), index)
 
     chosen = {index for index, _ in sorted(enumerate(rows), key=rank)[: max(0, keep)]}
     shown = [row for index, row in enumerate(rows) if index in chosen]
     hidden = [row for index, row in enumerate(rows) if index not in chosen]
     return shown, hidden
+
+
+def _fold_summary(hidden: list[_Row], glyphs: Glyphs, max_names: int = 6) -> str:
+    """``1 working: qa-elf · 6 done: elf-1, elf-2, …``: the folded statuses, the ones that need eyes first."""
+    groups: dict[str, list[str]] = {}
+    for row in hidden:
+        groups.setdefault(row.status, []).append(row.agent)
+    parts: list[str] = []
+    room = max_names
+    for status, agents in sorted(groups.items(), key=lambda item: _FOLD_PRIORITY.get(item[0], 3)):
+        named = agents[: max(0, room)]
+        room -= len(named)
+        part = f"{len(agents)} {status}"
+        if named:
+            part += ": " + ", ".join(named) + (f", {glyphs.ellipsis}" if len(named) < len(agents) else "")
+        parts.append(part)
+    return " · ".join(parts)
 
 
 # ----------------------------------------------------------------------------- the live loop
