@@ -133,14 +133,20 @@ def render_patch_notes(data: ReportData) -> str:
 
     board_by_agent = {entry.agent: entry for entry in data.board}
 
+    from .review import is_reviewer_identity  # reviewer-<slot>: a reviewer, not a working elf
+
     worker_agents = sorted(
         (
-            set(planned_titles)
-            | set(board_by_agent)
-            | set(commits_by_agent)
-            | set(touched_by_agent)
-        )
-        - {"santa", "qa-elf", "you"},
+            agent
+            for agent in (
+                set(planned_titles)
+                | set(board_by_agent)
+                | set(commits_by_agent)
+                | set(touched_by_agent)
+            )
+            - {"santa", "qa-elf", "you"}
+            if not is_reviewer_identity(agent)
+        ),
         key=agent_sort_key,
     )
 

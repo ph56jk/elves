@@ -103,7 +103,9 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
     counts_text = format_test_counts(summary.get("test_counts"))
     if counts_text:
         tests_text = f"{tests_text} ({counts_text})"
-    elves = len([a for a in agents if a not in {"santa", "qa-elf", "you"}])
+    from .review import is_reviewer_identity  # reviewer-<slot>: a reviewer, not a working elf
+
+    elves = len([a for a in agents if a not in {"santa", "qa-elf", "you"} and not is_reviewer_identity(a)])
     duration = safe_float(summary.get("duration_seconds"))
     if duration is None and meta:
         duration = safe_float(meta.duration_seconds)

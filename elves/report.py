@@ -600,7 +600,9 @@ def render_report_html(
     )
     if counts_text:
         tests_html += f'<div class="sub">{_esc(counts_text)}</div>' + count_bar_html(test_counts)
-    elves = len([a for a in agents if a not in {"santa", "qa-elf", "you"}])
+    from .review import is_reviewer_identity  # reviewer-<slot>: a reviewer, not a working elf
+
+    elves = len([a for a in agents if a not in {"santa", "qa-elf", "you"} and not is_reviewer_identity(a)])
     duration = safe_float(summary.get("duration_seconds"))
     if duration is None and meta:
         duration = safe_float(meta.duration_seconds)
