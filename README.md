@@ -15,6 +15,8 @@
 
 Give Santa (the planner) one task. Santa writes a strict contract, forks its sandbox into parallel elves, coordinates merges and QA over a shared Archil disk, and ships a live HTTPS app without running a single tool locally.
 
+**Why:** coding agents normally run their shell commands, installs and servers on your own machine, and a team of them needs one place to hand work to each other. **What it did for real (Run #10, 2026-12-10):** Santa forked his Archil sandbox into 6 elves (3 Claude, 3 Codex; the Codex elves ran [`contained`](docs/BRAINS.md), before Codex isolation) that built an 8-package North Pole workshop dashboard, pushed 8 branches to a git remote on one shared Archil disk, merged each other's work with 0 conflicts and shipped a live HTTPS app in 15 min 21 s: 51/51 tests, 24/24 HTTP checks, a 138-check QA pass (the QA elf's own count) and an estimated ~$0.31 of Archil compute.
+
 **Video:** `VIDEO_URL_HERE` · [Replay of real Run #10's team chat](https://ph56jk.github.io/elves/#replay) · [Live page](https://ph56jk.github.io/elves/) · [Benchmark results](docs/RESULTS.md) · [FAQ](docs/FAQ.md) · [Submission](SUBMISSION.md)
 
 **No Archil key yet? Start here.** Replay the recorded live Run #10 (Santa + 3 Claude and 3 Codex elves on Archil) on your laptop: dashboard, claim receipts and HTML report, with no key, no sandboxes and no LLM calls. It needs [uv](https://docs.astral.sh/uv/) and git.
@@ -35,9 +37,9 @@ In a clone it is `uv run elves demo`; `elves demo secret-santa` replays the shor
 
 | Reliability | Speed | Verification |
 |---|---|---|
-| 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s to stop Santa, fork 3 or 6 elves and restart him · Todo API run #9: 238 s vs 724 s for run #6, before two speed-ups (3.04×, combined effect; closest pair #7 → #8: 1.21×, n=1; in all three pairs the task file gained acceptance checks in between) | 109/109 elf-written app tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
+| 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s to stop Santa, fork 3 or 6 elves and restart him · Todo API run #9: 238 s vs 724 s for run #6, 36 commits earlier (3.04×, n=1, combined effect; closest pair #7 → #8: 1.21×, n=1; in all three pairs the task file gained acceptance checks in between) | 109/109 elf-written app tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
 
-*Phase 5* is the series of 10 live Archil runs recorded on 2026-12-10 (`#1`–`#10`; the baseline ran earlier that day). *Wave 1 soft handoffs* (`cdb253d`): a task that needs another elf's code no longer waits for a later wave; it starts in the same wave, writes against `CONTRACT.md` and merges the teammate's branch once its READY message arrives. A *combined effect* compares runs from before and after two changes, Wave 1 and `2e45941` (which removed a four-minute idle wait). All three pairs (#6 → #9, #5 → #10, #7 → #8) also span `41d6a97`, which added 16, 24 and 11 acceptance checks to the Todo API, North Pole and Secret Santa task files: the later run of each pair had a longer task file and passed checks over HTTP that the earlier one never ran.
+*Phase 5*: the 10 live runs of 2026-12-10. Each speed pair is one run before and one run after 35–36 commits to `elves/` (Wave 1 soft handoffs among them) and a longer task file, so its ratio is a *combined effect*, n=1: [what changed](#verified-live-runs).
 
 **To run Elves for real** (an Archil API key and `claude` logged in; see [Prerequisites](#prerequisites--configuration-env)):
 
@@ -55,14 +57,13 @@ uv run elves init
 ```bash
 uvx --from git+https://github.com/ph56jk/elves elves --help
 uv tool install git+https://github.com/ph56jk/elves
-uvx --from . elves --help
 ```
 
 Pass `--env-file /path/to/.env` when invoking `elves` outside a directory with `.env`.
 
 ![The HTML report elves demo writes for real Run #10](docs/img/report.png)
 
-*The top of the HTML report `elves demo` writes for real Run #10, 1400 px wide; `uv run --python 3.13 python scripts/make_report_png.py` regenerates it from the bundled recording. Below this part come the board, the Archil sandboxes, the git merge graph, the team chat, Receipts, QA findings and the patch notes.*
+*The top of the HTML report `elves demo` writes for real Run #10, 1400 px wide; `uv run --python 3.13 python scripts/make_report_png.py` regenerates it from the bundled recording. The red ▲ marks in its Timeline are 15 calls of one kind, `chat_say(attach_commit=true)`, which a bridge bug refused (fixed after the run in `2f2c0e4`); the elves typed their commit ids into the chat instead, and Receipts checks those against the bundle. Below this part come the board, the Archil sandboxes, the git merge graph, the team chat, Receipts, QA findings and the patch notes.*
 
 ---
 
@@ -85,7 +86,7 @@ Elves treats Archil as both the sandbox execution boundary and the shared contro
 - **Fork from a stopped Santa (`stop()` → `fork()` → `start()`):** After Santa commits `CONTRACT.md` in `/work`, Elves stops Santa once (Archil refuses to fork a running or paused sandbox that has a disk mounted; both failed in our live spike), forks all elf sandboxes in parallel, then starts Santa and his dashboard again: `8.8 s` for the whole sequence in Runs `#8–#10` (`9.3–10.0 s` full spawn phase), with fresh-sandbox fallback.
 - **Per-job shared mount (`SandboxMountSpec`):** Every sandbox mounts only `jobs/<job_id>` at `/workshop`, keeping `/workshop/repo.git`, board, chat, logs, and reports isolated per job on one `elves-workshop` disk.
 - **Sandbox execution & file transfer (`Sandbox.exec`, `Sandbox.run`, `Sandbox.files.upload_file`):** All git, package install, test runs, background HTTP servers, and bounded file reads/writes happen inside `node:24-bookworm` sandboxes—never on your laptop.
-- **Live HTTP exposure & public-URL QA (`Sandbox.expose_port`):** Publishes HTTPS URLs for the live app on port `3000` and the auto-refreshing job dashboard on port `8080`; the QA elf's MCP tool calls execute in Santa's sandbox (no separate QA sandbox) and test the app's own `expose_port` URL, never localhost—in the bundled Run `#10` it passed `138` checks with API requests and Playwright headless Chromium.
+- **Live HTTP exposure & public-URL QA (`Sandbox.expose_port`):** Publishes HTTPS URLs for the live app on port `3000` and the auto-refreshing job dashboard on port `8080`; the QA elf's MCP tool calls execute in Santa's sandbox (no separate QA sandbox) and test the app's own `expose_port` URL, never localhost—in the bundled Run `#10` the QA elf reported that it passed `138` checks with API requests and Playwright headless Chromium (its own count: the tool log keeps its five `bash` commands, not their output).
 - **Zero-SSH shared object bus (`Disk.put_object` / `get_object` / `append_object` / `list_objects`):** Powers `elves watch`, human chat injection (`elves say`), board coordination, JSONL audit logs, `PATCH_NOTES.md`, and offline claim verification (`elves receipts`).
 - **7-day report sharing (`Disk.share`):** Mints a bearer share link (`expires_in=604800`) to a self-contained HTML report with SVG swimlanes, merge graphs, and claim receipts.
 - **Layered cleanup & per-wave TTLs (`labels`, `on_timeout="delete"`, `set_timeout`):** Tags every sandbox with `app=elves`, `job`, `agent`, and `run`, reconciles deletions in `finally` / `elves cleanup`, and relies on Archil TTL expiration as a hard backstop; before each dependency wave Elves extends Santa and elf TTLs to elapsed time plus that wave's worst-case budget when needed—Run `#10` records `elf-5` at `3189 s` while the other elf caps stayed at the `3000 s` one-round size.
@@ -118,10 +119,10 @@ Every command except `elves demo` (which never reads `.env`) accepts `--env-file
 
 ## Documentation
 
-- **Overview & Demo:** [Design system & brand spec](docs/brand.md) · [Live benchmark results](docs/RESULTS.md) · [Demo guide](docs/DEMO.md) · [FAQ](docs/FAQ.md) · [Submission checklist](SUBMISSION.md)
+- **Judges and reviewers:** [FAQ](docs/FAQ.md) · [Live benchmark results](docs/RESULTS.md) · [Submission map](SUBMISSION.md)
 - **Architecture & CLI:** [Architecture](docs/ARCHITECTURE.md) · [CLI reference](docs/CLI.md) · [Multi-brain support](docs/BRAINS.md) · [Existing repos (`--repo`)](docs/EXISTING_REPOS.md) · [Safe hands (`elves hands`)](docs/SAFE_HANDS.md)
 - **Security & Operations:** [Security model](docs/SECURITY.md) · [Platforms (Linux, macOS, Windows)](docs/PLATFORMS.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Archil & MCP notes](docs/ARCHIL_NOTES.md) · [Hardening log](docs/HARDENING_LOG.md)
-- **Video & Examples:** [Video script](docs/VIDEO.md) · [Video shot list](docs/video/shot-list.md) · [Example tasks](examples/): [Secret Santa](examples/secret-santa.md), [Todo API](examples/todo-api.md) and [North Pole](examples/north-pole.md) ran live (the run table below); [Advent calendar](examples/advent-calendar.md), [Bookmark API](examples/bookmarks-api.md), [Existing repo](examples/existing-repo.md), [Holiday split](examples/holiday-split.md), [Markdown notes](examples/markdown-notes.md), [Pomodoro timer](examples/pomodoro-timer.md) and [URL shortener](examples/url-shortener.md) are validated with `elves bench --dry-run`
+- **Video, brand & examples:** [Video script](docs/VIDEO.md) · [Video recording guide](docs/DEMO.md) · [Video shot list](docs/video/shot-list.md) · [Design system & brand spec](docs/brand.md) · [Example tasks](examples/): [Secret Santa](examples/secret-santa.md), [Todo API](examples/todo-api.md) and [North Pole](examples/north-pole.md) ran live (the run table below); [Advent calendar](examples/advent-calendar.md), [Bookmark API](examples/bookmarks-api.md), [Existing repo](examples/existing-repo.md), [Holiday split](examples/holiday-split.md), [Markdown notes](examples/markdown-notes.md), [Pomodoro timer](examples/pomodoro-timer.md) and [URL shortener](examples/url-shortener.md) are validated with `elves bench --dry-run`
 
 ## What Elves deliberately does NOT do
 
@@ -144,6 +145,8 @@ See [docs/SECURITY.md](docs/SECURITY.md) for the full code-and-test matrix and h
 <summary>Verified live runs (10/10 Phase 5 + 1 baseline done) & benchmark breakdown</summary>
 
 <a id="verified-live-runs"></a>
+
+*Phase 5* is the series of 10 live Archil runs recorded on 2026-12-10 (`#1`–`#10`; the baseline ran earlier that day). *Wave 1 soft handoffs* (`cdb253d`): a task that needs another elf's code no longer waits for a later wave; it starts in the same wave, writes against `CONTRACT.md` and merges the teammate's branch once its READY message arrives. A *combined effect* compares one run before and one run after a batch of changes: by commit time, 35–36 commits to `elves/` came between the two runs of each pair (`git rev-list --no-merges df9b1c6..ea193f4 -- elves/` counts 36, 21 of them fixes). Two of them aimed at speed: Wave 1 and `2e45941` (which removed a four-minute idle wait; #7 already had it). No run isolates one change, and every pair is n=1. All three pairs (#6 → #9, #5 → #10, #7 → #8) also span `41d6a97`, which added 16, 24 and 11 acceptance checks to the Todo API, North Pole and Secret Santa task files: the later run of each pair had a longer task file and passed checks over HTTP that the earlier one never ran.
 
 11 end-to-end live Archil runs (`Baseline` + `Phase 5 #1–#10`, culminating in Runs `#8–#10` via `elves bench` with parallel cross-elf soft handoffs in Wave 1) completed `done` (**10/10 Phase 5 runs + 1 baseline**) with **0 merge conflicts** and **0 repair rounds**. Host-file evidence is specific: Codex's empty `-C` working directories stayed empty (`contained_dir_clean=true`) in the contained runs, and Claude has no local shell or file tools by construction.
 

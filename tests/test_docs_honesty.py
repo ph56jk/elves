@@ -463,14 +463,14 @@ def test_readme_first_screen_says_what_elves_does_and_puts_the_zero_key_demo_bef
         "uvx --from git+https://github.com/ph56jk/elves elves demo\n",
         "](docs/img/watch.png)",  # what the demo shows, before any table (cycle-7 first-ten-minutes judge)
         "| Reliability | Speed | Verification |",
-        "*Phase 5* is the series of 10 live Archil runs",
+        "*Phase 5*: the 10 live runs of 2026-12-10.",  # a short gloss; the full one is under Verified live runs
         "**To run Elves for real** (an Archil API key and `claude` logged in",
         "cp .env.example .env",
         "## How it works",
     ]
     positions = [readme.index(marker) for marker in order]
     assert positions == sorted(positions)
-    assert "Todo API run #9: 238 s vs 724 s for run #6, before two speed-ups (3.04×, combined effect" in readme
+    assert "Todo API run #9: 238 s vs 724 s for run #6, 36 commits earlier (3.04×, n=1, combined effect" in readme
 
 
 def test_readme_report_screenshot_is_todays_demo_report_of_run_10() -> None:
