@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from fakes import E2EHarness
+from fakes import E2EHarness, WishListScenario
 
 # ------------------------------------------------------------------------------------------------- elf failures
 
@@ -62,6 +62,43 @@ def test_dependents_that_merged_a_failed_handoff_run_again_so_the_failed_attempt
     assert _chat_has(h, "santa", "@elf-2 I am not merging api yet: elf-2/api holds commits of elf-1/store")
     assert _chat_has(h, "santa", "@elf-3 I am not merging ui yet: elf-3/ui holds commits of elf-1/store")
     assert summary["qa_rounds"][-1]["passed"] is True
+    # Cycle-8 code judge: the attempts Santa turned down were saved as ok, so the report said they passed.
+    for slot, branch in (("elf-2", "elf-2/api"), ("elf-3", "elf-3/ui")):
+        first = next(t for t in summary["elf_results"][slot]["tasks"] if t["branch"] == branch)
+        assert first["ok"] is False and first["error"].startswith(f"not merged: {branch} holds commits of elf-1/store")
+
+
+def test_a_sibling_that_merged_only_the_done_upstream_is_merged_as_it_is(monkeypatch):
+    """Cycle-8 code judge: api (built on the store) pushes, posts READY and dies; ui merged only the store. The guard
+    took their shared store commit for api's work and ran ui again for nothing."""
+    h = E2EHarness(monkeypatch, faults={("elf-2", 1): "fail_after_handoff"})
+    h.run()
+    summary = h.assert_clean_exit("done")
+    repo = h.world.job_repo(h.job_id)
+    assert not h.world.is_ancestor(repo.refs["elf-2/api"], repo.refs["elf-3/ui"])  # ui never merged api
+    assert summary["merged_branches"] == ["elf-1/store", "elf-3/ui", "elf-2/api-r2"]
+    assert len(h.elf_sessions("elf-3")) == 1
+    assert not _chat_has(h, "santa", "I am not merging ui yet")
+
+
+class _ResumingRetry(WishListScenario):
+    """store's retry starts by merging its own failed attempt: a natural way to resume after a crash."""
+
+    def elf(self, s, *, die_after_handoff=False):
+        if s.agent == "elf-1" and "branch `elf-1/store-r2`" in s.prompt:
+            s.bash("git fetch -q origin elf-1/store && git merge -q --no-edit origin/elf-1/store")
+        return super().elf(s, die_after_handoff=die_after_handoff)
+
+
+def test_a_retry_that_resumes_its_own_failed_attempt_is_merged(monkeypatch):
+    """Cycle-8 code judge: the guard failed the whole job ("elf-1/store-r2 holds commits of elf-2/api, elf-3/ui")
+    because the dependents had merged the same failed store commit the retry resumed. That commit is store's own."""
+    h = E2EHarness(monkeypatch, scenario=_ResumingRetry(faults={("elf-1", 1): "fail_after_handoff"}))
+    h.run()
+    summary = h.assert_clean_exit("done")
+    repo = h.world.job_repo(h.job_id)
+    assert h.world.is_ancestor(repo.refs["elf-1/store"], repo.refs["elf-1/store-r2"])  # the retry resumed it
+    assert summary["merged_branches"] == ["elf-1/store-r2", "elf-2/api-r2", "elf-3/ui-r2"]
 
 
 def test_a_rate_limited_elf_is_retried(monkeypatch):

@@ -613,6 +613,20 @@ def _record_brain_result(
     }
 
 
+def _record_attempt_not_merged(result: RunResult, agent: str, branch: str, reason: str) -> None:
+    """Santa turned down ``agent``'s attempt that pushed ``branch`` although its brain exited cleanly: the summary and
+    the report show that attempt (recorded just before) as failed, with the reason."""
+    entry = result.elf_results.get(agent)
+    if not entry:
+        return
+    tasks = entry.get("tasks") or []
+    if tasks and isinstance(tasks[-1], dict) and tasks[-1].get("branch") == branch:
+        tasks[-1]["ok"] = False
+        tasks[-1]["error"] = reason
+    entry["ok"] = False
+    entry["error"] = reason
+
+
 def _remote_branch_exists(santa: Any, branch: str) -> bool:
     remote_ref = f"refs/remotes/origin/{branch}"
     res = exec_with_retry(
@@ -621,25 +635,39 @@ def _remote_branch_exists(santa: Any, branch: str) -> bool:
     return res.exit_code == 0
 
 
-def _branches_holding(santa: Any, branch: str, candidates: list[str], main_branch: str) -> list[str]:
-    """The ``candidates`` (branches of attempts that are not merged) of which pushed ``branch`` holds commits.
+def _branches_holding(
+    santa: Any,
+    branch: str,
+    candidates: list[str],
+    main_branch: str,
+    keep: dict[str, list[str]] | None = None,
+) -> list[str]:
+    """The ``candidates`` (branches of attempts that are not merged) whose own commits pushed ``branch`` holds.
 
-    Every attempt starts from main, so ``branch`` holds a commit of a candidate that main lacks exactly when their
-    merge base is not in main. A candidate that was never pushed has nothing to hold. When the check itself fails,
-    every candidate counts as held: Santa would rather run a task again than merge a failed attempt.
+    The commits two branches share are their merge bases and everything under them. A shared commit is the
+    candidate's own work unless main or a branch in ``keep[candidate]`` also has it: the branches that will be
+    merged, and those of the tasks the candidate builds on (it merged their work, it did not write it). So ``branch``
+    holds a candidate's own commits exactly when one of their merge bases (``--all``: there can be several) is on none
+    of those refs. A candidate that was never pushed has nothing to hold. When the check itself fails, every
+    candidate counts as held: Santa would rather run a task again than merge a failed attempt.
     """
     if not candidates:
         return []
     tip = shlex.quote(f"refs/remotes/origin/{branch}")
-    main = shlex.quote(f"refs/remotes/origin/{main_branch}")
-    names = " ".join(shlex.quote(name) for name in candidates)
-    command = (
-        f"for b in {names}; do "
-        'if git rev-parse --verify --quiet "refs/remotes/origin/$b" >/dev/null; then '
-        f'git merge-base --is-ancestor "$(git merge-base "refs/remotes/origin/$b" {tip})" {main} || echo "$b"; '
-        "fi; done"
-    )
-    res = exec_with_retry(santa, command, cwd=WORK, timeout_seconds=60)
+    blocks = []
+    for name in candidates:
+        ref = shlex.quote(f"refs/remotes/origin/{name}")
+        kept = dict.fromkeys([main_branch, *(keep or {}).get(name, [])])
+        refs = " ".join(shlex.quote(f"refs/remotes/origin/{other}") for other in kept if other != branch)
+        blocks.append(
+            f"if git rev-parse --verify --quiet {ref} >/dev/null; then "
+            f'bases="$(git merge-base --all {ref} {tip})"; held=""; if [ -z "$bases" ]; then held=1; fi; '
+            f'for base in $bases; do kept=""; for k in {refs}; do '
+            'if git merge-base --is-ancestor "$base" "$k" 2>/dev/null; then kept=1; fi; done; '
+            'if [ -z "$kept" ]; then held=1; fi; done; '
+            f'if [ -n "$held" ]; then echo {shlex.quote(name)}; fi; fi'
+        )
+    res = exec_with_retry(santa, "; ".join(blocks), cwd=WORK, timeout_seconds=60)
     if res.exit_code != 0:
         return list(candidates)
     held = set((res.stdout or "").split())
@@ -1574,7 +1602,7 @@ def _merge_intermediate_branches(
     *,
     plan: WorkshopPlan | None = None,
 ) -> str:
-    """Merge completed wave branches needed by downstream tasks, then push main."""
+    """Merge every branch this wave completed (a pending task depends on at least one), then push main."""
     merged_any = False
     checked_branches = {
         str(item.get("branch") or "")
@@ -2192,7 +2220,16 @@ def _execute_task_waves(
                     and name != queue.completed_branches.get(owner)
                     and not (owner in queue.running and queue.running[owner].branch == name)  # not settled yet
                 ]
-                held = _branches_holding(run.santa, branch, discarded, main_branch)
+                # A commit the candidate shares with a branch that will be merged, or with its own upstreams'
+                # branches (it merged their work), is not the candidate's own: siblings that merged the same done
+                # upstream, or a retry that resumed its own attempt, hold nothing of a failed teammate.
+                will_merge = list(queue.completed_branches.values())
+                keep = {
+                    name: will_merge
+                    + [other for other, owner in queue.branch_owners.items() if owner in queue.upstream(queue.branch_owners[name])]
+                    for name in discarded
+                }
+                held = _branches_holding(run.santa, branch, discarded, main_branch, keep)
                 owners = list(dict.fromkeys(queue.branch_owners[name] for name in held))
                 if held and all(wave_branch.get(queue.branch_owners[name]) == name for name in held) and (
                     queue.reruns[task_spec.id] < MAX_FREE_RERUNS
@@ -2201,6 +2238,13 @@ def _execute_task_waves(
                         task_spec.id,
                         f"its branch {branch} held commits of {', '.join(held)} ({', '.join(owners)} in the same "
                         "wave, not merged), so Santa did not merge it",
+                    )
+                    _record_attempt_not_merged(
+                        result,
+                        slot,
+                        branch,
+                        f"not merged: {branch} holds commits of {', '.join(held)}, which will not be merged; "
+                        f"{task_spec.id} runs again on top of {', '.join(owners)}",
                     )
                     post_chat(
                         run.disk,
@@ -2225,6 +2269,7 @@ def _execute_task_waves(
                         f"{branch} holds commits of {', '.join(held)}, which will not be merged "
                         f"({', '.join(owners)}): Santa never merges those"
                     )
+                    _record_attempt_not_merged(result, slot, branch, failure_reason)
 
             if failure_reason is None:
                 queue.mark_done(task_spec.id)

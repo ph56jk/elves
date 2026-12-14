@@ -30,7 +30,7 @@ from elves.config import Settings
 from elves.models import TaskSpec, WorkshopPlan
 from elves.orchestrator import run_job
 
-from fakes import MemDisk, ScriptedClient
+from fakes import MemDisk, ScriptedClient, guard_candidates, guard_keep
 from test_scheduler_properties import random_dag
 
 TITLE_RE = re.compile(r"# Your task: title (\S+)")
@@ -486,8 +486,8 @@ def test_soft_cross_elf_dependent_that_never_merged_the_failed_attempt_is_merged
     assert result.status == "done", result.error
     assert [[r["task"] for r in batch] for batch in batches] == [["store", "api"], ["store"]]
     assert result.merged_branches == ["elf-1/store-r2", "elf-2/api"]
-    guard = [c for c in client.created[0].commands if c.startswith("for b in ")]
-    assert len(guard) == 1 and "for b in elf-1/store;" in guard[0] and "refs/remotes/origin/elf-2/api)" in guard[0]
+    guard = [c for c in client.created[0].commands if "git merge-base --all" in c]
+    assert len(guard) == 1 and guard_candidates(guard[0]) == ["elf-1/store"] and "refs/remotes/origin/elf-2/api)" in guard[0]
 
 
 def test_soft_cross_elf_holding_a_branch_discarded_in_an_earlier_wave_fails_the_attempt(monkeypatch):
@@ -510,6 +510,12 @@ def test_soft_cross_elf_holding_a_branch_discarded_in_an_earlier_wave_fails_the_
     assert not any(_merged(client.created[0].commands, b) for b in ("elf-1/store", "elf-2/api", "elf-2/api-r2"))
     retry = _prompt_of_attempt(attempts, "api", 3)
     assert "elf-2/api-r2 holds commits of elf-1/store, which will not be merged (store): Santa never merges" in retry
+    # Cycle-8 code judge: the attempts Santa turned down were recorded as ok, so the report said "passed".
+    api = [(t["branch"], t["ok"], t["error"]) for t in result.elf_results["elf-2"]["tasks"]]
+    assert api[0][:2] == ("elf-2/api", False) and api[0][2].startswith("not merged: elf-2/api holds commits of elf-1/store")
+    assert api[1][:2] == ("elf-2/api-r2", False)
+    assert api[1][2] == "elf-2/api-r2 holds commits of elf-1/store, which will not be merged (store): Santa never merges those"
+    assert api[2] == ("elf-2/api-r3", True, None) and result.elf_results["elf-2"]["ok"] is True
 
 
 def test_soft_cross_elf_rerun_of_a_stale_dependent_keeps_its_own_retry(monkeypatch):
@@ -553,11 +559,24 @@ def test_soft_cross_elf_reruns_the_whole_chain_built_on_a_failed_attempt(monkeyp
     # Each finished task is checked against every other task's settled attempt that is not merged (an elf may merge
     # any teammate's branch): never one still being judged (ui's, when api is checked in wave 1), always an old one
     # of a running teammate (elf-3/ui, when store-r2 and api-r2 are checked in wave 2).
-    guards = [c.split("; do ", 1)[0] for c in client.created[0].commands if c.startswith("for b in ")]
-    assert guards == [
-        "for b in elf-1/store",  # api, wave 1
-        "for b in elf-1/store elf-2/api",  # ui, wave 1
-        "for b in elf-2/api elf-3/ui",  # store-r2, wave 2
-        "for b in elf-1/store elf-3/ui",  # api-r2
-        "for b in elf-1/store elf-2/api",  # ui-r2
+    guards = [c for c in client.created[0].commands if "git merge-base --all" in c]
+    assert [guard_candidates(c) for c in guards] == [
+        ["elf-1/store"],  # api, wave 1
+        ["elf-1/store", "elf-2/api"],  # ui, wave 1
+        ["elf-2/api", "elf-3/ui"],  # store-r2, wave 2
+        ["elf-1/store", "elf-3/ui"],  # api-r2
+        ["elf-1/store", "elf-2/api"],  # ui-r2
+    ]
+    # A merge base on main, on a branch that will be merged or on the candidate's upstreams' branches is not the
+    # candidate's own work (cycle-8 code judge: siblings of a done upstream were flagged). The checked branch itself
+    # never counts, or a candidate downstream of it could never be held.
+    assert [guard_keep(c) for c in guards] == [
+        {"elf-1/store": ["main"]},
+        {"elf-1/store": ["main"], "elf-2/api": ["main", "elf-1/store"]},
+        {"elf-2/api": ["main", "elf-1/store"], "elf-3/ui": ["main", "elf-1/store", "elf-2/api", "elf-2/api-r2"]},
+        {"elf-1/store": ["main", "elf-1/store-r2"], "elf-3/ui": ["main", "elf-1/store-r2", "elf-1/store", "elf-2/api"]},
+        {
+            "elf-1/store": ["main", "elf-1/store-r2", "elf-2/api-r2"],
+            "elf-2/api": ["main", "elf-1/store-r2", "elf-2/api-r2", "elf-1/store"],
+        },
     ]

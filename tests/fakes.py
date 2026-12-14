@@ -158,6 +158,21 @@ class _Proc:
         pass
 
 
+def guard_candidates(command: str) -> list[str]:
+    """The candidate branches of an ``orchestrator._branches_holding`` command, in order."""
+    return re.findall(r"if git rev-parse --verify --quiet refs/remotes/origin/(\S+) >/dev/null; then", command)
+
+
+def guard_keep(command: str) -> dict[str, list[str]]:
+    """Per candidate of a ``_branches_holding`` command: the refs (origin/ stripped) its merge bases may sit on."""
+    keep = {}
+    for block in command.split("; fi; fi")[:-1]:
+        (name,) = guard_candidates(block + "; fi; fi")
+        refs = re.search(r"for k in (.*?); do", block).group(1).split()
+        keep[name] = [ref.removeprefix("refs/remotes/origin/") for ref in refs]
+    return keep
+
+
 class ScriptedSandbox(FakeSandbox):
     """A sandbox whose answers depend on shared ``state`` (used to script merge conflicts and failing tests)."""
 
@@ -172,10 +187,10 @@ class ScriptedSandbox(FakeSandbox):
     def exec(self, command, **kwargs):
         self.commands.append(command)
         st = self.state
-        if "holds" in st and 'git merge-base --is-ancestor "$(git merge-base' in command:
+        if "holds" in st and "git merge-base --all" in command:
             # orchestrator._branches_holding: st["holds"](branch, candidate) says if branch holds candidate's commits
-            names = re.search(r"for b in (.*?); do", command).group(1).split()
-            tip = re.search(r'"refs/remotes/origin/\$b" refs/remotes/origin/([^\s)]+)\)', command).group(1)
+            names = guard_candidates(command)
+            tip = re.search(r"git merge-base --all refs/remotes/origin/\S+ refs/remotes/origin/([^\s)]+)\)", command).group(1)
             return FakeResult(stdout="".join(f"{name}\n" for name in names if st["holds"](tip, name)))
         if "git merge --no-ff" in command and "origin/elf-2" in command and st.get("conflict") and not st.get("healed"):
             return FakeResult(exit_code=1, stdout="CONFLICT (content): Merge conflict in server.js")

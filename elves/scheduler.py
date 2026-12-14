@@ -226,6 +226,17 @@ class TaskQueue:
     ``completed`` is a set, while ``failed`` and ``blocked`` map task ids to human-readable reasons.
     """
 
+    def upstream(self, task_id: str) -> set[str]:
+        """Every task ``task_id`` depends on, directly or through other tasks."""
+        seen: set[str] = set()
+        stack = list(self._tasks[task_id].depends_on)
+        while stack:
+            dependency = stack.pop()
+            if dependency not in seen:
+                seen.add(dependency)
+                stack.extend(self._tasks[dependency].depends_on)
+        return seen
+
     def __init__(self, tasks: list[TaskSpec], *, soft_cross_elf: bool = False) -> None:
         problems = validate_task_graph(tasks)
         if problems:
