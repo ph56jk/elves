@@ -29,6 +29,7 @@ from rich.text import Text
 
 from .snapshot import JobSnapshot
 from .term import safe_text
+from .watch_format import format_elapsed
 
 # Chat times in UTC, like the "Recorded" row (meta.created_at): a recording's clock is not the viewer's.
 RECORDED_TZ = timezone.utc
@@ -220,7 +221,7 @@ CONSISTENT_LEGEND = "verified: hard evidence such as a commit in the git bundle;
 
 def replay_title(duration_s: float, speed: float, sep: str = " · ") -> str:
     """Step 2's title, short enough for an 80-column terminal (a Rule cuts a longer title, ending and all)."""
-    return f"[bold]2/3 Dashboard replay[/bold] (elves watch --replay){sep}{duration_s:.0f}s at {speed:g}x{sep}Ctrl+C skips"
+    return f"[bold]2/3 Dashboard replay[/bold] (elves watch --replay){sep}{format_elapsed(duration_s)} at {speed:g}x{sep}Ctrl+C skips"
 
 
 def ascii_only_output(console: Console) -> bool:

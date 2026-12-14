@@ -840,7 +840,22 @@ def replay_time_bounds(data: dict[str, Any]) -> tuple[int, int]:
     end_ms = max(points)
     if end_ms <= start_ms and meta and meta.duration_seconds:
         end_ms = start_ms + max(1000, int(meta.duration_seconds * 1000))
+    recorded = _recorded_total_ms(data)
+    if recorded is not None and meta is not None and meta.status in TERMINAL_STATUSES and start_ms == created_ms:
+        # A finished job's cleanup and summary write leave no event, so its last object comes ~15 s before the end.
+        # End at the recorded total instead: the banner, the status line and the demo's title then give one duration.
+        end_ms = max(end_ms, start_ms + recorded)
     return start_ms, max(start_ms, end_ms)
+
+
+def _recorded_total_ms(data: dict[str, Any]) -> int | None:
+    """The run's measured total from summary.json (``step_timings.total_s``, else ``duration_seconds``), in ms."""
+    result = data.get("result") if isinstance(data.get("result"), dict) else {}
+    timings = result.get("step_timings") if isinstance(result.get("step_timings"), dict) else {}
+    for value in (timings.get("total_s"), result.get("duration_seconds")):
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
+            return int(round(value * 1000))
+    return None
 
 
 def _milestone_ms(data: dict[str, Any], start_ms: int, end_ms: int) -> dict[str, int | None]:

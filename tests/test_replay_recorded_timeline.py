@@ -126,3 +126,22 @@ def test_an_elf_that_runs_its_tasks_out_of_plan_order_is_followed_by_the_titles_
     assert walk(plan, Index, 25) == ({"beta": "completed"}, {"elf-1": plan.tasks[1]})
     assert walk(plan, Index, 35) == ({"beta": "completed", "alpha": "running"}, {"elf-1": plan.tasks[0]})
     assert walk(plan, Index, 5) == ({}, {})
+
+
+def test_the_demo_gives_one_duration_for_each_recorded_run() -> None:
+    """Replay and numbers judges, cycle 6: one replay of Run #10 showed 907s, 15m 06s, 15m 07s and 15m 21s.
+
+    The replay stopped at the last recorded event; the run's cleanup and summary write leave none, so it now ends at
+    the recorded total (summary.json step_timings.total_s, the number the docs give)."""
+    from elves.demo import replay_title
+
+    notes = {snapshot_mod.load_snapshot(p).job_id: snapshot_mod.load_snapshot(p).note for p in snapshot_mod.bundled_snapshots()}
+    for job_id, shown in ((RUN_10, "15m 21s"), (RUN_8, "5m 00s")):
+        data = _recorded(job_id)
+        start, end = replay_time_bounds(data)
+        total_s = data["result"]["step_timings"]["total_s"]
+        assert end - start == round(total_s * 1000), job_id
+        assert watch.format_elapsed(total_s) == shown and notes[job_id].endswith(f", {shown}")
+        final = "\n".join(_narrow(snapshot_at(data, end, speed=30.0)))
+        assert f"+{shown} / {shown}" in final and f"elapsed={shown}" in final, job_id
+        assert f" {shown} at 30x" in replay_title((end - start) / 1000, 30.0)
