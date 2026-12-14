@@ -112,7 +112,9 @@ def test_unrepaired_qa_findings_and_runs_without_qa_or_timings():
 
 
 def _ansi_console(width=100):
-    return Console(file=io.StringIO(), width=width, force_terminal=True, color_system="256", legacy_windows=False)
+    return Console(
+        file=io.StringIO(), width=width, force_terminal=True, color_system="256", legacy_windows=False, no_color=False
+    )
 
 
 def test_only_the_labels_are_bold_and_the_frame_avoids_16_colour_green():
