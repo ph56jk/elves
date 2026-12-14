@@ -252,7 +252,8 @@ def test_demo_replays_the_recorded_run_and_shows_the_same_numbers_as_the_live_di
     assert "Offline replay of a recorded run. Nothing executes here" in out
     assert "1/3 The shared Archil disk" in out and f"jobs/{story.job_id}/" in out
     assert "2/3 Replay (" in out and frames, "the dashboard must be animated frame by frame"
-    assert f"Receipts: {expected}" in out
+    flat_out = " ".join(out.split())  # an 80-column terminal word-wraps the longer agent/orchestrator split
+    assert f"Receipts: {expected}" in flat_out
     assert result.receipts_line == expected
     start_ms, end_ms = replay_time_bounds(load_replay_data(recorded.disk(), story.job_id))
     assert result.speed == auto_speed((end_ms - start_ms) / 1000.0)
@@ -489,7 +490,9 @@ def test_demo_prints_the_receipts_behind_the_counts(story):
     out = console.export_text()
     samples = claim_samples(collect_report_data(story.world.disk, story.job_id).receipts, "→")
     assert samples and all(line in out for line in samples)
-    assert out.index(f"Receipts: {result.receipts_line}") < out.index(samples[0])
+    flat_out = " ".join(out.split())  # word wrap only breaks between words, so order comparisons still work
+    first_sample = " ".join(samples[0].split())
+    assert flat_out.index(f"Receipts: {result.receipts_line}") < flat_out.index(first_sample)
 
 
 def test_report_option_takes_a_folder_and_fails_before_the_replay(story, tmp_path):

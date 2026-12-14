@@ -334,7 +334,8 @@ def render_report_markdown(data: ReportData, *, now_ms: int | None = None) -> st
                 [
                     [
                         f"{item.source}#{item.source_index}",
-                        _agent_label(item.agent, brains),
+                        _agent_label(item.agent, brains)
+                        + (" (orchestrator)" if item.provenance == "orchestrator" else ""),
                         item.kind,
                         item.claim,
                         item.verdict,

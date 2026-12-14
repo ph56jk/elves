@@ -986,11 +986,18 @@ def render_report_html(
         out.append('<p class="sub small">Times are minutes:seconds since the job started.</p>')
 
     if receipts.total > 0:
+        count_parts = [
+            f'{receipts.total} claim{"" if receipts.total == 1 else "s"} checked',
+            f"{receipts.verified} verified",
+            f"{receipts.consistent} consistent",
+            f"{receipts.contradicted} contradicted",
+            f"{receipts.unverifiable} unverifiable",
+        ]
+        if provenance := receipts.provenance_summary():
+            count_parts.append(provenance)
         out.append(
             "<h2>Receipts</h2>"
-            f'<p class="sub">{receipts.total} claim{"" if receipts.total == 1 else "s"} checked &middot; '
-            f"{receipts.verified} verified &middot; {receipts.consistent} consistent &middot; "
-            f"{receipts.contradicted} contradicted &middot; {receipts.unverifiable} unverifiable</p>"
+            f'<p class="sub">{" &middot; ".join(count_parts)}</p>'
             '<p class="sub small">verified: matched exactly against recorded truth &middot; consistent: only indirect '
             "evidence agrees &middot; contradicted: recorded truth disagrees &middot; unverifiable: nothing to check "
             "against.</p>"
@@ -998,9 +1005,10 @@ def render_report_html(
         )
         for item in receipts.claims:
             pill_cls = _RECEIPT_PILL.get(item.verdict, "working")
+            provenance_tag = ' <span class="muted">(orchestrator)</span>' if item.provenance == "orchestrator" else ""
             out.append(
                 f'<tr><td class="nowrap"><code>{_esc(f"{item.source}#{item.source_index}")}</code></td>'
-                f'<td class="nowrap">{badge(item.agent)}</td>'
+                f'<td class="nowrap">{badge(item.agent)}{provenance_tag}</td>'
                 f'<td class="nowrap"><code>{_esc(item.kind)}</code></td>'
                 f"<td>{_esc(item.claim)}</td>"
                 f'<td><span class="pill {pill_cls}">{_esc(item.verdict)}</span></td>'

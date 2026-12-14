@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from rich.table import Table
 from rich.text import Text
 
+from .models import BoardEntry
 from .pull import _download_bundle, _Git
 from .report_visuals import public_text
 from .review import is_reviewer_identity
@@ -34,8 +35,10 @@ if TYPE_CHECKING:
 
 Verdict = Literal["verified", "consistent", "contradicted", "unverifiable"]
 ClaimKind = Literal["commit", "branch", "tests", "file", "done", "qa", "app_url"]
+Provenance = Literal["agent", "orchestrator"]
 
 VERDICTS: tuple[Verdict, ...] = ("verified", "consistent", "contradicted", "unverifiable")
+PROVENANCES: tuple[Provenance, ...] = ("agent", "orchestrator")
 # One badge per chat message: a contradiction wins, then a claim that is only consistent (so a message is shown
 # as verified only when every checkable claim in it is), then verified; unverifiable claims never decide the badge.
 _VERDICT_PRIORITY: dict[Verdict, int] = {"contradicted": 3, "consistent": 2, "verified": 1, "unverifiable": 0}
@@ -314,6 +317,43 @@ _SANTA_NOTICE_RE = re.compile(
 _QA_CLAIM_RE = re.compile(r"\bQA\s+round\s+(\d+)\s+passed\s*\((\d+)\s+checks?\)", re.IGNORECASE)
 _APP_URL_CLAIM_RE = re.compile(r"\bapp\s+is\s+live\s+at\s+(https?://\S+)", re.IGNORECASE)
 
+# Lines written by the orchestrator itself, although they carry the agent whose role they report. They are facts of
+# the run rather than claims the named brain chose to make, so receipts count their provenance separately. The shapes
+# are the exact strings orchestrator.py/qa.py write; looser matching would mislabel a brain's own lookalike words.
+_ORCHESTRATOR_MERGE_CHAT_RE = re.compile(
+    r"Merged @[a-z0-9][a-z0-9._/-]*(?:, @[a-z0-9][a-z0-9._/-]*)*"
+    r"(?: \(conflicts in [a-z0-9][a-z0-9._/-]*(?:, [a-z0-9][a-z0-9._/-]*)*, repaired\))?"
+    r"\. Tests (?:PASSED|FAILED)\."
+)
+_ORCHESTRATOR_APP_LIVE_CHAT_RE = re.compile(r"The app is live at https?://\S+")
+_ORCHESTRATOR_QA_CHAT_RE = re.compile(r"QA round \d+ (?:passed|failed) \(\d+ checks\):")
+_ORCHESTRATOR_TASK_DONE_BOARD_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)* committed and pushed")
+_ORCHESTRATOR_APP_LIVE_BOARD_RE = re.compile(r"app live at https?://\S+")
+_ELF_SLOT_RE = re.compile(r"elf-\d+")
+
+
+def _chat_provenance(agent: str, text: str) -> Provenance:
+    """Who wrote a chat line that receipts can extract claims from: the named brain or the orchestrator."""
+    stripped = text.strip()
+    if agent == "santa" and (
+        _ORCHESTRATOR_MERGE_CHAT_RE.fullmatch(stripped) or _ORCHESTRATOR_APP_LIVE_CHAT_RE.fullmatch(stripped)
+    ):
+        return "orchestrator"
+    if agent == "qa-elf" and _ORCHESTRATOR_QA_CHAT_RE.match(stripped):
+        return "orchestrator"
+    return "agent"
+
+
+def _board_provenance(entry: BoardEntry) -> Provenance:
+    """Who wrote a done board row; the orchestrator overwrites finished elf rows and posts Santa's app-live row."""
+    summary = str(entry.summary or "").strip()
+    agent = str(entry.agent or "").strip()
+    if _ELF_SLOT_RE.fullmatch(agent) and _ORCHESTRATOR_TASK_DONE_BOARD_RE.fullmatch(summary):
+        return "orchestrator"
+    if agent == "santa" and _ORCHESTRATOR_APP_LIVE_BOARD_RE.fullmatch(summary):
+        return "orchestrator"
+    return "agent"
+
 
 def _clean_text(value: Any, limit: int = 180) -> str:
     collapsed = " ".join(public_text(terminal_safe(str(value or ""))).split())
@@ -404,7 +444,7 @@ class BundleFacts:
 
 @dataclass(frozen=True)
 class ClaimReceipt:
-    """One extracted agent claim paired with its verified, contradicted, or unverifiable verdict."""
+    """One extracted claim paired with its verdict and the line's provenance (agent- or orchestrator-written)."""
 
     source: Literal["chat", "board"]
     source_index: int
@@ -413,6 +453,7 @@ class ClaimReceipt:
     claim: str
     verdict: Verdict
     evidence: str
+    provenance: Provenance = "agent"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -423,6 +464,7 @@ class ClaimReceipt:
             "claim": self.claim,
             "verdict": self.verdict,
             "evidence": self.evidence,
+            "provenance": self.provenance,
         }
 
 
@@ -457,6 +499,33 @@ class ReceiptsReport:
     def unverifiable(self) -> int:
         return sum(1 for item in self.claims if item.verdict == "unverifiable")
 
+    def provenance_counts(self) -> dict[str, dict[str, int]]:
+        """Total and per-verdict claim counts split into agent-written and orchestrator-written lines."""
+        counts = {
+            provenance: {"total": 0, **{verdict: 0 for verdict in VERDICTS}} for provenance in PROVENANCES
+        }
+        for item in self.claims:
+            bucket = counts[item.provenance]
+            bucket["total"] += 1
+            bucket[item.verdict] += 1
+        return counts
+
+    def provenance_summary(self) -> str | None:
+        """The compact agent/orchestrator split for a summary line; None when nothing is orchestrator-written."""
+        counts = self.provenance_counts()
+        if counts["orchestrator"]["total"] == 0:
+            return None
+        parts = []
+        for provenance in PROVENANCES:
+            bucket = counts[provenance]
+            total = bucket["total"]
+            if total == 0:
+                parts.append(f"0 {provenance}")
+                continue
+            verdicts = ", ".join(f"{bucket[verdict]} {verdict}" for verdict in VERDICTS if bucket[verdict])
+            parts.append(f"{total} {provenance} ({verdicts})")
+        return ", ".join(parts)
+
     def by_chat_index(self) -> dict[int, list[ClaimReceipt]]:
         grouped: dict[int, list[ClaimReceipt]] = {}
         for item in self.claims:
@@ -474,6 +543,8 @@ class ReceiptsReport:
     def summary_line(self) -> str:
         if not self.claims and (error := self.error_text()) is not None:
             return f"claims not checked: {error}"  # never "0 claims: ... 0 contradicted" for claims nobody checked
+        if provenance := self.provenance_summary():
+            return f"{self.total} claim{'s' if self.total != 1 else ''}: {provenance}"
         return (
             f"{self.total} claim{'s' if self.total != 1 else ''}: "
             f"{self.verified} verified, {self.consistent} consistent, {self.contradicted} contradicted, "
@@ -491,6 +562,7 @@ class ReceiptsReport:
                 "contradicted": self.contradicted,
                 "unverifiable": self.unverifiable,
             },
+            "provenance": self.provenance_counts(),
             "claims": [item.to_dict() for item in self.claims],
         }
 
@@ -797,6 +869,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
             continue
         text = msg.message or ""
         stripped = text.lstrip()
+        provenance = _chat_provenance(agent, text)
         if agent == "santa" and (
             stripped.startswith("Plan ready:")
             or stripped.startswith("Forked myself into")
@@ -841,6 +914,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                         claim=_clean_text(f"commit {sha}"),
                         verdict=verdict,
                         evidence=_clean_text(evidence),
+                        provenance=provenance,
                     )
                 )
 
@@ -879,6 +953,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                         claim=_clean_text(f"branch {branch}"),
                         verdict=verdict,
                         evidence=_clean_text(evidence),
+                        provenance=provenance,
                     )
                 )
 
@@ -979,6 +1054,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                     claim=_clean_text(phrase),
                     verdict=verdict,
                     evidence=_clean_text(evidence),
+                    provenance=provenance,
                 )
             )
 
@@ -1022,6 +1098,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                         claim=_clean_text(fpath),
                         verdict=verdict,
                         evidence=_clean_text(evidence),
+                        provenance=provenance,
                     )
                 )
 
@@ -1064,6 +1141,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                         claim=_clean_text(m.group(0)),
                         verdict=verdict,
                         evidence=_clean_text(evidence),
+                        provenance=provenance,
                     )
                 )
 
@@ -1089,6 +1167,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                         claim=_clean_text(f"live at {claimed_url}"),
                         verdict=verdict,
                         evidence=_clean_text(evidence),
+                        provenance=provenance,
                     )
                 )
 
@@ -1097,6 +1176,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
         if entry.status.strip().lower() != "done":
             continue
         agent = entry.agent.strip()
+        provenance = _board_provenance(entry)
         claim_text = f"board done ({entry.summary})" if entry.summary.strip() else "board done"
         if agent == "santa":
             job_status = str(summary.get("status") or (meta.status if meta else "") or "").lower()
@@ -1173,6 +1253,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                 claim=_clean_text(claim_text),
                 verdict=verdict,
                 evidence=_clean_text(evidence),
+                provenance=provenance,
             )
         )
 
@@ -1190,9 +1271,10 @@ def format_receipts_table(report: ReceiptsReport) -> Table:
     table.add_column("Evidence")
     styles = {"verified": "green", "consistent": "cyan", "contradicted": "bold red", "unverifiable": "yellow"}
     for item in report.claims:
+        agent_label = f"{item.agent} (orchestrator)" if item.provenance == "orchestrator" else item.agent
         table.add_row(
             safe_text(f"{item.source}#{item.source_index}"),
-            safe_text(item.agent),
+            safe_text(agent_label),
             safe_text(item.kind),
             safe_text(item.claim),
             Text(item.verdict, style=styles[item.verdict]),

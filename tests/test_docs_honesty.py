@@ -262,8 +262,11 @@ def test_submission_counts_of_the_property_and_fault_suites_match_the_tests() ->
 
 
 def test_readme_receipts_counts_are_the_ones_receipts_prints_for_the_recordings() -> None:
-    """README kept "38/38 verified" and "93/93 verified" after receipts split checked claims into verified and
-    consistent (bb9a4b5); every count below is recomputed from the bundled recordings."""
+    """README's overall verdict counts are recomputed from the bundled recordings.
+
+    The user-facing summary line now leads with the agent/orchestrator provenance split; the README sentence cites
+    the overall verdict counts, which remain part of the same receipts report.
+    """
     import re
 
     from elves.report import collect_report_data
@@ -275,7 +278,11 @@ def test_readme_receipts_counts_are_the_ones_receipts_prints_for_the_recordings(
     for path in bundled_snapshots():
         snap = load_snapshot(path)
         run = next(label for prefix, label in runs.items() if snap.job_id.startswith(prefix))
-        line = collect_report_data(snap.disk(), snap.job_id).receipts.summary_line()
+        receipts = collect_report_data(snap.disk(), snap.job_id).receipts
+        line = (
+            f"{receipts.total} claims: {receipts.verified} verified, {receipts.consistent} consistent, "
+            f"{receipts.contradicted} contradicted, {receipts.unverifiable} unverifiable"
+        )
         found[run] = line
         ticked = re.sub(r"(\d+)", r"`\1`", line)  # README writes numbers as code
         assert f"Run `{run}` ({ticked})" in readme, (run, line)
