@@ -1680,6 +1680,10 @@ def _run_wave_reviews(
                     raise KeyboardInterrupt()
                 if not brain_res.ok:
                     raise RuntimeError(brain_res.error or f"reviewer exited with code {brain_res.exit_code}")
+                if brain_res.tool_calls == 0:  # it read nothing, so its verdict reviews nothing
+                    raise RuntimeError(
+                        "reviewer finished without calling any Elves tool (did the read-only MCP bridge start?)"
+                    )
                 review_res = parse_review_output(brain_res.output)
         except KeyboardInterrupt:
             raise

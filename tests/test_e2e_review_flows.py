@@ -151,3 +151,23 @@ def test_reviewers_cannot_rewrite_the_board_and_a_revised_author_ends_done(monke
     (revision,) = h.scen.revision_log
     assert revision["agent"] == "elf-2" and revision["pushed"]
     assert elf_rows(h) == DONE_ROWS
+
+
+# ------------------------------------------------------------------------------------------------ reviewer faults
+ZERO_TOOLS_REASON = "reviewer finished without calling any Elves tool (did the read-only MCP bridge start?)"
+
+
+def test_a_reviewer_that_called_no_tool_is_skipped_not_trusted(monkeypatch):
+    """A reviewer that read nothing (its bridge never came up) and still answers approve has not reviewed anything."""
+    h = run_review(monkeypatch, ReviewScenario(reviews={"elf-2": "zero_tools"}))
+    h.assert_clean_exit("done")
+
+    by_author = h.reviews()
+    assert by_author["elf-2"]["verdict"] == "skipped" and by_author["elf-2"]["findings"] == []
+    assert by_author["elf-2"]["skipped_reason"] == ZERO_TOOLS_REASON
+    (proc,) = h.reviewer_procs("elf-2")
+    assert proc.returncode == 0 and proc.session.tool_calls == 0  # it exited cleanly with a verdict, but read nothing
+    assert by_author["elf-1"]["verdict"] == by_author["elf-3"]["verdict"] == "approve"
+    assert h.scen.revision_log == []
+    assert f"Review skipped for elf-2/api (claude): {ZERO_TOOLS_REASON}" in [m["message"] for m in h.chat()]
+    assert f"Review skipped for elf-2/api (claude): {ZERO_TOOLS_REASON}" in h.console_text()
