@@ -604,7 +604,7 @@ def doctor_ready(report: DoctorReport, *, brains_explicit: bool = False) -> bool
 
 def doctor_next_steps(report: DoctorReport) -> list[str]:
     """One line per thing to do next, in the same words as the `elves run` error hints (Claude required, Codex optional)."""
-    from .preflight import claude_install_command
+    from .preflight import claude_install_command, elves_command
 
     steps: list[str] = []
     for result in report.results:
@@ -662,9 +662,10 @@ def doctor_next_steps(report: DoctorReport) -> list[str]:
                 )
     claude_ready = any(result.brain == "claude" and result.ok for result in report.results)
     if claude_ready and report.offline:
+        mock_run = elves_command('run --mock "a tiny app"')
         steps.append(
-            "Next: `elves init` (needs ARCHIL_API_KEY in .env), then `elves run --mock \"a tiny app\"`. Without "
-            "--offline, `elves doctor` also proves isolation live in an Archil sandbox."
+            f"Next: `{elves_command('init')}` (needs ARCHIL_API_KEY in .env), then `{mock_run}`. Without "
+            f"--offline, `{elves_command('doctor')}` also proves isolation live in an Archil sandbox."
         )
     try:
         from .snapshot import bundled_snapshots
@@ -673,7 +674,9 @@ def doctor_next_steps(report: DoctorReport) -> list[str]:
     except Exception:
         recorded = False
     if recorded and report.offline:
-        steps.append("No Archil key yet? `elves demo` replays a recorded real run offline (no sandbox, no LLM).")
+        steps.append(
+            f"No Archil key yet? `{elves_command('demo')}` replays a recorded real run offline (no sandbox, no LLM)."
+        )
     return steps
 
 

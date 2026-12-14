@@ -46,6 +46,21 @@ def claude_install_command(platform: str | None = None) -> str:
 
 # What every "install Claude Code" hint shows (doctor, run errors, hands): the command for the OS Elves runs on.
 CLAUDE_INSTALL_COMMAND = claude_install_command()
+
+
+def elves_command(args: str = "", root: Path | None = None) -> str:
+    """How to type ``elves ARGS`` in ``root`` (default: the current directory), for a hint to copy.
+
+    In an Elves clone (the README's run-for-real path) `uv sync` does not activate the venv, so a bare `elves` is
+    "not recognized" in PowerShell and "command not found" in bash: the command there is `uv run elves ARGS`, as the
+    README says. Anywhere else the hint keeps `elves ARGS`, the command `uv tool install` or pip puts on PATH.
+    """
+    from .demo import in_source_checkout
+
+    command = "uv run elves" if in_source_checkout(root) else "elves"
+    return f"{command} {args}" if args else command
+
+
 # Anthropic credentials and provider switches. clean_claude_env() strips all of them from every brain on purpose.
 ANTHROPIC_AUTH_VARS = (
     "ANTHROPIC_API_KEY",
@@ -214,7 +229,9 @@ def _demo_hint() -> str:
         bundled = bundled_snapshots()
     except Exception:
         return ""
-    return " No key yet? `elves demo` replays a recorded real run offline (no sandbox, no LLM)." if bundled else ""
+    if not bundled:
+        return ""
+    return f" No key yet? `{elves_command('demo')}` replays a recorded real run offline (no sandbox, no LLM)."
 
 
 def check_archil_key_or_point_at_demo(settings: Settings, env_file: Path | str | None = None) -> None:

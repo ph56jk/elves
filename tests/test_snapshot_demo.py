@@ -700,6 +700,7 @@ def test_missing_key_hint_points_at_the_demo_only_when_a_recording_ships(monkeyp
     from elves import preflight
 
     monkeypatch.delenv("ARCHIL_API_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)  # not an Elves clone: the hint says a bare `elves` (test_checkout_command_hints.py)
     cases = [(Settings(), tmp_path / "none.env"), (Settings(archil_api_key="key-..."), tmp_path / "none.env")]
     (tmp_path / "empty.env").write_text("ELVES_DISK_ID=\n", encoding="utf-8")
     cases.append((Settings(), tmp_path / "empty.env"))

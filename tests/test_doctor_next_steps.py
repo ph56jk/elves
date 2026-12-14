@@ -106,7 +106,8 @@ def test_each_problem_gets_the_same_fix_the_run_errors_give(result, needle):
     assert any(needle in step for step in steps), steps
 
 
-def test_a_ready_claude_points_at_init_and_a_mock_run_and_codex_stays_optional():
+def test_a_ready_claude_points_at_init_and_a_mock_run_and_codex_stays_optional(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)  # not an Elves clone: the hint says a bare `elves` (test_checkout_command_hints.py)
     report = DoctorReport(
         offline=True,
         results=[_claude(logged_in=True, auth_method="claude.ai", ok=True), _codex(isolation="not_logged_in")],
@@ -154,7 +155,8 @@ def test_cli_exit_is_zero_with_claude_ready_and_codex_missing_unless_codex_was_a
     assert runner.invoke(app, ["doctor", "--offline", "--json"]).exit_code == 0
 
 
-def test_the_demo_is_offered_only_when_a_recording_ships(monkeypatch):
+def test_the_demo_is_offered_only_when_a_recording_ships(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)  # not an Elves clone: the hint says a bare `elves` (test_checkout_command_hints.py)
     report = DoctorReport(offline=True, results=[_claude(isolation="not_logged_in")])
     assert not any("elves demo" in step for step in doctor_next_steps(report))
     monkeypatch.setattr(snapshot_mod, "bundled_snapshots", lambda: ["run10.snapshot.json.gz"])

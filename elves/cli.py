@@ -55,15 +55,16 @@ app = typer.Typer(name="elves", no_args_is_help=False, help="Santa's workshop fo
 console = Console()
 err = Console(stderr=True)
 
+# {elves} is how to type `elves` here: `uv run elves` in a clone, where it is not on PATH (preflight.elves_command).
 _SETUP_NEXT_STEPS = (
     "Set ARCHIL_API_KEY in .env (in a checkout: cp .env.example .env first).",
-    "Create the shared workshop disk: elves init.",
-    'Try scripted elves on Archil: elves run --mock "Build a tiny app".',
+    "Create the shared workshop disk: {elves} init.",
+    'Try scripted elves on Archil: {elves} run --mock "Build a tiny app".',
 )
 _AFTER_INIT_NEXT_STEPS = (
-    'Try scripted elves on Archil: elves run --mock "Build a tiny app".',
-    "Watch with elves watch JOB_ID or the printed live dashboard URL.",
-    "Inspect with elves report JOB_ID; pull code with elves pull JOB_ID.",
+    'Try scripted elves on Archil: {elves} run --mock "Build a tiny app".',
+    "Watch with {elves} watch JOB_ID or the printed live dashboard URL.",
+    "Inspect with {elves} report JOB_ID; pull code with {elves} pull JOB_ID.",
 )
 
 
@@ -87,13 +88,16 @@ def _print_next_steps(
     show_demo_step: bool = False,
     output: Console = console,
 ) -> None:
+    from .preflight import elves_command
+
+    elves = elves_command()
     if leading_blank:
         output.print()
     output.print(Text("What to do next:", style="bold"))
     if show_demo_step:
-        output.print(safe_text("  0. No Archil key yet? elves demo"))
+        output.print(safe_text(f"  0. No Archil key yet? {elves} demo"))
     for number, step in enumerate(steps, start=1):
-        output.print(safe_text(f"  {number}. {step}"))
+        output.print(safe_text(f"  {number}. {step.format(elves=elves)}"))
 
 
 def _version(value: bool) -> None:
