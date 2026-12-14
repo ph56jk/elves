@@ -8,6 +8,10 @@ laptop, where the security boundary is "zero agent code executes here":
   ``.lfsconfig`` inside the bundle has nothing to trigger;
 - objects are fsck-checked on the way in, and the tree is inspected before a single file is written: paths that
   collide on case-insensitive file systems (Windows, macOS) and ``.git`` look-alikes are refused;
+- a folder that git would take for a repository of its own (``HEAD`` with ``objects`` and ``refs``, or ``HEAD`` with
+  ``commondir``) is refused, in HEAD's tree and at every imported branch and tag: git honours such a folder's config the
+  moment anyone runs git inside it, and ``core.fsmonitor`` there runs a command on a plain ``git status`` (a shell
+  prompt or an editor runs that on its own);
 - symlinks are checked out as plain files (they can never point outside the destination) and submodules are never
   fetched;
 - if anything fails, the destination is left exactly as it was found.
@@ -23,6 +27,7 @@ import stat
 import subprocess
 import tempfile
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -204,6 +209,61 @@ def _tree_entries(git: _Git, repo: Path) -> list[tuple[str, str, str]]:
     return entries
 
 
+def embedded_git_dirs(paths: Iterable[str]) -> list[str]:
+    """Folders (never the root, where the real ``.git`` wins) that git would discover as a repository of their own.
+
+    git takes a folder for a repository when it holds a ``HEAD`` and, beside it, ``objects`` and ``refs``, or a
+    ``commondir`` naming where those live (the folder's ``objects`` or ``refs`` may even be plain files on Windows).
+    Names are compared as a case-insensitive file system sees them, which also covers the exact names elsewhere.
+    """
+    children: dict[str, set[str]] = {}
+    shown: dict[str, str] = {}
+    for path in paths:
+        parts = path.split("/")
+        for depth in range(1, len(parts)):
+            folder = _fold("/".join(parts[:depth]))
+            shown.setdefault(folder, "/".join(parts[:depth]))
+            children.setdefault(folder, set()).add(_fold(parts[depth]))
+    return sorted(
+        shown[folder]
+        for folder, names in children.items()
+        if "head" in names and ({"objects", "refs"} <= names or "commondir" in names)
+    )
+
+
+def _embedded_git_dir_problem(folder: str, where: str = "") -> str:
+    return (
+        f"embedded git repository {folder}/{where} (git would read its config, which can run a command, as soon as "
+        "git runs inside that folder)"
+    )
+
+
+def _ref_tip_problems(git: _Git, repo: Path) -> list[str]:
+    """Embedded git repositories at the tip of every imported branch and tag but HEAD (whose tree is inspected whole).
+
+    The elves' branches arrive with the code (and a clone brings the tags), so a later ``git switch`` to one must not
+    plant a repository either. A tag that names no commit cannot be checked out, so it is skipped.
+    """
+    head = git.output(repo, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+    listing = git.must(repo, "for-each-ref", "--format=%(refname)%00%(refname:short)", what="git for-each-ref")
+    tips: dict[str, str] = {}
+    for line in listing.split("\n"):
+        ref, sep, name = line.partition("\0")
+        if not sep:
+            continue
+        commit = git.output(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
+        if commit and commit != head:
+            tips.setdefault(commit, f"{'tag' if ref.startswith('refs/tags/') else 'branch'} {name}")
+    problems = []
+    for commit, where in tips.items():
+        raw = git.must(repo, "ls-tree", "-r", "-z", "--full-tree", "--name-only", commit, what="git ls-tree")
+        problems += [
+            _embedded_git_dir_problem(folder, f" in {where}")
+            for folder in embedded_git_dirs(path for path in raw.split("\0") if path)
+        ]
+    return problems
+
+
 def _symlink_escapes(link_path: str, target: str) -> bool:
     if not target or target.startswith(("/", "\\")) or re.match(r"[A-Za-z]:", target):
         return True
@@ -243,6 +303,7 @@ def inspect_tree(entries: list[tuple[str, str, str]]) -> tuple[list[str], list[s
             warnings.append(f"Submodule {path} was not fetched (pull never fetches submodules).")
     for group in collisions.values():
         problems.append("paths that differ only in case or trailing dots: " + ", ".join(sorted(group)))
+    problems += [_embedded_git_dir_problem(folder) for folder in embedded_git_dirs(path for _m, _o, path in entries)]
     return problems, warnings, symlinks
 
 
@@ -333,6 +394,7 @@ def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
             has_head = git.run("rev-parse", "--verify", "-q", "HEAD^{commit}", repo=target).returncode == 0
             if has_head:
                 problems, warnings, symlinks = inspect_tree(_tree_entries(git, target))
+                problems += _ref_tip_problems(git, target)
                 if problems:
                     raise UnsafeBundleError(
                         f"Refusing to check out job {job_id}: " + "; ".join(problems[:10])
