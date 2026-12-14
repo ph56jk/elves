@@ -543,7 +543,7 @@ def _santa_usage(data: ReportData) -> SandboxUsage | None:
     return next((usage for usage in data.meta.sandboxes if usage.agent == "santa"), None)
 
 
-def app_availability(data: ReportData) -> tuple[bool, str]:
+def app_availability(data: ReportData, now_ms: int | None = None) -> tuple[bool, str]:
     """Whether the demo app can still answer, and one honest sentence about how long it stays up.
 
     The report is shared for seven days but the app runs in Santa's sandbox: it is gone once that sandbox is
@@ -554,8 +554,12 @@ def app_availability(data: ReportData) -> tuple[bool, str]:
         return True, "Temporary demo: it answers while Santa's sandbox is up."
     if usage.keep_alive_seconds <= 0:
         return False, "Offline now: Santa's sandbox was deleted when the run ended."
-    until = utc_iso(usage.ended_ms + usage.keep_alive_seconds * 1000)[11:16]
+    expiry_ms = usage.ended_ms + usage.keep_alive_seconds * 1000
+    until = utc_iso(expiry_ms)[11:16]
     minutes = max(1, round(usage.keep_alive_seconds / 60))
+    now = int(time.time() * 1000) if now_ms is None else now_ms
+    if now >= expiry_ms:
+        return False, f"Offline now: Santa's sandbox was deleted about {until} UTC, {minutes} min after the run."
     return True, f"Temporary demo: Santa keeps it up about {minutes} min after the run (until about {until} UTC)."
 
 
@@ -570,10 +574,11 @@ def _sandbox_rows(data: ReportData, now_ms: int | None, badge: Any) -> list[str]
         usd = hourly_rate_usd(usage.vcpu, usage.mem_mib) * seconds / 3600
         if usage.ended_ms is None:
             state = '<span class="pill working">running</span>'
-        elif usage.keep_alive_seconds > 0:
+        elif usage.keep_alive_seconds > 0 and now < usage.ended_ms + usage.keep_alive_seconds * 1000:
+            left_ms = usage.ended_ms + usage.keep_alive_seconds * 1000 - now
             state = (
                 '<span class="pill planning">serving the demo</span> '
-                f'<span class="muted">up to {max(1, round(usage.keep_alive_seconds / 60))} more min</span>'
+                f'<span class="muted">up to {max(1, round(left_ms / 60_000))} more min</span>'
             )
         else:
             state = '<span class="pill done">deleted</span>'
@@ -688,7 +693,7 @@ def render_report_html(
     ]
     if app_url:
         if app_url.startswith(("http://", "https://")):
-            live, availability = app_availability(data)
+            live, availability = app_availability(data, now_ms)
             if live:
                 qr_svg = render_svg_qr(app_url)
                 app_value = (

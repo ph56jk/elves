@@ -171,7 +171,7 @@ def test_app_card_says_how_long_the_demo_stays_up_and_drops_dead_links():
     assert 'class="app-qr"' in render_report_html(unknown)
 
     kept = report([SandboxUsage(agent="santa", started_ms=T0, ended_ms=T0 + 300_000, keep_alive_seconds=600)])
-    live, note = app_availability(kept)
+    live, note = app_availability(kept, now_ms=T0 + 400_000)
     assert live and "about 10 min after the run (until about 09:15 UTC)" in note
     assert "until about 09:15 UTC" in render_report_html(kept, now_ms=T0 + 400_000)
 
@@ -194,7 +194,7 @@ def test_archil_sandbox_table_lists_size_time_cost_and_state():
     table = page.split("<h2>Archil sandboxes</h2>", 1)[1].split("</table>", 1)[0]
     assert table.index("santa") < table.index("elf-2") < table.index("elf-10")
     assert "4 vCPU &middot; 8 GiB" in table and "3.0 min" in table and "running" in table
-    assert "serving the demo" in table and "up to 10 more min" in table and "deleted" in table
+    assert "serving the demo" in table and "up to 8 more min" in table and "deleted" in table
     assert '<tr class="total">' in table and "3 sandboxes" in table and "estimate, not a bill" in table
 
 
