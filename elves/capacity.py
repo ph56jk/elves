@@ -10,8 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .archil_client import _is_gone
-
 ARCHIL_DEFAULT_SANDBOX_LIMIT = 20
 MAX_ELVES = 19  # one sandbox in the default account limit is reserved for Santa
 DEFAULT_MAX_BRAINS = 8
@@ -38,6 +36,10 @@ def _count_active_sandboxes(client: Any) -> int:
     Right after ``elves cleanup`` the listing still shows sandboxes in Archil's ``deleting``/``deleted``
     states; counting them would refuse a run that has room. Same rule as the cleanup (``_is_gone``).
     """
+    # ``archil_client`` imports the Archil SDK, which costs seconds on a slow machine; import it
+    # lazily so ``elves --help``/``--version`` (which only need ``MAX_ELVES``) stay fast.
+    from .archil_client import _is_gone
+
     sandboxes_api = getattr(client, "sandboxes", None)
     list_sandboxes = getattr(sandboxes_api, "list", None)
     if callable(list_sandboxes):
