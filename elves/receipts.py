@@ -957,7 +957,8 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                 for r in (raw_reviews if isinstance(raw_reviews, list) else [])
                 if isinstance(r, dict)
                 and str(r.get("reviewer") or "").strip() == agent
-                and r.get("verdict") in {"approve", "request_changes"}
+                and isinstance(r.get("verdict"), str)
+                and r["verdict"] in {"approve", "request_changes"}
             ]
             if review_verdicts:
                 verdict = "verified"

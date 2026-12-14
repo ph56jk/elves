@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from elves.models import ChatMessage, LogEvent
+from elves.models import BoardEntry, ChatMessage, LogEvent
 from elves.receipts import _TEST_CMD_RE, BundleFacts, _cut_short_in_log, verify_job_receipts
 from elves.report import ReportData
 
@@ -199,3 +199,17 @@ def test_a_reviewer_identity_quoting_test_counts_makes_no_test_claim():
         summary={"tests_passed": True, "test_counts": {"passed": 12, "failed": 0}},
     )
     assert _kind(rep, "tests") == []
+
+
+# ----------------------------------------------------------------------------- wrong-shaped review data
+
+
+@pytest.mark.parametrize("verdict", [["approve"], {"approve": True}, 3, None])
+def test_a_review_with_a_wrong_shaped_verdict_does_not_crash_receipts(verdict):
+    data = ReportData(
+        job_id="20261214-review-shape",
+        summary={"reviews": [{"reviewer": "reviewer-elf-1", "verdict": verdict}]},
+        board=[BoardEntry(agent="reviewer-elf-1", status="done", summary="done")],
+    )
+    done = [(c.verdict, c.evidence) for c in verify_job_receipts(data).claims if c.kind == "done"]
+    assert done == [("unverifiable", "no finished review by reviewer-elf-1 recorded")]
