@@ -5,7 +5,8 @@ new one. Search harder locally, with fresh randomness, through the ``fuzz`` prof
 
     HYPOTHESIS_PROFILE=fuzz uv run pytest -q tests/test_fuzz_*.py
 
-Every test also runs as if no real ``claude`` / ``codex`` CLI were installed (see ``_hide_installed_brain_clis``).
+Every test also runs as if no real brain CLI (``claude``, ``codex``, ``devin``, ``pi``) were installed (see
+``_hide_installed_brain_clis``).
 """
 
 from __future__ import annotations
@@ -29,12 +30,12 @@ if settings is not None:
     settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
 
 _REAL_WHICH = shutil.which
-_BRAIN_CLIS = frozenset({"claude", "codex"})
+_BRAIN_CLIS = frozenset({"claude", "codex", "devin", "pi"})  # every adapter's binary_name (devin is on this PC too)
 
 
 @pytest.fixture(autouse=True)
 def _hide_installed_brain_clis(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Never let a test find a real ``claude`` / ``codex`` CLI installed on the developer's machine.
+    """Never let a test find a real brain CLI installed on the developer's machine.
 
     On Windows ``resolve_cli_binary`` turns ``claude`` into the full path of an installed ``claude.CMD`` shim, so
     the offline fakes (which expect the bare name) stop matching and the suite fails, or worse, could reach a real

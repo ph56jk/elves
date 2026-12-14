@@ -298,6 +298,10 @@ def test_billing_risk_blocks_before_live_probe(installed_binaries, monkeypatch):
         return auth_runner(command, env=env, timeout=timeout)
 
     monkeypatch.setattr(doctor, "create_elf_sandbox", lambda *args, **kwargs: pytest.fail("probe sandbox created"))
+    # A missed billing risk must fail here, never reach the live probe's real Archil client and disk (on Windows,
+    # before the auth fakes matched resolved CLI paths, this test sent a real request to the Archil API).
+    monkeypatch.setattr(doctor, "create_client", lambda *args, **kwargs: pytest.fail("live Archil client created"))
+    monkeypatch.setattr(doctor, "open_workshop_disk", lambda *args, **kwargs: pytest.fail("live disk opened"))
     report = run_doctor(settings(), brains=["codex"], offline=False, auth_runner=billing_auth)
     result = report.results[0]
     assert result.billing_risk is True
