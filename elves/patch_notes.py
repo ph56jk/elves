@@ -277,11 +277,14 @@ def render_patch_notes(data: ReportData) -> str:
             else {}
         )
         checks_run = raw_last.get("checks_run") if isinstance(raw_last, dict) else None
-        if isinstance(checks_run, int) and not isinstance(checks_run, bool) and checks_run > 0:
+        raw_checks = raw_last.get("checks", checks_run) if isinstance(raw_last, dict) else None
+        if isinstance(checks_run, int) and not isinstance(checks_run, bool) and checks_run >= 0:
             checks_note = f", {checks_run} check{'s' if checks_run != 1 else ''}"
-        else:
+        elif isinstance(raw_checks, (list, dict)) and raw_checks:  # named checks, not a stringified scalar
             checks_n = len(last_qa.get("checks") or [])
             checks_note = f", {checks_n} check category/categories" if checks_n else ""
+        else:
+            checks_note = ""
         lines.append(f"- No open QA findings (QA round {_md_text(last_qa['round'])} passed{checks_note}).")
     else:
         lines.append("- None recorded.")
