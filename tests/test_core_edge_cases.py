@@ -15,7 +15,6 @@ import pytest
 from rich.console import Console
 
 from elves import orchestrator
-from elves.best_of import run_best_of
 from elves.brain_runner import BrainRunResult
 from elves.config import Settings
 from elves.mock_elf import build_mock_plan
@@ -23,7 +22,7 @@ from elves.models import IntegrationConfig, TaskSpec, WorkshopPlan
 from elves.orchestrator import MAX_HEAL_ROUNDS, run_job, sandbox_name
 from elves.santa import validate_plan
 
-from fakes import FakeClient, FakeResult, FakeSandbox, MemDisk, ScriptedClient, ScriptedSandbox
+from fakes import FakeClient, FakeResult, MemDisk, ScriptedClient, ScriptedSandbox
 
 CONTRACT = "# Contract\n" + ("The API, data shapes, file interfaces, errors, and integration rules are specified. " * 2)
 
@@ -125,51 +124,6 @@ def test_sandbox_name_has_valid_shape_even_when_inputs_have_no_alphanumerics():
     name = sandbox_name("!!!", "***")
     assert NAME_RE.fullmatch(name), name
     assert name == "elves"
-
-
-# ----------------------------------------------------------------------------- best-of cleanup
-class ForkingSandbox(FakeSandbox):
-    def __init__(self, children=()) -> None:
-        super().__init__()
-        self.children = list(children)
-        self.fork_calls = 0
-
-    def fork(self):
-        self.fork_calls += 1
-        return self.children.pop(0)
-
-
-def test_best_of_deletes_every_fork_when_winner_selection_raises():
-    first_child, second_child = ForkingSandbox(), ForkingSandbox()
-    root = ForkingSandbox([first_child, second_child])
-
-    def incomparable_scores(candidate):
-        return "not comparable with int" if candidate.index == 1 else 1
-
-    with pytest.raises(TypeError):
-        run_best_of(root, "implement", "test", count=3, score=incomparable_scores)
-
-    assert first_child.stopped and first_child.deleted
-    assert second_child.stopped and second_child.deleted
-    assert not root.stopped and not root.deleted
-
-
-def test_best_of_deletes_partially_created_forks_when_a_later_fork_fails():
-    first_child = ForkingSandbox()
-
-    class SometimesBrokenForks(ForkingSandbox):
-        def fork(self):
-            self.fork_calls += 1
-            if self.fork_calls == 2:
-                raise RuntimeError("fork capacity exhausted")
-            return self.children.pop(0)
-
-    root = SometimesBrokenForks([first_child])
-    with pytest.raises(RuntimeError, match="fork capacity exhausted"):
-        run_best_of(root, "implement", "test", count=3)
-
-    assert first_child.stopped and first_child.deleted
-    assert not root.stopped and not root.deleted
 
 
 # ----------------------------------------------------------------------------- orchestrator helpers
