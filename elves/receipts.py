@@ -461,16 +461,22 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
     # A tool log shows that an agent ran a test command, never its result: the bridge logs ok=True for every bash call
     # that returned, whatever its exit code (which is not logged), and ok=False only when the call itself failed.
     agents_ran_tests: set[str] = set()
+    agents_without_test_run: set[str] = set()  # bash calls logged, none of them a test command
     for ag, events in data.tool_logs.items():
         commands = [str(ev.args.get("command") or "") for ev in events if ev.tool == "bash"]
         if any(_TEST_CMD_RE.search(cmd) for cmd in commands):
             agents_ran_tests.add(ag)
+        elif commands:
+            agents_without_test_run.add(ag)
 
     final_tests_passed = summary.get("tests_passed", meta.tests_passed if meta else None)
     raw_counts = summary.get("test_counts")
     final_passed: int | None = None
     if isinstance(raw_counts, dict) and isinstance(raw_counts.get("passed"), int) and not isinstance(raw_counts.get("passed"), bool):
         final_passed = raw_counts["passed"]
+    final_failed: int | None = None
+    if isinstance(raw_counts, dict) and isinstance(raw_counts.get("failed"), int) and not isinstance(raw_counts.get("failed"), bool):
+        final_failed = raw_counts["failed"]
 
     raw_qa_rounds = summary.get("qa_rounds")
     qa_by_round: dict[int, dict[str, Any]] = {}
@@ -577,55 +583,75 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                     )
                 )
 
-        # 3. Test claims
+        # 3. Test claims. tests_passed / test_counts record Santa's last integration run, after the merges: Santa's
+        # claims are about that run. Every other agent (elves, qa-elf, reviewers) speaks about its own branch at that
+        # time, so the final run never verifies its claim, and a failed final run does not contradict it.
         for phrase, c_pass, c_fail, impossible_counts in _extract_test_claims(text):
+            failure_claim = c_fail is not None and c_fail > 0
             if impossible_counts:
                 verdict = "contradicted"
                 evidence = "claimed pass/fail counts are impossible for the stated total"
-            elif c_fail is not None and c_fail > 0:
-                if final_tests_passed is False:
+            elif agent == "santa" and failure_claim:
+                if final_tests_passed is False and final_failed == c_fail:
                     verdict = "verified"
-                    evidence = "recorded failing test execution matches failure claim"
-                elif final_tests_passed is True:
-                    verdict = "unverifiable"
-                    evidence = "final suite passed after earlier branch failure report"
+                    evidence = f"matches the final integration run ({final_failed} failed)"
+                elif final_tests_passed is False:
+                    verdict = "consistent"
+                    evidence = "final integration run failed" + (
+                        f" ({final_failed} failed)" if final_failed is not None else "; its counts are not recorded"
+                    )
                 else:
                     verdict = "unverifiable"
-                    evidence = "no test result recorded for failure claim"
-            else:
+                    evidence = (
+                        "final integration run passed; earlier runs are not recorded"
+                        if final_tests_passed is True
+                        else "no integration test result recorded"
+                    )
+            elif agent == "santa":
                 if final_tests_passed is False:
                     verdict = "contradicted"
                     evidence = "final integration tests failed (`tests_passed=False`)"
-                elif final_tests_passed is True:
-                    if c_pass is not None and final_passed is not None and c_pass > final_passed:
-                        verdict = "contradicted"
-                        evidence = f"claimed {c_pass} passed exceeds final integration suite ({final_passed} passed)"
-                    elif c_pass is not None and final_passed is not None and c_pass == final_passed:
-                        verdict = "verified"
-                        evidence = f"matches final integration suite ({final_passed} passed)"
-                    elif c_pass is not None:
-                        if agent in data.tool_logs:
-                            if agent in agents_ran_tests:
-                                verdict = "consistent"
-                                evidence = f"{agent} ran a test command (its result is not logged)"
-                            else:
-                                verdict = "contradicted"
-                                evidence = f"{agent} has tool logs but no test bash calls"
-                        elif final_passed is not None:
-                            verdict = "verified"
-                            evidence = f"subset branch count ({c_pass}) within final passing suite ({final_passed})"
-                        else:
-                            verdict = "unverifiable"
-                            evidence = f"no per-agent tool log or counts stored for {agent}"
-                    else:
-                        verdict = "verified"
-                        evidence = "final integration tests passed"
-                elif agent in agents_ran_tests:
-                    verdict = "consistent"
-                    evidence = f"{agent} ran a test command (its result is not logged)"
-                else:
+                elif final_tests_passed is not True:
                     verdict = "unverifiable"
-                    evidence = "no final test result or agent tool log stored"
+                    evidence = "no integration test result recorded"
+                elif c_pass is None or c_pass == final_passed:
+                    verdict = "verified"
+                    evidence = "matches the final integration run" + (
+                        f" ({final_passed} passed)" if final_passed is not None else ""
+                    )
+                elif final_passed is not None and c_pass > final_passed:
+                    verdict = "contradicted"
+                    evidence = f"claimed {c_pass} passed exceeds final integration suite ({final_passed} passed)"
+                else:
+                    verdict = "consistent"
+                    evidence = (
+                        f"final integration run passed {final_passed} tests, more than claimed"
+                        if final_passed is not None
+                        else "final integration run passed; its test count is not recorded"
+                    )
+            elif failure_claim:
+                verdict = "unverifiable"
+                evidence = "own-branch failure report; nothing records that run's result"
+            elif final_tests_passed is True and c_pass is not None and final_passed is not None and c_pass > final_passed:
+                verdict = "contradicted"
+                evidence = f"claimed {c_pass} passed exceeds final integration suite ({final_passed} passed)"
+            elif c_pass is not None and agent in agents_without_test_run:
+                verdict = "contradicted"
+                evidence = f"{agent}'s logged bash commands include no test run"
+            elif final_tests_passed is True:
+                count = f" ({final_passed} passed)" if final_passed is not None else ""
+                ran = f"{agent} ran a test command" if agent in agents_ran_tests else f"no test command logged for {agent}"
+                verdict = "consistent"
+                evidence = f"own-branch claim; final integration run passed{count}; {ran}"
+            elif final_tests_passed is False:
+                verdict = "unverifiable"
+                evidence = f"final integration failed after merging; {agent}'s own run is not recorded"
+            elif agent in agents_ran_tests:
+                verdict = "consistent"
+                evidence = f"{agent} ran a test command (its result is not logged)"
+            else:
+                verdict = "unverifiable"
+                evidence = f"no final test result or test command of {agent} recorded"
             claims.append(
                 ClaimReceipt(
                     source="chat",

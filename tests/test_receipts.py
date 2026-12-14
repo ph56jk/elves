@@ -171,7 +171,10 @@ def test_receipts_detects_contradicted_claims_and_board_lies(tmp_path):
             ChatMessage(ts_ms=5000, agent="qa-elf", message="QA round 1 passed (99 checks)."),
         ],
         tool_logs={
-            "elf-1": [LogEvent(ts_ms=1000, agent="elf-1", tool="read_file", args={"path": "lib/draw.js"}, ok=True)]
+            "elf-1": [
+                LogEvent(ts_ms=1000, agent="elf-1", tool="read_file", args={"path": "lib/draw.js"}, ok=True),
+                LogEvent(ts_ms=1100, agent="elf-1", tool="bash", args={"command": "ls lib"}, ok=True),
+            ]
         },
     )
 
@@ -181,7 +184,7 @@ def test_receipts_detects_contradicted_claims_and_board_lies(tmp_path):
     assert ("elf-2", "commit", "contradicted") in by_kind_verdict
     assert ("elf-2", "file", "contradicted") in by_kind_verdict
     assert ("elf-2", "tests", "contradicted") in by_kind_verdict
-    assert ("elf-1", "tests", "contradicted") in by_kind_verdict  # tool logs present, 0 passing test bash calls
+    assert ("elf-1", "tests", "contradicted") in by_kind_verdict  # bash calls logged, none of them a test run
     assert ("santa", "app_url", "contradicted") in by_kind_verdict
     assert ("qa-elf", "qa", "contradicted") in by_kind_verdict
     assert ("elf-1", "done", "contradicted") in by_kind_verdict  # ownership violation
@@ -242,7 +245,9 @@ def test_collect_report_data_and_cli_receipts_json_and_table(tmp_path, monkeypat
     assert f"{job_prefix(job_id)}/meta.json" in disk.store
 
     collected = collect_report_data(disk, job_id)
-    assert collected.receipts is not None and collected.receipts.contradicted == 0 and collected.receipts.verified >= 4
+    assert collected.receipts is not None and collected.receipts.contradicted == 0 and collected.receipts.verified >= 3
+    # elf-1's own-branch count only agrees with Santa's final integration run: consistent, not verified
+    assert [c.verdict for c in collected.receipts.claims if c.kind == "tests"] == ["consistent"]
 
     monkeypatch.setattr(cli, "load_settings", lambda _p: Settings(archil_api_key="key-test", elves_disk_id="dsk-1"))
     monkeypatch.setattr(archil_client, "open_workshop_disk", lambda _s: disk)
@@ -257,7 +262,7 @@ def test_collect_report_data_and_cli_receipts_json_and_table(tmp_path, monkeypat
     parsed = json.loads(res_json.output)
     assert parsed["job_id"] == job_id
     assert parsed["bundle_inspected"] is True
-    assert parsed["counts"]["verified"] >= 4
+    assert parsed["counts"]["verified"] >= 3 and parsed["counts"]["consistent"] >= 1
 
 
 def test_receipts_verifies_all_digit_and_all_alpha_known_short_shas():
