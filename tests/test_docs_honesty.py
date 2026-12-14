@@ -210,9 +210,15 @@ def test_submission_counts_of_the_property_and_fault_suites_match_the_tests() ->
     assert "`80` random graphs must report exactly the tasks on a dependency cycle; `12` are targeted cases." in submission
     assert "seeded random DAGs (`60` seeds)" not in submission and "`36` end-to-end failure injections" in submission
     points = re.findall(r"test_ctrl_c_cancels_and_cleans_up_everything\[([a-z-]+)\]", collected["test_e2e_faults.py"])
-    phases = {point.split("-", 1)[0] for point in points}
-    assert (len(points), len(phases)) == (18, 7) and phases == {"init", "plan", "spawn", "work", "integrate", "showtime", "qa"}
-    assert "a Ctrl+C at `18` points across all `7` phases, from init to QA)" in submission
+    # The QA points stop the showtime lap (test_e2e_faults.LAPS): the pipeline and the dashboard have 6 phases.
+    phases = {{"qa": "showtime"}.get(point.split("-", 1)[0], point.split("-", 1)[0]) for point in points}
+    assert (len(points), len(phases)) == (18, 6) and phases == {"init", "plan", "spawn", "work", "integrate", "showtime"}
+    assert any(point.startswith("qa-") for point in points)
+    assert "a Ctrl+C at `18` points across all `6` phases, from init to showtime and its QA)" in submission
+    # The seeded simulations use TaskQueue's default, hard waves; live runs pass soft_cross_elf=True (depth judge, cycle 6).
+    props = (ROOT / "tests" / "test_scheduler_properties.py").read_text(encoding="utf-8")
+    assert "queue = TaskQueue(tasks)" in props and "soft_cross_elf" not in props
+    assert "(these drive the hard-wave scheduler, `soft_cross_elf=False`; the same-wave soft handoffs that live runs use have example tests only)" in submission
     assert "all 10 live Archil runs" not in _doc("PLATFORMS.md")
 
 
