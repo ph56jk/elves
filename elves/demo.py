@@ -17,7 +17,7 @@ import unicodedata
 import webbrowser
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -181,6 +181,31 @@ def recorded_links_note(meta: Any, share_days: int) -> str | None:
     if getattr(meta, "report_url", None):
         parts.append(f"Report is the run's {share_days}-day Archil share link")
     return f"(Recorded links: {'; '.join(parts)}.)" if parts else None
+
+
+_SHARE_URL = re.compile(r"https?://([^/\s]+)/api/shared/\S+")
+
+
+def short_share_link(meta: Any, share_seconds: int) -> str | None:
+    """The recorded share link without its token, for the demo's final frame: the token filled 4 to 6 terminal lines
+    with base64, and the link stops working 7 days after the run, so most judges would see a dead bearer URL.
+
+    ``control.example/api/shared/... (7-day share link, valid until about 2026-12-17 16:37 UTC)``. Not ``https://``:
+    the watch view turns a value that starts with it into a hyperlink. Live `elves watch` and the recording keep the
+    whole URL."""
+    match = _SHARE_URL.fullmatch(str(getattr(meta, "report_url", None) or ""))
+    if match is None:
+        return None
+    until = ""
+    try:
+        created = datetime.fromisoformat(str(getattr(meta, "created_at", "")))
+        duration = float(getattr(meta, "duration_seconds", None) or 0.0)
+        if created.tzinfo is not None and math.isfinite(duration) and duration > 0:
+            ends = created + timedelta(seconds=duration + share_seconds)  # the link is minted as the run ends
+            until = f", valid until about {ends.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC"
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return f"{match.group(1)}/api/shared/... ({share_seconds // 86400}-day share link{until})"
 
 
 def _header(snapshot: JobSnapshot, meta: Any, source_label: str, sep: str = " · ", summary: dict[str, Any] | None = None) -> Panel:
@@ -454,7 +479,10 @@ def run_demo(
         console.rule("[bold]2/3 Final dashboard frame[/bold] (elves watch --replay, last frame)")
         if replay:  # a pipe or a file cannot animate: waiting out the replay would print nothing for half a minute
             console.print(safe_text("(Not a terminal, so no animation; run it in a terminal to watch the replay.)", style="dim"))
-    console.print(render_watch_view(snapshot_at(data, end_ms), tz=RECORDED_TZ))
+    final = snapshot_at(data, end_ms)
+    if final.get("meta") is not None and (short := short_share_link(final["meta"], SHARE_SECONDS)) is not None:
+        final["meta"] = final["meta"].model_copy(update={"report_url": short})
+    console.print(render_watch_view(final, tz=RECORDED_TZ))
     if note := recorded_links_note(meta, share_days=SHARE_SECONDS // 86400):
         console.print(safe_text(note, style="dim"))  # prose wraps by words; paths and commands below do not
 

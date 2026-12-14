@@ -841,3 +841,37 @@ def test_the_demo_says_checked_only_for_claims_that_were_checked(tmp_path, monke
     run_demo(load_snapshot(path), console=console, replay=False, report_path=tmp_path / "r.html", open_browser=False)
     line = next(line for line in console.export_text().splitlines() if line.startswith("Receipts:"))
     assert line.rstrip() == "Receipts: claims not checked: the git bundle could not be read"
+
+
+@pytest.mark.parametrize(
+    ("name", "until"),
+    [("north-pole", "2026-12-17 16:37"), ("secret-santa", "2026-12-17 16:16")],
+)
+def test_the_final_frame_names_the_share_link_without_its_token(name, until, tmp_path):
+    """First-10 judge, cycle 6: the final frame spent 4 to 6 lines on the base64 token of a 7-day link that is dead
+    for most of the judging period. The frame keeps the host and the expiry; the recording keeps the whole URL."""
+    from elves.demo import short_share_link
+    from elves.report import SHARE_SECONDS
+
+    recorded = load_snapshot(snapshot_mod.find_bundled_snapshot(name))
+    console = Console(file=io.StringIO(), width=80, color_system=None, force_terminal=False, record=True)
+    run_demo(recorded, console=console, replay=False, report_path=tmp_path / "r.html", open_browser=False)
+    out = console.export_text()
+    expected = f"control.green.us-east-1.aws.prod.archil.com/api/shared/... (7-day share link, valid until about {until} UTC)"
+    assert expected in " ".join(out.split()) and "eyJ" not in out
+    raw = next(value for key, value in recorded.objects.items() if key.rsplit("/", 1)[-1] == "meta.json")
+    meta = json.loads(raw if isinstance(raw, str) else raw.decode("utf-8"))  # the recording keeps the whole link
+    assert meta["report_url"].startswith("https://control.green.us-east-1.aws.prod.archil.com/api/shared/eyJ")
+
+    class Meta:
+        created_at = "2026-12-10T16:22:26+00:00"
+        duration_seconds = 921.7
+        report_url = "https://control.example/api/shared/abc.def"
+
+    assert short_share_link(Meta, SHARE_SECONDS) == (
+        "control.example/api/shared/... (7-day share link, valid until about 2026-12-17 16:37 UTC)"
+    )
+    Meta.created_at = "not a time"
+    assert short_share_link(Meta, SHARE_SECONDS) == "control.example/api/shared/... (7-day share link)"
+    Meta.report_url = "https://3000-app.example/"  # not a share link: the frame shows it as recorded
+    assert short_share_link(Meta, SHARE_SECONDS) is None
