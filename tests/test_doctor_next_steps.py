@@ -55,6 +55,29 @@ def test_offline_table_says_not_probed_and_uses_words_not_enum_names():
     assert "blocked: billing risk" in _render(blocked)
 
 
+def test_isolation_is_marked_declared_until_a_live_probe_checks_it():
+    offline = _render(DoctorReport(offline=True, results=[_claude(logged_in=True, ok=True)]))
+    assert "declared: isolated" in offline, "--offline never ran the probe, so it must not look like a verdict"
+    probed = _render(DoctorReport(offline=False, results=[_claude(ok=True, live_probed=True, mcp_tool_calls=1)]))
+    assert "isolated" in probed and "declared" not in probed
+    unprepared = _claude(isolation="failed", detail="could not prepare invocation: OSError: boom")  # probe never started
+    assert "declared" not in _render(DoctorReport(offline=False, results=[unprepared]))
+    assert "declared: contained" in _render(DoctorReport(offline=True, results=[_claude(isolation="contained")]))
+
+
+def test_nothing_is_cut_off_in_an_80_column_terminal():
+    path = "C:/Users/someone/AppData/Roaming/npm/node_modules/@anthropic-ai/claude-code/cli.js"
+    report = DoctorReport(
+        offline=True,
+        results=[_claude(logged_in=True, ok=True), _codex(isolation="not_installed", detail=f"not found: {path}")],
+    )
+    console = Console(file=io.StringIO(), force_terminal=False, width=80)
+    console.print(format_doctor_table(report))
+    out = console.file.getvalue()
+    assert "…" not in out
+    assert path in "".join(line.split("│")[-2].strip() for line in out.splitlines() if line.count("│") >= 2)
+
+
 @pytest.mark.parametrize(
     ("result", "needle"),
     [

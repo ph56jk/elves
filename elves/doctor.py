@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from rich.table import Table
+from rich.table import Column, Table
 from rich.text import Text
 
 from .archil_client import (
@@ -565,6 +565,19 @@ _ISOLATION_WORDS = {
     "not_logged_in": "not logged in",
     "blocked_billing_risk": "blocked: billing risk",
 }
+_DECLARED_ISOLATION = frozenset({"isolated", "contained", "unsupported"})  # BrainAdapter.isolation (brains/base.py)
+
+
+def _isolation_cell(result: BrainDoctorResult) -> str:
+    """The isolation verdict in words. Without a live probe it is only what the adapter declares, and says so.
+
+    "declared: isolated" rather than "isolated (declared)": at 80 columns the cell is 9 characters wide, and every
+    word here fits in that, so nothing ends in an ellipsis.
+    """
+    word = _ISOLATION_WORDS.get(result.isolation, result.isolation)
+    if not result.live_probed and result.isolation in _DECLARED_ISOLATION:
+        return f"declared: {word}"
+    return word
 
 
 def _tools_cell(result: BrainDoctorResult) -> str:
@@ -665,7 +678,10 @@ def doctor_next_steps(report: DoctorReport) -> list[str]:
 
 
 def format_doctor_table(report: DoctorReport) -> Table:
-    table = Table("Brain", "Enabled", "Auth", "Env Clean", "Isolation", "Tools (MCP / Local)", "Detail")
+    table = Table(
+        "Brain", "Enabled", "Auth", "Env Clean", "Isolation", "Tools (MCP / Local)",
+        Column("Detail", overflow="fold"),  # a long path or command in the detail wraps instead of ending in "…"
+    )
     for result in report.results:
         if not result.enabled:
             auth = "-"
@@ -682,7 +698,7 @@ def format_doctor_table(report: DoctorReport) -> Table:
             _redacted_text("yes" if result.enabled else "no"),
             _redacted_text(auth),
             _redacted_text("yes" if result.env_clean else "no"),
-            _redacted_text(_ISOLATION_WORDS.get(result.isolation, result.isolation)),
+            _redacted_text(_isolation_cell(result)),
             _redacted_text(_tools_cell(result)),
             _redacted_text(result.detail),
         )
