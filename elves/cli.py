@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import codecs
+import errno
 import json
 import math
 import os
@@ -269,14 +270,23 @@ def demo(
         _fail_friendly(exc, "Could not play the demo")
 
 
-def _stdout_gone() -> bool:
-    """True when stdout can no longer be written (a closed pipe); later writes then go to the null device."""
-    try:
-        sys.stdout.flush()
-        return False
-    except (OSError, ValueError):
-        pass
-    try:  # keep the interpreter's final flush from printing "Exception ignored ... BrokenPipeError"
+def _closed_pipe(error: BaseException) -> bool:
+    """``error``, raised by a write to stdout, says that the reader of its pipe left: EPIPE (BrokenPipeError), or on
+    Windows EINVAL (BrokenPipeError for a write still pending as the reader leaves)."""
+    return isinstance(error, OSError) and error.errno in (errno.EPIPE, errno.EINVAL)
+
+
+def _stdout_gone(error: BaseException | None = None) -> bool:
+    """True when stdout can no longer be written: ``error``, what a write to it raised, is a closed pipe's (an
+    unbuffered stdout drops what it could not write, so a flush then succeeds), or a flush fails. Later writes then go
+    to the null device."""
+    if error is None or not _closed_pipe(error):
+        try:
+            sys.stdout.flush()
+            return False
+        except (OSError, ValueError):
+            pass
+    try:  # keep the interpreter's final flush from printing "Exception ignored ... BrokenPipeError" (and exit 120)
         devnull = os.open(os.devnull, os.O_WRONLY)
         os.dup2(devnull, sys.stdout.fileno())
     except (OSError, ValueError):
@@ -285,13 +295,16 @@ def _stdout_gone() -> bool:
 
 
 def _print_after_the_run(print_it: Callable[[], None]) -> tuple[bool, Exception | None]:
-    """Call ``print_it``, which writes to stdout once a run has finished: ``(stdout gone, other error)``.
+    """Call ``print_it``, which writes to stdout once a run has finished: ``(the reader left, error to warn about)``.
 
     A reader that left (a pager quit, a ``head -n`` that ended inside the summary) is no failed run. On Linux and
     macOS Rich answers the closed pipe itself: it mutes ``console``, points stdout at the null device and raises
-    SystemExit(1). On Windows the write raises OSError EINVAL, which Rich lets through. Either way ``console`` ends
-    muted and stdout is gone. Any other error is returned for a warning. Rich keeps what it could not write and writes
-    it again on its next print, so after such an error nothing more may go to ``console``."""
+    SystemExit(1). On Windows the write raises OSError EINVAL (or BrokenPipeError, for a write still pending as the
+    reader leaves; Rich answers that one), which Rich lets through. Either way ``console`` ends muted and stdout is
+    gone. A stdout that fails otherwise (a full disk under ``> run.log``, an I/O error) is muted and sent to the null
+    device too, but its reader is still there: its error is returned for a warning, as is any other error. Rich keeps
+    what it could not write and writes it again on its next print, so after such an error nothing more may go to
+    ``console``."""
     was_quiet = console.quiet
     try:
         print_it()
@@ -300,8 +313,10 @@ def _print_after_the_run(print_it: Callable[[], None]) -> tuple[bool, Exception 
             raise
         return True, None
     except Exception as exc:
-        if (console.quiet and not was_quiet) or _stdout_gone():
-            console.quiet = True  # nobody reads stdout any more: drop the rest of it
+        if (console.quiet and not was_quiet) or _stdout_gone(exc):
+            console.quiet = True  # stdout cannot be written any more: drop the rest of it
+            if isinstance(exc, OSError) and not _closed_pipe(exc):
+                return False, exc  # a full disk, say: tell the reader on stderr why the output stops
             return True, None
         return False, exc
     return False, None
