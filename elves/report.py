@@ -535,10 +535,14 @@ def contained_notice_notes(data: ReportData) -> list[str]:
             "MCP-only)."
         )
     else:
-        description = (
-            "Contained brains (such as codex) run without shell in a read-only sandbox and empty "
-            "working directory (apply_patch remains visible to the model but blocked locally), "
-            "unlike claude (isolated, MCP-only)."
+        adapter_notes: list[str] = []
+        for kind in kinds:
+            adapter = ADAPTERS.get(str(kind).strip().lower())
+            if adapter is not None and adapter.isolation == "contained" and adapter.containment_note:
+                adapter_notes.append(adapter.containment_note)
+        description = " ".join(dict.fromkeys(adapter_notes)) or (
+            "Contained mode is adapter-specific: the brain CLI may still use local tools inside "
+            "its containment boundary."
         )
     if isolated_now:
         names = ", ".join(isolated_now)

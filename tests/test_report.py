@@ -349,13 +349,17 @@ def test_contained_notice_says_a_recorded_codex_run_predates_codex_isolation():
     assert "such as codex" not in notice and "remains visible" not in notice
 
 
-def test_contained_notice_of_a_brain_still_contained_today_keeps_its_wording():
+def test_contained_notice_of_a_brain_still_contained_today_describes_that_adapter():
     report = multimodel_report()
     report.meta = report.meta.model_copy(update={"contained_brains": ["devin"]})
     report.summary["contained_brains"] = ["devin"]
     notice = _contained_notice(render_report_html(report))
     assert "<b>Contained mode: devin.</b>" in notice
-    assert "Contained brains (such as codex) run without shell in a read-only sandbox and empty working directory" in notice
+    assert (
+        "Devin uses a per-invocation project directory; --sandbox covers exec-tool processes only, "
+        "so file and agent tools are not disabled."
+    ) in notice
+    assert "such as codex" not in notice and "apply_patch" not in notice
     assert "predates" not in notice
 
 

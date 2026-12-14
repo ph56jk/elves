@@ -344,6 +344,7 @@ class BrainAdapter(ABC):
     binary_name: str
     isolation: Literal["isolated", "contained", "unsupported"]
     requires_allow_contained: bool
+    containment_note: str | None = None  # one user-facing sentence about this adapter's containment boundary
     supports_json_schema: bool = False
     enabled: bool = True
     disabled_reason: str | None = None

@@ -30,6 +30,10 @@ class DevinAdapter(BrainAdapter):
     binary_name = "devin"
     isolation = "contained"
     requires_allow_contained = True
+    containment_note = (
+        "Devin uses a per-invocation project directory; --sandbox covers exec-tool processes only, "
+        "so file and agent tools are not disabled."
+    )
     supports_json_schema = False
     enabled = False
     disabled_reason = "not enabled: contained only with commercial Max plan billing risk"
