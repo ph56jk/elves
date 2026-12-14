@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -100,6 +101,10 @@ def _npm_claude_exe(root: Path) -> tuple[Path, Path]:
 
 @pytest.fixture
 def windows(monkeypatch):
+    """spawn_argv's Windows branch. Only Windows can run it: it reads npm shims with Windows path semantics
+    (backslashes, drive letters), and with os.name == "nt" pathlib picks WindowsPath, which POSIX cannot instantiate."""
+    if sys.platform != "win32":
+        pytest.skip("needs Windows path semantics (npm .cmd shims); runs on Windows")
     monkeypatch.setattr(base.os, "name", "nt")
 
 
