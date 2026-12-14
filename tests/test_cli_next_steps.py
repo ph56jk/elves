@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-from types import SimpleNamespace
 import re
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
@@ -15,6 +16,7 @@ from elves.cli import app
 KEY = "key-test-123456789"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 NUMBERED_STEP = re.compile(r"^\s*[123]\.\s", re.MULTILINE)
+DEMO_STEP = re.compile(r"^\s*0\. No Archil key yet\? elves demo$", re.MULTILINE)
 
 
 @pytest.fixture(autouse=True)
@@ -61,7 +63,7 @@ def test_bare_elves_prints_three_setup_steps_before_the_command_help(runner):
     plain = _plain(result.output)
     assert result.exit_code == 0
     assert "What to do next:" in plain
-    assert re.search(r"^\s*0\. No Archil key yet\? elves demo$", plain, re.MULTILINE)
+    assert not DEMO_STEP.search(plain)  # appears only when a demo recording is really bundled
     assert plain.index("What to do next:") < plain.index("Usage:")
     assert len(_three_steps(plain)) == 3
     assert "ARCHIL_API_KEY" in plain
@@ -69,6 +71,32 @@ def test_bare_elves_prints_three_setup_steps_before_the_command_help(runner):
     assert "elves init" in plain
     assert "elves run --mock" in plain
     assert "init" in plain  # the normal command help is still present
+
+
+def _pretend_bundled_snapshots(monkeypatch, snapshots: list[object]) -> None:
+    module = ModuleType("elves.snapshot")
+    module.bundled_snapshots = lambda: snapshots
+    monkeypatch.setitem(sys.modules, "elves.snapshot", module)
+
+
+def test_bare_elves_adds_step_zero_when_a_demo_recording_is_bundled(runner, monkeypatch):
+    _pretend_bundled_snapshots(monkeypatch, [object()])
+
+    result = runner.invoke(app, [])
+
+    plain = _plain(result.output)
+    assert result.exit_code == 0
+    assert DEMO_STEP.search(plain)
+    assert len(_three_steps(plain)) == 3
+
+
+def test_bare_elves_omits_step_zero_when_no_demo_recording_is_bundled(runner, monkeypatch):
+    _pretend_bundled_snapshots(monkeypatch, [])
+
+    result = runner.invoke(app, [])
+
+    assert result.exit_code == 0
+    assert not DEMO_STEP.search(_plain(result.output))
 
 
 def test_init_with_existing_disk_prints_three_next_steps(runner, tmp_path, monkeypatch):

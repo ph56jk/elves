@@ -41,6 +41,19 @@ _AFTER_INIT_NEXT_STEPS = (
 )
 
 
+def _bundled_demo_available() -> bool:
+    """True when this installation carries at least one zero-key demo recording."""
+    from importlib import import_module
+
+    try:
+        snapshot = import_module("elves.snapshot")
+    except ModuleNotFoundError as exc:
+        if exc.name == "elves.snapshot":
+            return False
+        raise
+    return bool(snapshot.bundled_snapshots())
+
+
 def _print_next_steps(
     steps: tuple[str, str, str], *, leading_blank: bool = False, show_demo_step: bool = False
 ) -> None:
@@ -66,7 +79,7 @@ def main(
 ) -> None:
     """Santa's workshop for coding agents."""
     if ctx.invoked_subcommand is None:
-        _print_next_steps(_SETUP_NEXT_STEPS, show_demo_step=True)
+        _print_next_steps(_SETUP_NEXT_STEPS, show_demo_step=_bundled_demo_available())
         typer.echo(ctx.get_help())
 
 
