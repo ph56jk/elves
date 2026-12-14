@@ -30,14 +30,18 @@ _TEST_CMD_RE = re.compile(
 
 # SHA candidates: require explicit git/claim context, ignore pure digits and <8-char pure alpha words.
 _SHA_PATTERNS = (
+    re.compile(r"\bpushed\s+[a-z0-9_-]+@`?([0-9a-f]{7,40})`?\b"),
     re.compile(r"\b(?:at|commit|pushed|merged|confirmed)\s+`?([0-9a-f]{7,40})`?\b"),
     re.compile(r"\bREADY\s+[a-z0-9_-]+\s+`?([0-9a-f]{7,40})`?\b"),
     re.compile(r"\(\s*`?([0-9a-f]{7,40})`?\s*\)"),
 )
-_ANY_SHA_RE = re.compile(r"\b([0-9a-f]{7,40})\b")
 _LEADING_SHA_RE = re.compile(r"^([0-9a-f]{7,40})\b")
 _GRAPH_SHA_RE = re.compile(r"^[\s*|/\\-]+\s*([0-9a-f]{7,40})\b")
-_BRANCH_RE = re.compile(r"(?:origin/|@)?(elf-\d+/[a-z0-9][a-z0-9._-]*)\b")
+_BRANCH_RE = re.compile(r"(?:origin/|@)?(elf-\d+[/-][a-z0-9][a-z0-9._/-]*)")
+_BARE_BRANCH_RE = re.compile(
+    r"\b(?:branch|pushed|merged(?:\s+to)?|done\s+on|ready\s+on)\s+(?:origin/)?(elf-\d+)\b(?![/-])",
+    re.IGNORECASE,
+)
 _BRANCH_CONTEXT_RE = re.compile(
     r"\b(?:pushed|merge[sd]?|branch|ready|done|on|at|to|from)\b", re.IGNORECASE
 )
@@ -104,12 +108,36 @@ def _is_plausible_sha(token: str) -> bool:
     return True
 
 
+def _match_known_sha(
+    sha: str, known_shas: set[str]
+) -> tuple[str | None, Literal["exact", "prefix", "ambiguous", "extension", "missing"]]:
+    """Match a claim against recorded SHAs without treating a short SHA as its unknown extension."""
+    if sha in known_shas:
+        return sha, "exact"
+    matches = sorted(full for full in known_shas if len(sha) < len(full) and full.startswith(sha))
+    if len(matches) == 1:
+        return matches[0], "prefix"
+    if matches:
+        return None, "ambiguous"
+    if any(len(full) < len(sha) and sha.startswith(full) for full in known_shas):
+        return None, "extension"
+    return None, "missing"
+
+
+_COUNT_EXACT_DIGITS = 4000
+_COUNT_SATURATION = 10**_COUNT_EXACT_DIGITS
+
+
 def _parse_int_or_zero(raw: str | None) -> int | None:
+    """Parse a count exactly when reasonable; saturate absurdly large hostile numbers."""
     if raw is None:
         return None
     if raw.lower() == "zero":
         return 0
-    return int(raw)
+    digits = raw.lstrip("0") or "0"
+    if len(digits) > _COUNT_EXACT_DIGITS:
+        return _COUNT_SATURATION
+    return int(digits)
 
 
 def _norm_branch(name: str) -> str:
@@ -118,6 +146,16 @@ def _norm_branch(name: str) -> str:
         if branch.startswith(prefix):
             branch = branch[len(prefix) :]
     return branch.strip()
+
+
+def _string_items(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, (list, tuple, set)):
+        return [str(item) for item in value if str(item)]
+    if value is None or isinstance(value, dict):
+        return []
+    return [str(value)]
 
 
 @dataclass(frozen=True)
@@ -274,12 +312,12 @@ def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
     )
 
 
-def _extract_test_claims(message: str) -> list[tuple[str, int | None, int | None]]:
-    """Return list of ``(raw_phrase, passed_count_or_None, failed_count_or_None)`` non-overlapping matches."""
+def _extract_test_claims(message: str) -> list[tuple[str, int | None, int | None, bool]]:
+    """Return ``(raw phrase, passed, failed, impossible arithmetic)`` non-overlapping matches."""
     if re.search(r"\bnot\s+run\b", message, re.IGNORECASE) and not any(p.search(message) for p in _TEST_PATTERNS):
         return []
     occupied: list[tuple[int, int]] = []
-    out: list[tuple[str, int | None, int | None]] = []
+    out: list[tuple[str, int | None, int | None, bool]] = []
 
     def overlaps(start: int, end: int) -> bool:
         return any(not (end <= a or start >= b) for a, b in occupied)
@@ -296,12 +334,17 @@ def _extract_test_claims(message: str) -> list[tuple[str, int | None, int | None
             passed = _parse_int_or_zero(groups.get("passed"))
             failed = _parse_int_or_zero(groups.get("failed"))
             total = _parse_int_or_zero(groups.get("total"))
+            impossible = (
+                total is not None
+                and passed is not None
+                and (passed > total or (failed is not None and passed + failed > total))
+            )
             if failed is None and total is not None and passed is not None:
                 failed = max(0, total - passed)
             if failed is None:
                 failed = 0
             occupied.append((s, e))
-            out.append((match.group(0), passed, failed))
+            out.append((match.group(0), passed, failed, impossible))
 
     if not out:
         for match in _TEST_BOOL_RE.finditer(message):
@@ -309,7 +352,7 @@ def _extract_test_claims(message: str) -> list[tuple[str, int | None, int | None
             after = message[e : e + 24]
             if _NEGATIVE_AFTER_RE.match(after):
                 continue
-            out.append((match.group(0), None, 0))
+            out.append((match.group(0), None, 0, False))
     return out
 
 
@@ -330,20 +373,12 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                     lead = _LEADING_SHA_RE.match(entry.strip())
                     if lead:
                         known_shas.add(lead.group(1).lower())
-                    for match in _ANY_SHA_RE.finditer(entry):
-                        sha = match.group(1).lower()
-                        if _is_plausible_sha(sha):
-                            known_shas.add(sha)
 
     merge_graph = str(summary.get("merge_graph") or "")
     for line in merge_graph.splitlines():
         graph_sha = _GRAPH_SHA_RE.match(line)
         if graph_sha:
             known_shas.add(graph_sha.group(1).lower())
-        for match in _ANY_SHA_RE.finditer(line):
-            sha = match.group(1).lower()
-            if _is_plausible_sha(sha):
-                known_shas.add(sha)
 
     raw_ownership = summary.get("ownership_checks") or []
     ownership_rows = [row for row in raw_ownership if isinstance(row, dict)] if isinstance(raw_ownership, list) else []
@@ -424,13 +459,19 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                     continue
                 if _NEGATIVE_AFTER_RE.match(text[m.end() : m.end() + 25]):
                     continue
-                matched = next((full for full in known_shas if full.startswith(sha) or sha.startswith(full)), None)
-                if matched is None and not _is_plausible_sha(sha):
+                matched, sha_match = _match_known_sha(sha, known_shas)
+                if matched is None and sha_match == "missing" and not _is_plausible_sha(sha):
                     continue
                 seen_shas.add(sha)
                 if matched:
                     verdict: Verdict = "verified"
                     evidence = f"commit {matched[:7]} present in bundle/history"
+                elif sha_match == "ambiguous":
+                    verdict = "unverifiable"
+                    evidence = f"commit {sha} is an ambiguous prefix in recorded commits"
+                elif sha_match == "extension" and not facts.available:
+                    verdict = "unverifiable"
+                    evidence = f"commit {sha} extends a recorded short SHA, but no full bundle history is available"
                 elif commit_truth_available:
                     verdict = "contradicted"
                     evidence = f"commit {sha} not found in git bundle or recorded commits"
@@ -452,11 +493,14 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
         # 2. Branch claims
         if _BRANCH_CONTEXT_RE.search(text):
             seen_branches: set[str] = set()
-            for m in _BRANCH_RE.finditer(text):
-                branch = m.group(1).lower()
+            branch_matches = [
+                (m.start(), m.end(), m.group(1)) for m in _BRANCH_RE.finditer(text)
+            ] + [(m.start(), m.end(), m.group(1)) for m in _BARE_BRANCH_RE.finditer(text)]
+            for _start, end, raw_branch in sorted(branch_matches):
+                branch = raw_branch.lower().rstrip(".")  # dots cannot end a ref; they are usually sentence punctuation
                 if branch in seen_branches:
                     continue
-                if _NEGATIVE_AFTER_RE.match(text[m.end() : m.end() + 25]):
+                if _NEGATIVE_AFTER_RE.match(text[end : end + 25]):
                     continue
                 seen_branches.add(branch)
                 if branch in known_branches:
@@ -481,8 +525,11 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                 )
 
         # 3. Test claims
-        for phrase, c_pass, c_fail in _extract_test_claims(text):
-            if c_fail is not None and c_fail > 0:
+        for phrase, c_pass, c_fail, impossible_counts in _extract_test_claims(text):
+            if impossible_counts:
+                verdict = "contradicted"
+                evidence = "claimed pass/fail counts are impossible for the stated total"
+            elif c_fail is not None and c_fail > 0:
                 if final_tests_passed is False or agent_any_bash_fail.get(agent, 0) > 0:
                     verdict = "verified"
                     evidence = "recorded failing test execution matches failure claim"
@@ -577,8 +624,10 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
         # 5. QA round claims
         if agent == "qa-elf":
             for m in _QA_CLAIM_RE.finditer(text):
-                rnum = int(m.group(1))
-                claimed_checks = int(m.group(2))
+                rnum = _parse_int_or_zero(m.group(1))
+                claimed_checks = _parse_int_or_zero(m.group(2))
+                if rnum is None or claimed_checks is None:
+                    continue
                 rec = qa_by_round.get(rnum)
                 if rec is None:
                     verdict = "contradicted" if raw_qa_rounds is not None else "unverifiable"
@@ -666,8 +715,12 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                 evidence = "no qa_rounds metadata stored"
         else:
             agent_rows = ownership_by_agent.get(agent, [])
-            violations = [str(v) for r in agent_rows for v in (r.get("violations") or [])]
-            has_branch = any(b.startswith(f"{agent.lower()}/") for b in known_branches)
+            violations = [v for r in agent_rows for v in _string_items(r.get("violations"))]
+            agent_branch = agent.lower()
+            has_branch = any(
+                b == agent_branch or b.startswith(f"{agent_branch}/") or b.startswith(f"{agent_branch}-")
+                for b in known_branches
+            )
             has_commits = bool(commits_by_agent.get(agent))
             if any(not r.get("clean", True) for r in agent_rows) or violations:
                 verdict = "contradicted"
