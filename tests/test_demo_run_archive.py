@@ -60,3 +60,22 @@ def test_provenance_note_lists_every_archived_report_with_its_hash():
         assert f"[{name}]({name})" in readme and job in readme and sha in readme
     for target in re.findall(r"\]\(([^)\s#]+)\)", readme):
         assert (DEMO_RUN / target).exists(), f"docs/demo-run/README.md links to missing {target}"
+
+
+def test_run_5_baseline_report_is_archived_unchanged_and_backs_the_readme_row():
+    """Numbers judge, cycle 6: the 2.07x and 2.2x ratios divide by Run #5, which only a README row recorded. Its
+    Markdown report, committed in 5c5c066 and later replaced by Run #8's, is restored byte for byte."""
+    name = "run5-north-pole-report.md"
+    data = (DEMO_RUN / name).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == "d81435bb97d70894adebd94f9355d3256af4b4543071cd9fba7b8c95ab548063"
+    report = data.decode("utf-8")
+    job = "20261210-1340Z-north-pole-workshop-dashboard"
+    assert f"Job {job} · mode claude" in report and "| Time | 1913s |" in report
+    assert "| Tests | PASS (56 passed · 0 failed · 0 skipped) |" in report and "| Elves | 6 |" in report
+    row = next(line for line in (ROOT / "README.md").read_text(encoding="utf-8").splitlines() if line.startswith("| Phase 5 #5 |"))
+    assert job in row and "`1912.9s / 47.9s / 1754.7s`" in row and f"(docs/demo-run/{name})" in row
+    readme = (DEMO_RUN / "README.md").read_text(encoding="utf-8")
+    assert f"[{name}]({name})" in readme and "`5c5c066`" in readme
+    assert "Runs `#6` and `#7`, the baselines of 3.04× and 1.21×, have no archived report" in readme
+    site = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+    assert "comes directly from persisted Archil runs" not in site and "Run #5 as its Markdown report" in site
