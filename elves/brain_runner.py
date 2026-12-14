@@ -12,6 +12,7 @@ import re
 import subprocess
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, is_dataclass
 from pathlib import Path
@@ -162,6 +163,8 @@ class BrainRunResult:
     stalled: bool = False
     rate_limited: bool = False
     rate_limit_reason: str | None = None
+    # Redacted stdout, newest lines kept when the brain is chatty: review verdicts are parsed out of it.
+    output: str = ""
 
     @property
     def ok(self) -> bool:
@@ -174,6 +177,8 @@ class BrainRunResult:
 # 600 s (``bridge.MAX_BASH_TIMEOUT_SECONDS``). While a call is in flight the brain is waiting on its sandbox,
 # not stalled, so the stall window grows by this much; the brain's overall timeout still applies.
 TOOL_CALL_GRACE_SECONDS = 600
+# ``BrainRunResult.output`` budget in bytes (kept from the end, where result frames and verdicts are).
+OUTPUT_CAPTURE_BYTES = 2 * 1024 * 1024
 _TOOL_ITEM_TYPES = frozenset(
     {"mcp_tool_call", "command_execution", "file_change", "function_call", "custom_tool_call", "local_shell_call"}
 )
@@ -388,6 +393,8 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
         errors="replace",
         bufsize=1,
     )
+    output_lines: deque[str] = deque()
+    output_bytes = 0
     try:
         threading.Thread(target=pump, daemon=True).start()
         deadline = start + spec.timeout_seconds
@@ -426,6 +433,10 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
                 break
             clean = redact_secrets(line.rstrip("\n"))
             result.tail = (result.tail + [clean])[-8:]
+            output_lines.append(clean)
+            output_bytes += len(clean) + 1
+            while output_bytes > OUTPUT_CAPTURE_BYTES and len(output_lines) > 1:
+                output_bytes -= len(output_lines.popleft()) + 1
             raw_event = _json_object(clean)
             started, finished = _tool_flight(raw_event)
             in_flight = max(0, in_flight + started - finished)
@@ -455,6 +466,7 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
     finally:  # also on an exception or Ctrl+C (Santa's repair brain runs in the main thread)
         if proc.poll() is None:
             _stop(proc)
+    result.output = "\n".join(output_lines)
     result.exit_code = proc.returncode
     result.duration_seconds = round(time.monotonic() - start, 2)
     if result.exit_code not in (0, None) and not result.error:
