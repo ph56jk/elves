@@ -38,7 +38,7 @@ These facts shape the script. Ignoring them would put a false claim in the video
 9. **Merging is plain git.** The merge itself is done by the deterministic orchestrator, which runs `git merge --no-ff` in Santa's sandbox. Santa's Claude brain is used only for repair rounds. The script's wording reflects this.
 10. **Do not quote a total run time.** The report's Time card is measured before the report is published and the sandboxes are cleaned up, so it reads a few seconds lower than the CLI's `done in Ns`. Quote per-phase numbers instead.
 
-Numbers marked ⟦like this⟧ come from the verified run in the [README](../README.md#verified-live-run). That run (2026-12-10, 08:44 UTC) is older than several features: dependency waves, fork spawn, the live dashboard and the QA elf were all added later that day. Its timings will not match a run of the current code. Replace every ⟦number⟧ with the numbers from the run you actually record. The verified run's numbers are:
+Numbers marked ⟦like this⟧ come from the verified run in the [README](../README.md#verified-live-runs). That run (2026-12-10, 08:44 UTC) is older than several features: dependency waves, fork spawn, the live dashboard and the QA elf were all added later that day. Its timings will not match a run of the current code. Replace every ⟦number⟧ with the numbers from the run you actually record. The verified run's numbers are:
 - 4 sandboxes (Santa + 3 elves)
 - planning 287 s
 - parallel work 63 s
@@ -216,4 +216,4 @@ Before publishing:
 | Report sections and 7-day share link | `elves/report.py` (`render_report_html`, `SHARE_SECONDS`) |
 | No built-in tools, nine MCP tools, commands run in the sandbox | `elves/brain_runner.py`, `elves/santa.py`, `elves/bridge.py`, [SECURITY.md](SECURITY.md) |
 | Claude subscription login only | `elves/orchestrator.py`, `elves/brain_runner.py` (`claude_login_method`) |
-| Verified-run numbers | [README](../README.md#verified-live-run) |
+| Verified-run numbers | [README](../README.md#verified-live-runs) |

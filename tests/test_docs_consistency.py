@@ -263,3 +263,110 @@ def test_deliberate_non_goals_cite_existing_code_and_tests():
                 assert (
                     f"def {symbol}" in content or f"class {symbol}" in content or f"{symbol} =" in content
                 ), f"Cited symbol {symbol!r} not found in {rel_path}"
+
+
+_PLACEHOLDER_URLS = frozenset({"VIDEO_URL_HERE", "X_POST_URL_HERE"})
+
+
+def _github_heading_slug(raw_heading: str) -> str:
+    text = re.sub(r"<[^>]+>", "", raw_heading).strip().lower()
+    text = re.sub(r"[^\w\s-]", "", text)
+    return re.sub(r"\s", "-", text)
+
+
+def _markdown_anchors(text: str) -> set[str]:
+    anchors: set[str] = set()
+    seen: dict[str, int] = {}
+    cleaned = re.sub(r"^```.*?^```", "", text, flags=re.M | re.S)
+    for line in cleaned.splitlines():
+        heading_match = re.match(r"^#{1,6}\s+(.*)$", line)
+        if heading_match:
+            base = _github_heading_slug(heading_match.group(1))
+            count = seen.get(base, 0)
+            seen[base] = count + 1
+            anchors.add(base if count == 0 else f"{base}-{count}")
+        for anchor_match in re.finditer(r"""<a\s+[^>]*\bid=["']([^"']+)["']""", line):
+            anchors.add(anchor_match.group(1))
+    return anchors
+
+
+def test_all_internal_doc_and_landing_links_and_anchors_resolve():
+    from html.parser import HTMLParser
+
+    md_files = sorted(
+        {
+            ROOT / "README.md",
+            ROOT / "SUBMISSION.md",
+            *DOCS.glob("*.md"),
+            *(DOCS / "video").glob("*.md"),
+        }
+    )
+    anchor_cache: dict[Path, set[str]] = {}
+    html_id_cache: dict[Path, set[str]] = {}
+
+    def md_anchors(path: Path) -> set[str]:
+        if path not in anchor_cache:
+            anchor_cache[path] = _markdown_anchors(path.read_text(encoding="utf-8"))
+        return anchor_cache[path]
+
+    def html_ids(path: Path) -> set[str]:
+        if path not in html_id_cache:
+            raw = path.read_text(encoding="utf-8")
+            html_id_cache[path] = set(re.findall(r"""\bid=["']([^"']+)["']""", raw))
+        return html_id_cache[path]
+
+    def check_target(source_file: Path, raw_target: str) -> None:
+        target = raw_target.strip()
+        if not target or target in _PLACEHOLDER_URLS:
+            return
+        if target.startswith(("http://", "https://", "mailto:", "data:", "javascript:")):
+            return
+        if target.startswith("#"):
+            fragment = target[1:]
+            if not fragment:
+                return
+            valid = html_ids(source_file) if source_file.suffix == ".html" else md_anchors(source_file)
+            assert fragment in valid, f"{source_file.relative_to(ROOT)}: broken local anchor #{fragment}"
+            return
+        path_part, _, fragment = target.partition("#")
+        dest = (source_file.parent / path_part).resolve()
+        assert dest.exists(), f"{source_file.relative_to(ROOT)}: missing target {target!r}"
+        if fragment and dest.is_file():
+            if dest.suffix == ".md":
+                assert fragment in md_anchors(dest), (
+                    f"{source_file.relative_to(ROOT)}: missing anchor #{fragment} in {dest.relative_to(ROOT)}"
+                )
+            elif dest.suffix == ".html":
+                assert fragment in html_ids(dest), (
+                    f"{source_file.relative_to(ROOT)}: missing HTML id #{fragment} in {dest.relative_to(ROOT)}"
+                )
+
+    class _AttrExtractor(HTMLParser):
+        def __init__(self, source_file: Path) -> None:
+            super().__init__()
+            self.source_file = source_file
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            del tag
+            for name, val in attrs:
+                if not val:
+                    continue
+                if name in ("href", "src"):
+                    check_target(self.source_file, val)
+                elif name == "srcset":
+                    for item in val.split(","):
+                        part = item.strip().split()
+                        if part:
+                            check_target(self.source_file, part[0])
+
+    for md_path in md_files:
+        raw_md = md_path.read_text(encoding="utf-8")
+        stripped = _without_code(raw_md)
+        for target in re.findall(r"\]\(([^)\s]+)\)", stripped):
+            check_target(md_path, target)
+        for ref_target in re.findall(r"^\s*\[[^\]]+\]:\s*(\S+)", stripped, flags=re.M):
+            check_target(md_path, ref_target)
+        _AttrExtractor(md_path).feed(stripped)
+
+    index_html = DOCS / "index.html"
+    _AttrExtractor(index_html).feed(index_html.read_text(encoding="utf-8"))
