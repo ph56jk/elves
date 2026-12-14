@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from fakes import FakeArchil, MemDisk, ScriptedClient
 from fakes_review import (
     EMPTY_WISH_FINDING,
+    REVIEW_MARK,
     CodexSession,
     NoBrainCLIs,
     ReviewHarness,
@@ -204,3 +205,23 @@ def test_ctrl_c_during_the_revision_cancels_cleanly_and_keeps_the_finished_revie
     assert h.world.job_repo(h.job_id).refs["elf-2/api"] == origin_head  # the revision pushed nothing
     assert summary["merged_branches"] == []
     assert '<span class="pill failed">request_changes</span>' in h.report_html()
+
+
+# ------------------------------------------------------------------------------------------------ revision faults
+
+
+def test_a_revision_that_pushes_nothing_is_not_reported_as_revised(monkeypatch):
+    """The revision brain exits 0 without pushing: the branch Santa merges is the reviewed one, not a revised one."""
+    h = run_review(monkeypatch, ReviewScenario(reviews={"elf-2": "request_changes"}, revisions={"elf-2": "noop"}))
+    summary = h.assert_clean_exit("done")
+
+    entry = h.reviews()["elf-2"]
+    assert entry["verdict"] == "request_changes" and entry["revised"] is False
+    assert entry["revision_reason"] == "the revision pushed no new commit to origin/elf-2/api"
+    (proc,) = h.revision_procs()
+    assert proc.returncode == 0  # the revision brain itself reported success
+    origin_head = next(e["origin_head"] for e in h.scen.review_log if e["author"] == "elf-2")
+    assert h.world.job_repo(h.job_id).refs["elf-2/api"] == origin_head
+    assert [c.split(" ", 1)[1] for c in summary["commits_by_agent"]["elf-2"]] == ["feat: http api server"]
+    assert REVIEW_MARK not in h.main_tree()["server.js"]
+    assert "elf-2/api" in summary["merged_branches"]

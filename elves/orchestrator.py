@@ -1594,6 +1594,15 @@ def _run_wave_reviews(
         entry.update(revised=False, revision_cancelled=True, duration_s=round(time.monotonic() - started, 1))
         result.reviews.append(entry)
 
+    def origin_head(branch: str) -> str:
+        """Santa's ``origin/<branch>`` commit ("" if unknown): what the merge will take."""
+        ref = shlex.quote(f"refs/remotes/origin/{branch}")
+        try:
+            res = exec_with_retry(run.santa, f"git rev-parse --verify --quiet {ref}", cwd=WORK, timeout_seconds=60)
+        except Exception:
+            return ""
+        return res.stdout.strip() if res.exit_code == 0 else ""
+
     for slot, branch, task_id in wave_completed:
         if run.cancel.is_set():
             raise KeyboardInterrupt()
@@ -1724,6 +1733,7 @@ def _run_wave_reviews(
             f"@{slot} review ({reviewer_brain}) requested changes on {branch}: {redact_secrets(top_notes)[:220]}",
         )
         try:
+            head_before = origin_head(branch)
             if revision_runner is not None:
                 rev_res = revision_runner(
                     slot=slot,
@@ -1778,12 +1788,15 @@ def _run_wave_reviews(
                 if rev_brain.cancelled or run.cancel.is_set():
                     raise KeyboardInterrupt()
                 rev_ok = rev_brain.ok
-            entry["revised"] = bool(rev_ok)
             if rev_ok:
                 try:
                     _sh(run.santa, f"git fetch -q origin {shlex.quote(branch)}", cwd=WORK, timeout=60, what="review fetch")
                 except Exception:
                     pass
+                head_after = origin_head(branch)
+                entry["revised"] = bool(head_after) and head_after != head_before
+                if not entry["revised"]:
+                    entry["revision_reason"] = f"the revision pushed no new commit to origin/{branch}"
         except KeyboardInterrupt:
             keep_cancelled_revision(entry, started)
             raise
