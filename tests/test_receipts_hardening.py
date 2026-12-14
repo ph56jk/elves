@@ -472,3 +472,30 @@ def test_more_ways_of_saying_a_file_was_not_delivered(message, expected):
 )
 def test_a_negation_in_a_parenthesis_covers_only_the_rest_of_it(message, expected):
     assert _kind(_receipts(message, agent="elf-2", facts=FILE_FACTS), "file") == expected
+
+
+# ----------------------------------------------------------------------------- Santa's stated total
+
+SKIPPED_2 = {"tests_passed": True, "test_counts": {"passed": 18, "failed": 0, "skipped": 2, "total": 20}}
+
+
+@pytest.mark.parametrize(
+    ("message", "summary", "verdict"),
+    [
+        ("10 pass, 2 fail", FAILED_2, "verified"),
+        ("12 tests, 10 passed, 2 failed", FAILED_2, "verified"),
+        ("40 tests, 10 passed, 2 failed", FAILED_2, "consistent"),
+        ("15 tests, 10 passed, 2 failed", FAILED_2, "consistent"),
+        ("20 tests, 20 passed, 0 failed", PASSED_20, "verified"),
+        ("25 tests, 20 passed, 0 failed", PASSED_20, "consistent"),
+        ("tests passed 20/20", PASSED_20, "verified"),
+        ("tests passed 20/25", PASSED_20, "unverifiable"),  # 5 of 25 failed: a run before the final, passing one
+        ("20 tests, 18 passed, 0 failed", SKIPPED_2, "verified"),
+        ("18 tests, 18 passed, 0 failed", SKIPPED_2, "verified"),
+        ("19 tests, 18 passed, 0 failed", SKIPPED_2, "consistent"),
+    ],
+)
+def test_santa_is_verified_only_when_a_stated_total_matches_the_recorded_run_too(message, summary, verdict):
+    # 03b444d compared the failed and passed counts only: "40 tests, 10 passed, 2 failed" against a recorded run of 12
+    # tests was "verified". A total that is not the recorded one may describe an earlier run of the heal loop.
+    assert [v for _, v in _kind(_receipts(message, agent="santa", summary=summary), "tests")] == [verdict]

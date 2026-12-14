@@ -575,10 +575,15 @@ def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
 
 def _extract_test_claims(message: str) -> list[tuple[str, int | None, int | None, bool]]:
     """Return ``(raw phrase, passed, failed, impossible arithmetic)`` non-overlapping matches."""
+    return [(raw, passed, failed, impossible) for raw, passed, failed, impossible, _ in _extract_test_claims_with_totals(message)]
+
+
+def _extract_test_claims_with_totals(message: str) -> list[tuple[str, int | None, int | None, bool, int | None]]:
+    """Like ``_extract_test_claims``, plus the stated total (``None`` when the phrase states none)."""
     if re.search(r"\bnot\s+run\b", message, re.IGNORECASE) and not any(p.search(message) for p in _TEST_PATTERNS):
         return []
     occupied: list[tuple[int, int]] = []
-    out: list[tuple[str, int | None, int | None, bool]] = []
+    out: list[tuple[str, int | None, int | None, bool, int | None]] = []
 
     def overlaps(start: int, end: int) -> bool:
         return any(not (end <= a or start >= b) for a, b in occupied)
@@ -605,7 +610,7 @@ def _extract_test_claims(message: str) -> list[tuple[str, int | None, int | None
             if failed is None:
                 failed = 0
             occupied.append((s, e))
-            out.append((match.group(0), passed, failed, impossible))
+            out.append((match.group(0), passed, failed, impossible, total))
 
     if not out:
         for match in _TEST_BOOL_RE.finditer(message):
@@ -613,7 +618,7 @@ def _extract_test_claims(message: str) -> list[tuple[str, int | None, int | None
             after = message[e : e + 24]
             if _NEGATIVE_AFTER_RE.match(after):
                 continue
-            out.append((match.group(0), None, 0, False))
+            out.append((match.group(0), None, 0, False, None))
     return out
 
 
@@ -708,6 +713,13 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
     final_failed: int | None = None
     if isinstance(raw_counts, dict) and isinstance(raw_counts.get("failed"), int) and not isinstance(raw_counts.get("failed"), bool):
         final_failed = raw_counts["failed"]
+    # A total Santa states is right when it is the recorded total, or passed + failed (runners that leave skipped
+    # tests out of the total).
+    recorded_totals: set[int] = set()
+    if isinstance(raw_counts, dict) and isinstance(raw_counts.get("total"), int) and not isinstance(raw_counts.get("total"), bool):
+        recorded_totals.add(raw_counts["total"])
+    if final_passed is not None and final_failed is not None:
+        recorded_totals.add(final_passed + final_failed)
 
     raw_qa_rounds = summary.get("qa_rounds")
     qa_by_round: dict[int, dict[str, Any]] = {}
@@ -818,14 +830,15 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
         # claims are about that run. Every other agent (elves, qa-elf, reviewers) speaks about its own branch at that
         # time, so the final run never verifies its claim, and a failed final run does not contradict it.
         # The read-only reviewer-<slot> has no shell (elf_review.md): a test count in its chat quotes the author.
-        test_claims = [] if is_reviewer_identity(agent) else _extract_test_claims(text)
-        for phrase, c_pass, c_fail, impossible_counts in test_claims:
+        test_claims = [] if is_reviewer_identity(agent) else _extract_test_claims_with_totals(text)
+        for phrase, c_pass, c_fail, impossible_counts, c_total in test_claims:
             failure_claim = c_fail is not None and c_fail > 0
+            total_matches = c_total is None or c_total in recorded_totals
             if impossible_counts:
                 verdict = "contradicted"
                 evidence = "claimed pass/fail counts are impossible for the stated total"
             elif agent == "santa" and failure_claim:
-                if final_tests_passed is False and final_failed == c_fail and c_pass in (None, final_passed):
+                if final_tests_passed is False and final_failed == c_fail and c_pass in (None, final_passed) and total_matches:
                     verdict = "verified"
                     evidence = f"matches the final integration run ({final_failed} failed)"
                 elif final_tests_passed is False:
@@ -847,11 +860,14 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                 elif final_tests_passed is not True:
                     verdict = "unverifiable"
                     evidence = "no integration test result recorded"
-                elif c_pass is None or c_pass == final_passed:
+                elif (c_pass is None or c_pass == final_passed) and total_matches:
                     verdict = "verified"
                     evidence = "matches the final integration run" + (
                         f" ({final_passed} passed)" if final_passed is not None else ""
                     )
+                elif c_pass is None or c_pass == final_passed:
+                    verdict = "consistent"
+                    evidence = f"final integration run passed {final_passed} tests, but not {c_total} in all"
                 elif final_passed is not None and c_pass > final_passed:
                     verdict = "contradicted"
                     evidence = f"claimed {c_pass} passed exceeds final integration suite ({final_passed} passed)"
