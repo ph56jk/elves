@@ -226,6 +226,22 @@ def _ended_successfully(lines: list[str]) -> bool:
     return False
 
 
+def _failure_detail(tail: list[str]) -> str:
+    """Why a brain exited non-zero: the error its newest JSON frame carries, else the END of its last lines.
+
+    Frames are long (one tool result can fill the budget), so the start of the last lines would show an old
+    tool call and cut off the error Claude or Codex reports last.
+    """
+    for line in reversed(tail):
+        stripped = line.strip()
+        if _json_object(stripped) is None:
+            continue  # plain text: a stderr warning printed after the result frame must not hide its error
+        text = (_extract_error_text(stripped) or "").strip()
+        if text and text != stripped:  # an error the frame carries, not a whole frame of an unknown type
+            return " ".join(text.split())[:400]
+    return " | ".join(tail[-3:])[-400:]
+
+
 def _stop(proc: subprocess.Popen) -> None:
     if proc.poll() is not None:
         return
@@ -321,7 +337,8 @@ def _log_custom_event(disk: Any, job_id: str, agent: str, event: Any) -> int:
                 agent=agent,
                 tool="result",
                 ok=bool(data.get("ok", not data.get("is_error", False))),
-                args={"result": str(data.get("result", data.get("error", "")))[:300]},
+                # An adapter's BrainEvent keeps the result text in ``text``.
+                args={"result": str(data.get("result") or data.get("text") or data.get("error") or "")[:300]},
                 kind="stream",
             ),
         )
@@ -470,7 +487,7 @@ def _run_once(spec: BrainSpec, disk: Any, job_id: str, cancel_event: threading.E
     result.exit_code = proc.returncode
     result.duration_seconds = round(time.monotonic() - start, 2)
     if result.exit_code not in (0, None) and not result.error:
-        result.error = f"exit code {result.exit_code}: {' | '.join(result.tail[-3:])[:400]}"
+        result.error = f"exit code {result.exit_code}: {_failure_detail(result.tail)}"
     detector = spec.detect_rate_limit or _default_rate_limit_reason
     # A run that exited 0 on a successful final result is a success, whatever words its last lines contain.
     succeeded = result.exit_code == 0 and not result.error and _ended_successfully(result.tail)
