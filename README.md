@@ -114,7 +114,7 @@ Every command except `elves demo` (which never reads `.env`) accepts `--env-file
 - **Overview & Demo:** [Design system & brand spec](docs/brand.md) · [Live benchmark results](docs/RESULTS.md) · [Demo guide](docs/DEMO.md) · [FAQ](docs/FAQ.md) · [Submission checklist](SUBMISSION.md)
 - **Architecture & CLI:** [Architecture](docs/ARCHITECTURE.md) · [CLI reference](docs/CLI.md) · [Multi-brain support](docs/BRAINS.md) · [Existing repos (`--repo`)](docs/EXISTING_REPOS.md) · [Safe hands (`elves hands`)](docs/SAFE_HANDS.md)
 - **Security & Operations:** [Security model](docs/SECURITY.md) · [Platforms (Linux, macOS, Windows)](docs/PLATFORMS.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Archil & MCP notes](docs/ARCHIL_NOTES.md) · [Hardening log](docs/HARDENING_LOG.md)
-- **Video & Examples:** [Video script](docs/VIDEO.md) · [Video shot list](docs/video/shot-list.md) · [Example tasks](examples/) ([Secret Santa](examples/secret-santa.md), [Todo API](examples/todo-api.md), [North Pole](examples/north-pole.md), [Existing repo](examples/existing-repo.md))
+- **Video & Examples:** [Video script](docs/VIDEO.md) · [Video shot list](docs/video/shot-list.md) · [Example tasks](examples/): [Secret Santa](examples/secret-santa.md), [Todo API](examples/todo-api.md) and [North Pole](examples/north-pole.md) ran live (the run table below); [Advent calendar](examples/advent-calendar.md), [Bookmark API](examples/bookmarks-api.md), [Existing repo](examples/existing-repo.md), [Holiday split](examples/holiday-split.md), [Markdown notes](examples/markdown-notes.md), [Pomodoro timer](examples/pomodoro-timer.md) and [URL shortener](examples/url-shortener.md) are validated with `elves bench --dry-run`
 
 ## What Elves deliberately does NOT do
 
