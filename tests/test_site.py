@@ -197,7 +197,18 @@ def test_site_states_benchmark_scope_and_brain_status_exactly() -> None:
     index_text = INDEX_HTML.read_text(encoding="utf-8")
     assert "combined-effect comparisons" in index_text and "#7 → #8 = <strong>1.21×</strong> (n=1)" in index_text
     assert "cut wall time up to" not in index_text, "3.04x also includes 2e45941; it is not soft handoffs alone"
-    assert "real Archil runs done" not in index_text and "Phase 5 Archil runs done (+1 baseline)" in index_text
+    assert "real Archil runs done" not in index_text and "live Archil runs done (+1 baseline)" in index_text
+    # First-10-seconds judge, cycle 6: the hero cards used "Phase 5" and "(combined)" two sections before the site
+    # defines them, claimed "3–6 elves" where only 3 and 6 were measured, and the Quickstart miscounted its steps.
+    stats = index_text[index_text.index('<div class="stats"'):]
+    stats = stats[: stats.index("</section>")]
+    assert "Phase 5" not in stats and "(combined)" not in stats and "3–6" not in stats
+    assert "<span>stop Santa, fork 3 or 6 elves, restart</span>" in stats
+    assert "<span>faster Todo API run, #9 vs #6 (two speed-ups combined)</span>" in stats
+    hero_links = index_text[index_text.index('<div class="hero-links">'):]
+    hero_links = hero_links[: hero_links.index("</div>")]
+    assert '<a href="FAQ.md" data-gh>FAQ.md</a>' in hero_links and "brand.md" not in hero_links
+    assert '<h2 id="qs-title">From zero-key demo to a live run</h2>' in index_text and "four commands" not in index_text
     assert "Disabled by policy: <code>devin</code>, <code>pi</code>, <code>agy</code>" not in index_text
     assert "<code>agy</code>, <code>opencode</code> and <code>hermes</code> were researched only and have no adapter" in index_text
     assert "figure { margin: 0; }" in index_text, "the browser's 40px figure margins squeeze the cards on a phone"
