@@ -613,11 +613,14 @@ def qa_round_passed(record: dict[str, Any]) -> bool:
 
 def _extract_test_claims(message: str) -> list[tuple[str, int | None, int | None, bool]]:
     """Return ``(raw phrase, passed, failed, impossible arithmetic)`` non-overlapping matches."""
-    return [(raw, passed, failed, impossible) for raw, passed, failed, impossible, _ in _extract_test_claims_with_totals(message)]
+    return [
+        (raw, passed, 0 if failed is None else failed, impossible)
+        for raw, passed, failed, impossible, _ in _extract_test_claims_with_totals(message)
+    ]
 
 
 def _extract_test_claims_with_totals(message: str) -> list[tuple[str, int | None, int | None, bool, int | None]]:
-    """Like ``_extract_test_claims``, plus the stated total (``None`` when the phrase states none)."""
+    """Like ``_extract_test_claims``, plus the stated total; a count the phrase does not state (or imply) is ``None``."""
     if re.search(r"\bnot\s+run\b", message, re.IGNORECASE) and not any(p.search(message) for p in _TEST_PATTERNS):
         return []
     # The spans taken so far, disjoint and sorted, so their ends are sorted too: a new span overlaps one iff the
@@ -649,8 +652,6 @@ def _extract_test_claims_with_totals(message: str) -> list[tuple[str, int | None
             )
             if failed is None and total is not None and passed is not None:
                 failed = max(0, total - passed)
-            if failed is None:
-                failed = 0
             i = bisect.bisect_left(starts, s)
             starts.insert(i, s)
             ends.insert(i, e)
@@ -662,7 +663,7 @@ def _extract_test_claims_with_totals(message: str) -> list[tuple[str, int | None
             after = message[e : e + 24]
             if _NEGATIVE_AFTER_RE.match(after):
                 continue
-            out.append((match.group(0), None, 0, False, None))
+            out.append((match.group(0), None, None, False, None))
     return out
 
 
@@ -757,13 +758,17 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
     final_failed: int | None = None
     if isinstance(raw_counts, dict) and isinstance(raw_counts.get("failed"), int) and not isinstance(raw_counts.get("failed"), bool):
         final_failed = raw_counts["failed"]
-    # A total Santa states is right when it is the recorded total, or passed + failed (runners that leave skipped
-    # tests out of the total).
+    # A total Santa states is right when it is the recorded total, passed + failed (runners that leave skipped tests
+    # out of the total) or passed + failed + skipped. With none of them recorded, a stated total is not compared.
     recorded_totals: set[int] = set()
     if isinstance(raw_counts, dict) and isinstance(raw_counts.get("total"), int) and not isinstance(raw_counts.get("total"), bool):
         recorded_totals.add(raw_counts["total"])
     if final_passed is not None and final_failed is not None:
         recorded_totals.add(final_passed + final_failed)
+        skipped = raw_counts.get("skipped") if isinstance(raw_counts, dict) else None
+        if isinstance(skipped, int) and not isinstance(skipped, bool) and skipped >= 0:
+            recorded_totals.add(final_passed + final_failed + skipped)
+    totals_text = " or ".join(str(total) for total in sorted(recorded_totals))
 
     raw_qa_rounds = summary.get("qa_rounds")
     qa_by_round: dict[int, dict[str, Any]] = {}
@@ -877,14 +882,21 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
         test_claims = [] if is_reviewer_identity(agent) else _extract_test_claims_with_totals(text)
         for phrase, c_pass, c_fail, impossible_counts, c_total in test_claims:
             failure_claim = c_fail is not None and c_fail > 0
-            total_matches = c_total is None or c_total in recorded_totals
+            total_matches = c_total is None or not recorded_totals or c_total in recorded_totals
             if impossible_counts:
                 verdict = "contradicted"
                 evidence = "claimed pass/fail counts are impossible for the stated total"
             elif agent == "santa" and failure_claim:
-                if final_tests_passed is False and final_failed == c_fail and c_pass in (None, final_passed) and total_matches:
+                counts_match = final_tests_passed is False and final_failed == c_fail and c_pass in (None, final_passed)
+                if counts_match and total_matches:
                     verdict = "verified"
                     evidence = f"matches the final integration run ({final_failed} failed)"
+                elif counts_match:
+                    verdict = "consistent"
+                    evidence = (
+                        f"final integration run failed ({final_failed} failed), but recorded {totals_text} tests in all, "
+                        f"not {c_total}"
+                    )
                 elif final_tests_passed is False:
                     verdict = "consistent"
                     evidence = "final integration run failed" + (
@@ -904,6 +916,9 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                 elif final_tests_passed is not True:
                     verdict = "unverifiable"
                     evidence = "no integration test result recorded"
+                elif (c_pass is None or c_pass == final_passed) and c_fail is not None and final_failed not in (None, c_fail):
+                    verdict = "consistent"  # a run that exits 0 despite failures (`node --test | tee t.log`)
+                    evidence = f"final integration run passed, but recorded {final_failed} failed, not {c_fail}"
                 elif (c_pass is None or c_pass == final_passed) and total_matches:
                     verdict = "verified"
                     evidence = "matches the final integration run" + (
@@ -911,7 +926,10 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                     )
                 elif c_pass is None or c_pass == final_passed:
                     verdict = "consistent"
-                    evidence = f"final integration run passed {final_passed} tests, but not {c_total} in all"
+                    evidence = (
+                        f"final integration run passed {final_passed} tests, but recorded {totals_text} tests in all, "
+                        f"not {c_total}"
+                    )
                 elif final_passed is not None and c_pass > final_passed:
                     verdict = "contradicted"
                     evidence = f"claimed {c_pass} passed exceeds final integration suite ({final_passed} passed)"

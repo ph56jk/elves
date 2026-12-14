@@ -661,3 +661,33 @@ def test_one_long_message_of_test_counts_is_scanned_in_linear_time():
         ("5 pass, 0 fail", 5, 0, False, None),
         ("30 passing, 0 failing", 30, 0, False, None),
     ] * 3 + [("tests passed 20/20", 20, 0, False, 20)] * 3
+
+
+FAILED_IN_A_PASSED_RUN = {"tests_passed": True, "test_counts": {"passed": 18, "failed": 2, "skipped": 0, "total": 20}}
+SKIPPED_NO_TOTAL = {"tests_passed": True, "test_counts": {"passed": 18, "failed": 0, "skipped": 2}}
+FAILED_NO_TOTAL = {"tests_passed": False, "test_counts": {"passed": 10, "failed": 2, "skipped": 1}}
+ONLY_PASSED = {"tests_passed": True, "test_counts": {"passed": 20}}
+
+
+@pytest.mark.parametrize(
+    ("message", "summary", "verdict", "evidence"),
+    [
+        # A stated "0 failed" against a recorded run with failures (exit 0 despite them, e.g. `node --test | tee`).
+        ("20 tests, 18 passed, 0 failed", FAILED_IN_A_PASSED_RUN, "consistent", "but recorded 2 failed, not 0"),
+        ("18 passed, 0 failed", FAILED_IN_A_PASSED_RUN, "consistent", "but recorded 2 failed, not 0"),
+        ("Tests PASSED", FAILED_IN_A_PASSED_RUN, "verified", "matches the final integration run (18 passed)"),
+        # A total that counts skipped tests, when the run recorded no total.
+        ("20 tests, 18 passed, 0 failed", SKIPPED_NO_TOTAL, "verified", "matches the final integration run (18 passed)"),
+        ("13 tests, 10 passed, 2 failed", FAILED_NO_TOTAL, "verified", "matches the final integration run (2 failed)"),
+        # No recorded total at all: nothing to compare a stated total with.
+        ("20 tests, 20 passed, 0 failed", ONLY_PASSED, "verified", "matches the final integration run (20 passed)"),
+        # A wrong total says why.
+        ("40 tests, 10 passed, 2 failed", FAILED_2, "consistent", "recorded 12 tests in all, not 40"),
+        ("25 tests, 20 passed, 0 failed", PASSED_20, "consistent", "recorded 20 tests in all, not 25"),
+    ],
+)
+def test_santa_is_verified_only_on_counts_the_recorded_run_agrees_with(message, summary, verdict, evidence):
+    # Round 3 (verifier of 9a22dbb): the pass branch never compared a stated failed count, a total with skipped tests
+    # was missed without a recorded total, and a wrong total gave no reason ("final integration run failed (2 failed)").
+    claims = [c for c in _receipts(message, agent="santa", summary=summary).claims if c.kind == "tests"]
+    assert [(c.verdict, evidence in c.evidence) for c in claims] == [(verdict, True)], [c.evidence for c in claims]
