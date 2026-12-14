@@ -37,3 +37,15 @@ def test_receipts_without_git_say_the_bundle_is_unavailable(tmp_path, monkeypatc
     monkeypatch.setenv("PATH", str(tmp_path / "no-git-here"))
 
     assert inspect_bundle_facts(disk, "job-r").available is False
+
+
+def test_receipts_look_for_git_before_downloading_the_bundle(tmp_path, monkeypatch):
+    """Without git the bundle cannot be read, so its download (up to 1 GiB) is not even started."""
+    disk = _disk_with("job-r", _bundle(tmp_path, {"README.md": "# app\n"}))
+    reads: list[str] = []
+    real_get = disk.get_object
+    monkeypatch.setattr(disk, "get_object", lambda key: reads.append(key) or real_get(key))
+    monkeypatch.setenv("PATH", str(tmp_path / "no-git-here"))
+
+    assert inspect_bundle_facts(disk, "job-r").available is False
+    assert reads == []

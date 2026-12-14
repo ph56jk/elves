@@ -624,6 +624,12 @@ _FULL_SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
     """Inspect commits, branches, and HEAD files from the job's git bundle without executing repo code."""
+    # By its absolute path, as pull does: Windows looks for a bare "git" in the current folder first, and
+    # `elves receipts` may well run inside a pulled job folder holding a git.exe an agent committed. Looked for
+    # before the download: without git, the bundle (up to 1 GiB) could not be read anyway.
+    git_exe = _git_executable()
+    if git_exe is None:
+        return BundleFacts(available=False)
     try:
         bundle_bytes = _download_bundle(disk, job_id)
     except Exception:
@@ -634,11 +640,6 @@ def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
             work = Path(tmpdir)
             bundle_path = work / "repo.bundle"
             bundle_path.write_bytes(bundle_bytes)
-            # By its absolute path, as pull does: Windows looks for a bare "git" in the current folder first, and
-            # `elves receipts` may well run inside a pulled job folder holding a git.exe an agent committed.
-            git_exe = _git_executable()
-            if git_exe is None:
-                raise RuntimeError("git was not found on PATH")
             git = _Git(work, executable=git_exe)
 
             heads_raw = git.output(None, "bundle", "list-heads", str(bundle_path))
