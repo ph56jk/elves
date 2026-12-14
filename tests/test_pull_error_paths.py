@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 import elves.patch_notes
-from elves.pull import MAX_BUNDLE_BYTES, UnsafeBundleError, _discard, _force_remove, bundle_key, pull_job
+from elves.pull import MAX_BUNDLE_BYTES, _discard, _force_remove, bundle_key, pull_job
 from fakes import MemDisk
 
 IDENT = ["-c", "user.name=santa", "-c", "user.email=santa@elves.local"]
@@ -77,20 +77,24 @@ def test_pull_refuses_an_oversize_bundle_before_downloading_a_byte(tmp_path):
 # ----------------------------------------------------------------------------- a bundle without a HEAD commit
 
 
-def test_pull_refuses_a_bundle_without_a_head_commit_and_writes_nothing(tmp_path):
+def test_pull_of_a_bundle_without_a_head_commit_imports_its_refs_only(tmp_path):
     repo = _bundle_repo(tmp_path, {"app.py": "print('hi')\n"})
     commit = _git(repo, "rev-parse", "main")
     _git(repo, "update-ref", "-d", "refs/heads/main")
     _git(repo, "update-ref", "refs/heads/elf-1", commit)
-    # only an elf branch, no main: the clone has no default branch, so HEAD never resolves to a commit. Santa's bundle
-    # always has one. This one's tree was never inspected, yet a manual `git checkout` of the imported branch would
-    # have written it (with real symlinks on Linux and macOS, since nothing had set core.symlinks=false yet).
+    # only an elf branch, no main: the clone has no default branch, so HEAD never resolves to a commit (`elves hands
+    # --repo` of an empty repository writes such a bundle, see test_fix_pull_hands_without_head.py)
     bundle = _bundle_bytes(repo, "refs/heads/elf-1")
     disk = _disk_with("job-orphan", bundle)
 
-    with pytest.raises(UnsafeBundleError, match="has no HEAD commit"):
-        pull_job(disk, "job-orphan", dest=tmp_path / "out")
-    assert not (tmp_path / "out").exists()
+    result = pull_job(disk, "job-orphan", dest=tmp_path / "out")
+
+    assert result.commits == 0  # no HEAD to count, but the objects and refs did arrive
+    assert "origin/elf-1" in result.branches and "feat: elf work" in result.graph  # the orphaned work stays visible
+    # nothing was checked out, but the objects are there for a manual `git checkout`, which writes plain-file
+    # symlinks: the setting is persisted whatever HEAD is, and the branch was inspected (test_fix_pull_embedded_git_dir)
+    assert list((tmp_path / "out").iterdir()) == [tmp_path / "out" / ".git"]
+    assert _git(tmp_path / "out", "config", "--local", "core.symlinks") == "false"
 
 
 # ----------------------------------------------------------------------------- patch notes must never break a pull

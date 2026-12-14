@@ -12,7 +12,8 @@ laptop, where the security boundary is "zero agent code executes here":
   ``commondir``) is refused, in HEAD's tree and at every imported branch and tag: git honours such a folder's config the
   moment anyone runs git inside it, and ``core.fsmonitor`` there runs a command on a plain ``git status`` (a shell
   prompt or an editor runs that on its own);
-- a bundle without a HEAD commit is refused: it has no tree to inspect, yet its branches could be checked out later;
+- a bundle without a HEAD commit (``elves hands --repo`` of an empty repository writes one: the snapshot branch, HEAD
+  unborn) is imported refs-only, with nothing checked out, and its branches are inspected like every other tip;
 - symlinks are checked out as plain files (they can never point outside the destination) and submodules are never
   fetched;
 - if anything fails, the destination is left exactly as it was found.
@@ -240,7 +241,8 @@ def _embedded_git_dir_problem(folder: str, where: str = "") -> str:
 
 
 def _ref_tip_problems(git: _Git, repo: Path) -> list[str]:
-    """Embedded git repositories at the tip of every imported branch and tag but HEAD (whose tree is inspected whole).
+    """Embedded git repositories at the tip of every imported branch and tag but HEAD (whose tree is inspected whole);
+    every tip when there is no HEAD commit.
 
     The elves' branches arrive with the code (and a clone brings the tags), so a later ``git switch`` to one must not
     plant a repository either. A tag that names no commit cannot be checked out, so it is skipped.
@@ -394,21 +396,22 @@ def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
             )
             # Persisted before anything else is decided: every branch checked out later gets plain-file symlinks too.
             git.must(target, "config", "core.symlinks", "false", what="git config")
-            if git.run("rev-parse", "--verify", "-q", "HEAD^{commit}", repo=target).returncode != 0:
-                raise UnsafeBundleError(
-                    f"Refusing to import job {job_id}: its bundle has no HEAD commit, so there is no tree to inspect "
-                    "before a checkout (Santa's bundle always carries one; this one was replaced or damaged). "
-                    "Nothing was written."
-                )
-            problems, warnings, symlinks = inspect_tree(_tree_entries(git, target))
+            # No HEAD commit: `elves hands --repo` of an empty repository saves its snapshot branch while HEAD stays
+            # unborn. Nothing is checked out then; the branches, which the user checks out by hand, are inspected below.
+            has_head = git.run("rev-parse", "--verify", "-q", "HEAD^{commit}", repo=target).returncode == 0
+            problems: list[str] = []
+            symlinks: list[tuple[str, str]] = []
+            if has_head:
+                problems, warnings, symlinks = inspect_tree(_tree_entries(git, target))
             problems += _ref_tip_problems(git, target)
             if problems:
                 raise UnsafeBundleError(
                     f"Refusing to check out job {job_id}: " + "; ".join(problems[:10]) + ". Nothing was written."
                 )
-            if symlinks:
-                warnings.append(_describe_symlinks(git, target, symlinks))
-            git.must(target, "reset", "-q", "--hard", "HEAD", what="git checkout")
+            if has_head:
+                if symlinks:
+                    warnings.append(_describe_symlinks(git, target, symlinks))
+                git.must(target, "reset", "-q", "--hard", "HEAD", what="git checkout")
         except BaseException:
             _discard(target, created=created)
             raise
