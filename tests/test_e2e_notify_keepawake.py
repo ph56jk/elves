@@ -243,3 +243,39 @@ def test_the_fakes_keep_the_os_and_the_network_out_of_reach(monkeypatch):
     with pytest.raises(AssertionError, match="real network request"):
         httpx.get("https://example.invalid/never")
     assert http.blocked == ["https://example.invalid/never"]
+
+
+# ========================================================================= Ctrl+C during the failure-bundle export
+CRASH_TWICE = {("elf-2", 1): "crash", ("elf-2", 2): "crash"}
+
+
+def _ctrl_c_on_the_failure_bundle_export(h: E2EHarness) -> None:
+    h.world.on("exec", "ctrl_c", when=lambda e: "git bundle create" in e.command)
+
+
+def test_ctrl_c_during_the_failure_bundle_export_still_returns_the_failed_run(monkeypatch):
+    """The job has already failed when run_job exports what the elves committed (an exec of up to 45 s). A Ctrl+C
+    there must only skip that best-effort export: run_job turns every Ctrl+C into a finished, cleaned-up run."""
+    h = E2EHarness(monkeypatch, faults=CRASH_TWICE)
+    _ctrl_c_on_the_failure_bundle_export(h)
+    h.run()
+    summary = h.assert_clean_exit("failed")
+    assert h.world.fired, "the injected Ctrl+C never fired"
+    assert "elves failed: elf-2 (api): exit code 139" in summary["error"]  # the real reason, not "cancelled"
+    assert h.result.bundle_key is None
+    assert "Bundle export skipped" in h.console_text()
+
+
+def test_cli_ctrl_c_during_the_failure_bundle_export_still_prints_the_summary_and_sends_the_alert(monkeypatch,
+                                                                                                tmp_path):
+    h = E2EHarness(monkeypatch, faults=CRASH_TWICE)
+    _ctrl_c_on_the_failure_bundle_export(h)
+    ka = KeepAwakeSpy(monkeypatch, "win32")
+    http = FakeNotifyHTTP(monkeypatch)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    assert out.exit_code == 1, out.output
+    h.assert_clean_exit("failed")
+    assert h.world.fired and not ka.held
+    assert f"Elves run summary: {h.job_id}" in out.stdout
+    assert len(http.requests) == 1 and http.requests[0].headers["Title"] == f"Elves failed: {h.job_id}"
+    assert "Traceback" not in out.output
