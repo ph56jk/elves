@@ -288,6 +288,7 @@ def cleanup(
     from .archil_client import cleanup_sandboxes, create_client, list_elves_sandboxes
 
     question = None
+    confirmed: set[str] | None = None  # the sandboxes the question lists
     try:
         settings = _checked_settings(env_file)
         client = create_client(settings)
@@ -296,6 +297,7 @@ def cleanup(
             if not boxes:
                 console.print(f"No Elves sandboxes in {settings.archil_region}.")
                 return
+            confirmed = {box.id for box in boxes}
             question = (
                 f"Delete {preflight.describe_sandboxes(boxes)} in {settings.archil_region}? "
                 "This also stops running jobs and live demo apps"
@@ -309,7 +311,10 @@ def cleanup(
     if question is not None:
         typer.confirm(question, abort=True)
     try:
-        deleted, failed = cleanup_sandboxes(client, job_id=job)
+        if confirmed is None:
+            deleted, failed = cleanup_sandboxes(client, job_id=job)
+        else:  # exactly what the user confirmed: a run started while the question waited is not part of the answer
+            deleted, failed = cleanup_sandboxes(client, job_id=job, only_ids=confirmed)
     except Exception as exc:
         _fail_friendly(exc)
         return

@@ -280,11 +280,20 @@ def list_elves_sandboxes(client: archil.Archil, *, job_id: str | None = None) ->
     return list(client.sandboxes.list(labels=labels))
 
 
-def cleanup_sandboxes(client: archil.Archil, *, job_id: str | None = None) -> tuple[list[str], list[str]]:
-    """Stop and delete every sandbox labelled ``app=elves`` (optionally for one job); returns ``(deleted, failed)``."""
+def cleanup_sandboxes(
+    client: archil.Archil, *, job_id: str | None = None, only_ids: set[str] | None = None
+) -> tuple[list[str], list[str]]:
+    """Stop and delete every sandbox labelled ``app=elves`` (optionally for one job); returns ``(deleted, failed)``.
+
+    ``only_ids`` limits the deletes to the sandboxes a confirmation question listed.
+    """
     deleted: list[str] = []
     failed_boxes: list[Any] = []
-    active = [box for box in list_elves_sandboxes(client, job_id=job_id) if not _is_gone(box)]
+    active = [
+        box
+        for box in list_elves_sandboxes(client, job_id=job_id)
+        if not _is_gone(box) and (only_ids is None or box.id in only_ids)
+    ]
     for sandbox in _deletion_order(active):
         if safe_delete_sandbox(sandbox):
             deleted.append(sandbox.id)

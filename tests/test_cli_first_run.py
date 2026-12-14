@@ -250,7 +250,9 @@ def test_cleanup_of_every_job_asks_first_in_a_terminal(runner, tmp_path, monkeyp
     monkeypatch.setattr(archil_client, "create_client", lambda settings: object())
     monkeypatch.setattr(archil_client, "list_elves_sandboxes", lambda client, job_id=None: boxes)
     monkeypatch.setattr(
-        archil_client, "cleanup_sandboxes", lambda client, job_id=None: deleted.append(job_id) or (["s1", "s2"], [])
+        archil_client,
+        "cleanup_sandboxes",
+        lambda client, job_id=None, only_ids=None: deleted.append((job_id, only_ids)) or (["s1", "s2"], []),
     )
     monkeypatch.setattr(cli, "_interactive", lambda: True)
 
@@ -261,7 +263,7 @@ def test_cleanup_of_every_job_asks_first_in_a_terminal(runner, tmp_path, monkeyp
 
     accepted = runner.invoke(app, ["cleanup", "--env-file", str(env)], input="y\n")
     assert accepted.exit_code == 0, accepted.output
-    assert deleted == [None]
+    assert deleted == [(None, {"s1", "s2"})]  # exactly the sandboxes the question listed
 
 
 def test_cleanup_yes_skips_the_question(runner, tmp_path, monkeypatch):
