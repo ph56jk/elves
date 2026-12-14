@@ -5,7 +5,8 @@
   "coord/integ bb9a4b5: 2f1b3f5 (bridge writes scan for symlinks and keep file modes), d1f87b4 (grep checks that its path exists), 2f2c0e4 (_pushed_head without --short: real git rejects --short with two revisions)",
   "integ 61801a1: f129eaf (bound exec output collection: every exec passes collect_output=False and an on_output callback)",
   "coord/integ e21e167: opus4-x2 fix(orchestrator): a repair ships the tree its tests passed on (after a QA repair's tests pass, Santa commits the tested tree and checks every merged branch is still in HEAD before the push: two more Santa execs)",
-  "coord/integ e21e167: opus4-x2 fix(orchestrator): a retry survives the git locks its failed attempt left (the slot reset starts with rm -f of the stale .git locks: same execs, longer reset command)"
+  "coord/integ e21e167: opus4-x2 fix(orchestrator): a retry survives the git locks its failed attempt left (the slot reset starts with rm -f of the stale .git locks: same execs, longer reset command)",
+  "coord/integ e21e167: opus4-x2 fix(orchestrator): Santa merges what an elf pushed last (after each wave, one read of every merged branch's last push on its elf's own mount; Santa's fetch waits until it holds that commit)"
  ],
  "result": {
   "app_url": "https://3000-<sbx:santa>.sandbox.fake-archil.dev",
@@ -129,7 +130,10 @@
    {"box": "elf-3", "by": "bridge:elf-3/bash", "cmd": "git add -A && (git diff --cached --quiet || git commit -qm 'feat: web ui') && git push -q origin elf-3/ui", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 120}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
    {"box": "elf-3", "by": "bridge:elf-3/chat_say", "cmd": "<blob:1e69c4ca6e80:213>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "branch=elf-3/ui\n<C:8f07d766/40>\n<C:8f07d766/40>\n"}
   ]},
-  {"box": "santa", "by": "orchestrator", "cmd": "<blob:6953a453fa49:319>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 150}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
+  {"box": "elf-1", "by": "orchestrator", "cmd": "git --git-dir=/workshop/repo.git rev-parse --verify --quiet refs/heads/elf-1/store", "kw": {"collect_output": false, "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<C:5bcf3d9f/40>\n"},
+  {"box": "elf-2", "by": "orchestrator", "cmd": "git --git-dir=/workshop/repo.git rev-parse --verify --quiet refs/heads/elf-2/api", "kw": {"collect_output": false, "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<C:7a97be4d/40>\n"},
+  {"box": "elf-3", "by": "orchestrator", "cmd": "git --git-dir=/workshop/repo.git rev-parse --verify --quiet refs/heads/elf-3/ui", "kw": {"collect_output": false, "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<C:8f07d766/40>\n"},
+  {"box": "santa", "by": "orchestrator", "cmd": "<blob:90b29beb9715:465>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 150}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
   {"box": "santa", "by": "orchestrator", "cmd": "git rev-parse --verify --quiet refs/remotes/origin/elf-1/store", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<C:5bcf3d9f/40>\n"},
   {"box": "santa", "by": "orchestrator", "cmd": "git rev-parse --verify --quiet refs/remotes/origin/elf-2/api", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<C:7a97be4d/40>\n"},
   {"box": "santa", "by": "orchestrator", "cmd": "git rev-parse --verify --quiet refs/remotes/origin/elf-3/ui", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<C:8f07d766/40>\n"},
@@ -630,6 +634,9 @@
   ],
   "894b0989d158": [
    "git merge-base --is-ancestor origin/elf-1/store HEAD || echo elf-1/store; git merge-base --is-ancestor origin/elf-2/api HEAD || echo elf-2/api; git merge-base --is-ancestor origin/elf-3/ui HEAD || echo elf-3/ui;"
+  ],
+  "90b29beb9715": [
+   "for i in $(seq 1 30); do if git fetch -q --prune origin; then missing=0; git merge-base --is-ancestor <C:5bcf3d9f/40> refs/remotes/origin/elf-1/store >/dev/null 2>&1 || missing=1; git merge-base --is-ancestor <C:7a97be4d/40> refs/remotes/origin/elf-2/api >/dev/null 2>&1 || missing=1; git merge-base --is-ancestor <C:8f07d766/40> refs/remotes/origin/elf-3/ui >/dev/null 2>&1 || missing=1; [ \"$missing\" = 0 ] && exit 0; fi; sleep 2; done; git fetch -q --prune origin"
   ],
   "9e84e6c8ffc3": [
    "const http = require('http');",

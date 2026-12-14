@@ -628,9 +628,38 @@ def _record_attempt_not_merged(result: RunResult, agent: str, branch: str, reaso
 
 
 def _remote_branch_exists(santa: Any, branch: str) -> bool:
+    return _remote_branch_head(santa, branch) is not None
+
+
+def _remote_branch_head(santa: Any, branch: str) -> str | None:
+    """Santa's ``origin/<branch>`` commit (None when Santa has no such branch)."""
     remote_ref = f"refs/remotes/origin/{branch}"
     res = exec_with_retry(
         santa, f"git rev-parse --verify --quiet {shlex.quote(remote_ref)}", cwd=WORK, timeout_seconds=60
+    )
+    return res.stdout.strip() if res.exit_code == 0 else None
+
+
+def _pushed_head(run: Any, branch: str, sandbox: Any) -> str:
+    """``<branch>`` in the shared repo as ``sandbox``'s own mount shows it ("" if unknown). In the author's sandbox
+    that is what the author last pushed, at once and whatever push form or clone pushed it (a push to another
+    spelling of the repo's path or URL, or from another clone, leaves the author's ``refs/remotes/origin/<branch>``
+    where it was). Another sandbox's mount, Santa's too, can show that push a moment later."""
+    shared_repo = shlex.quote(repo_path_in_sandbox(run.job_id, MOUNT))
+    ref = shlex.quote(f"refs/heads/{branch}")
+    try:
+        res = exec_with_retry(
+            sandbox, f"git --git-dir={shared_repo} rev-parse --verify --quiet {ref}", timeout_seconds=60
+        )
+    except Exception:
+        return ""
+    return res.stdout.strip() if res.exit_code == 0 else ""
+
+
+def _holds_commit(santa: Any, head: str, commit: str) -> bool:
+    """Whether Santa's commit ``head`` is ``commit`` or builds on it."""
+    res = exec_with_retry(
+        santa, f"git merge-base --is-ancestor {shlex.quote(commit)} {shlex.quote(head)}", cwd=WORK, timeout_seconds=60
     )
     return res.exit_code == 0
 
@@ -1776,22 +1805,6 @@ def _run_wave_reviews(
             return ""
         return res.stdout.strip() if res.exit_code == 0 else ""
 
-    shared_repo = shlex.quote(repo_path_in_sandbox(run.job_id, MOUNT))
-
-    def pushed_head(branch: str, sandbox: Any) -> str:
-        """``<branch>`` in the shared repo as ``sandbox``'s own mount shows it ("" if unknown). In the author's sandbox
-        that is what the author last pushed, at once and whatever push form or clone pushed it (a push to another
-        spelling of the repo's path or URL, or from another clone, leaves the author's ``refs/remotes/origin/<branch>``
-        where it was)."""
-        ref = shlex.quote(f"refs/heads/{branch}")
-        try:
-            res = exec_with_retry(
-                sandbox, f"git --git-dir={shared_repo} rev-parse --verify --quiet {ref}", timeout_seconds=60
-            )
-        except Exception:
-            return ""
-        return res.stdout.strip() if res.exit_code == 0 else ""
-
     # The reviews (and any revision) run after the wave, one branch at a time, on the authors' sandboxes, but the
     # TTLs raised before the wave covered only its brains: keep every elf sandbox and Santa alive for the whole
     # review phase (per branch: the review, one revision brain and Santa's wait for its push). _extend_wave_ttls
@@ -1944,7 +1957,7 @@ def _run_wave_reviews(
             # Before the revision: what Santa's merge would take, and the branch as the author's own mount shows it.
             # The author's before and after tell what the revision pushed, even when Santa's view of it lags behind.
             head_before = origin_head(branch)
-            author_before = pushed_head(branch, run.elves[slot])
+            author_before = _pushed_head(run, branch, run.elves[slot])
             if revision_runner is not None:
                 rev_res = revision_runner(
                     slot=slot,
@@ -2003,7 +2016,7 @@ def _run_wave_reviews(
                 rev_error = rev_brain.error
             if not rev_ok:
                 raise RuntimeError(rev_error or "the revision brain failed")
-            author_after = pushed_head(branch, run.elves[slot])
+            author_after = _pushed_head(run, branch, run.elves[slot])
             pushed = bool(author_before) and bool(author_after) and author_after != author_before
             # A push from the author's sandbox can show on Santa's mount a moment later (see _fetch_until_pushed_cmd):
             # after a push, fetch until Santa sees the pushed commit.
@@ -2206,14 +2219,14 @@ def _execute_task_waves(
         if any(brain.cancelled for brain in brain_results.values()):
             raise KeyboardInterrupt()
 
-        ok_branches = [
-            item["branch"]
-            for item in assignments
-            if (br := brain_results.get(item["slot"])) is not None and br.ok
-        ]
+        ok_items = [item for item in assignments if (br := brain_results.get(item["slot"])) is not None and br.ok]
+        ok_branches = [item["branch"] for item in ok_items]
+        # What each elf pushed last, read on its own mount (which shows its push at once). Santa's mount can show the
+        # final push a moment later than the READY handoff push before it: merging then would drop the final commit.
+        last_pushes = {item["branch"]: _pushed_head(run, item["branch"], run.elves[item["slot"]]) for item in ok_items}
         _sh(
             run.santa,
-            _fetch_until_pushed_cmd(ok_branches) if ok_branches else "git fetch -q --prune origin",
+            _fetch_until_pushed_cmd(ok_branches, heads=last_pushes) if ok_branches else "git fetch -q --prune origin",
             cwd=WORK,
             timeout=150,
             what="santa: fetch elf branches",
@@ -2235,8 +2248,13 @@ def _execute_task_waves(
                 failure_reason = brain.error or (
                     "stalled" if brain.stalled else "rate limited" if brain.rate_limited else f"exit code {brain.exit_code}"
                 )
-            elif not _remote_branch_exists(run.santa, branch):
+            elif (seen := _remote_branch_head(run.santa, branch)) is None:
                 failure_reason = f"{slot} did not push origin/{branch}; nothing to merge"
+            elif (last := last_pushes.get(branch)) and seen and seen != last and not _holds_commit(run.santa, seen, last):
+                failure_reason = (
+                    f"{slot}'s last push to {branch} ({last[:7]}) never reached Santa: after the wait Santa's "
+                    f"origin/{branch} still shows {seen[:7]}, and merging that would drop the last push"
+                )
             _record_brain_result(
                 result,
                 slot,
@@ -2456,17 +2474,29 @@ def _fetch_until_ref_cmd(branch: str, sha: str, tries: int = 30, delay: int = 2)
     )
 
 
-def _fetch_until_pushed_cmd(agents: list[str], tries: int = 30, delay: int = 2) -> str:
-    """Fetch until every elf branch is visible to Santa (pushes land on the shared disk from other sandboxes).
+def _fetch_until_pushed_cmd(
+    agents: list[str], tries: int = 30, delay: int = 2, heads: dict[str, str] | None = None
+) -> str:
+    """Fetch until every elf branch is visible to Santa (pushes land on the shared disk from other sandboxes) and, for
+    a branch with a commit in ``heads`` (what its elf pushed last), holds that commit: a push can show on Santa's
+    mount a moment after the elf's own (see _fetch_until_ref_cmd), while an earlier push of the branch already shows.
 
-    Exits with the last fetch's status, so a broken remote still fails; a branch that never shows up is reported
-    by the per-branch check that follows ("did not push").
+    Exits with the last fetch's status, so a broken remote still fails; a branch that never shows up, or never shows
+    its last push, is reported by the per-branch check that follows.
     """
-    refs = " ".join(shlex.quote(f"refs/remotes/origin/{agent}") for agent in agents)
+    heads = heads or {}
+    refs = " ".join(shlex.quote(f"refs/remotes/origin/{agent}") for agent in agents if not heads.get(agent))
+    shown = f'for r in {refs}; do git show-ref --verify --quiet "$r" >/dev/null || missing=1; done; ' if refs else ""
+    held = "".join(
+        f"git merge-base --is-ancestor {shlex.quote(heads[agent])} {shlex.quote(f'refs/remotes/origin/{agent}')} "
+        ">/dev/null 2>&1 || missing=1; "
+        for agent in agents
+        if heads.get(agent)
+    )
     return (
         f"for i in $(seq 1 {tries}); do "
         "if git fetch -q --prune origin; then missing=0; "
-        f'for r in {refs}; do git show-ref --verify --quiet "$r" >/dev/null || missing=1; done; '
+        f"{shown}{held}"
         '[ "$missing" = 0 ] && exit 0; fi; '
         f"sleep {delay}; done; git fetch -q --prune origin"
     )
