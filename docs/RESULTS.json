@@ -170,7 +170,8 @@
       "ok": true,
       "receipts": {
         "total": 38,
-        "verified": 38,
+        "verified": 33,
+        "consistent": 5,
         "contradicted": 0,
         "unverifiable": 0
       }
@@ -615,7 +616,8 @@
       "ok": true,
       "receipts": {
         "total": 93,
-        "verified": 93,
+        "verified": 76,
+        "consistent": 17,
         "contradicted": 0,
         "unverifiable": 0
       }

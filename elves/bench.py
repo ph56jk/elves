@@ -501,6 +501,13 @@ def render_results_markdown(
             "Offline verification against stored disk and git bundle (`export/repo.bundle`) artifacts (`elves receipts JOB`):",
             "",
         ]
+        if any("consistent" in (row.receipts or {}) for row in receipt_rows):
+            lines += [
+                "*Verified* means hard evidence (a recorded commit SHA, an attributed commit, a test run in the tool "
+                "log); *consistent* means the evidence agrees but is indirect (for example a board says done and the "
+                "branch exists, but no commit is attributed to that elf). Reproduce offline with `elves demo`.",
+                "",
+            ]
         for row in receipt_rows:
             rc = row.receipts or {}
             head = f"- **{_clean(row.title, 60)}**"

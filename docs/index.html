@@ -1168,7 +1168,7 @@
           <div><span>HTTP checks</span><b>11/11 pass</b></div>
           <div><span>QA checks</span><b>65/65 (0 bugs)</b></div>
           <div><span>Conflicts</span><b>0 / 0 heal</b></div>
-          <div style="grid-column: 1 / -1;"><span>Receipts &amp; artifacts</span><b>38/38 verified</b> · <a href="demo-run/report.md" data-gh>report.md</a> · <a href="demo-run/PATCH_NOTES.md" data-gh>PATCH_NOTES.md</a></div>
+          <div style="grid-column: 1 / -1;"><span>Receipts &amp; artifacts</span><b>38 claims · 0 contradicted</b> (33 verified, 5 consistent) · <a href="demo-run/report.md" data-gh>report.md</a> · <a href="demo-run/PATCH_NOTES.md" data-gh>PATCH_NOTES.md</a></div>
         </div>
       </article>
 
@@ -1209,7 +1209,7 @@
           <div><span>HTTP checks</span><b>24/24 pass</b></div>
           <div><span>QA checks</span><b>138/138 (0 bugs)</b></div>
           <div><span>Conflicts</span><b>0 (22 commits)</b></div>
-          <div style="grid-column: 1 / -1;"><span>Receipts &amp; artifacts</span><b>93/93 verified</b> · <a href="demo-run/north-pole-report.md" data-gh>north-pole-report.md</a> · <a href="demo-run/north-pole-PATCH_NOTES.md" data-gh>north-pole-PATCH_NOTES.md</a></div>
+          <div style="grid-column: 1 / -1;"><span>Receipts &amp; artifacts</span><b>93 claims · 0 contradicted</b> (76 verified, 17 consistent) · <a href="demo-run/north-pole-report.md" data-gh>north-pole-report.md</a> · <a href="demo-run/north-pole-PATCH_NOTES.md" data-gh>north-pole-PATCH_NOTES.md</a></div>
         </div>
       </article>
     </div>
@@ -1288,7 +1288,7 @@
     </div>
 
     <div class="honesty-note">
-      <strong>Isolation history, cost transparency &amp; verification scope:</strong> Both <strong>Claude</strong> and <strong>Codex</strong> are verified <code>isolated</code> (<code>0</code> local tools) via <code>elves doctor</code> today. Earlier Codex runs ran before catalog stripping upgraded Codex to <code>isolated</code>, and every Codex run recorded <code>contained_dir_clean=true</code> (<code>0</code> host files written). Across Runs <code>#8–#10</code>, the <code>sandbox.fork()</code> call took <code>8.8 s</code> within a <code>9.3–10.0 s</code> total spawn phase. Archil compute estimates (<code>~$0.054</code>, <code>~$0.041</code>, <code>~$0.312</code>, plus at most <code>~$0.006</code> for keep-alive) reflect sandbox minutes × hourly vCPU/GiB rates and exclude Claude/OpenAI subscription usage. Post-Run-<code>#10</code> additions: <code>Receipts</code> claim checks (<code>38/38</code> on Run <code>#8</code>, <code>93/93</code> on Run <code>#10</code>) and <code>PATCH_NOTES.md</code> ran read-only offline against archived disk/git-bundle artifacts; <code>elves say</code> ran live on Archil with mock elves (<a href="demo-run/say-watch-mock.txt" data-gh><code>say-watch-mock.txt</code></a>, zero Claude calls); and <code>--no-keep-awake</code>, <code>--notify</code>, <code>--review</code>, <code>--repo</code>, <code>--issue</code>, and Hypothesis fuzzing are verified offline only.
+      <strong>Isolation history, cost transparency &amp; verification scope:</strong> Both <strong>Claude</strong> and <strong>Codex</strong> are verified <code>isolated</code> (<code>0</code> local tools) via <code>elves doctor</code> today. Earlier Codex runs ran before catalog stripping upgraded Codex to <code>isolated</code>, and every Codex run recorded <code>contained_dir_clean=true</code> (<code>0</code> host files written). Across Runs <code>#8–#10</code>, the <code>sandbox.fork()</code> call took <code>8.8 s</code> within a <code>9.3–10.0 s</code> total spawn phase. Archil compute estimates (<code>~$0.054</code>, <code>~$0.041</code>, <code>~$0.312</code>, plus at most <code>~$0.006</code> for keep-alive) reflect sandbox minutes × hourly vCPU/GiB rates and exclude Claude/OpenAI subscription usage. Post-Run-<code>#10</code> additions: <code>Receipts</code> claim checks (<code>38</code> claims on Run <code>#8</code> and <code>93</code> on Run <code>#10</code>, <code>0</code> contradicted) and <code>PATCH_NOTES.md</code> ran read-only offline against archived disk/git-bundle artifacts; <code>elves say</code> ran live on Archil with mock elves (<a href="demo-run/say-watch-mock.txt" data-gh><code>say-watch-mock.txt</code></a>, zero Claude calls); and <code>--no-keep-awake</code>, <code>--notify</code>, <code>--review</code>, <code>--repo</code>, <code>--issue</code>, and Hypothesis fuzzing are verified offline only.
     </div>
   </div>
 </section>

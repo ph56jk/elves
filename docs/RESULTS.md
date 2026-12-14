@@ -32,8 +32,10 @@ Recorded 2026-12-10 16:39 UTC with `elves bench examples/secret-santa.md example
 
 Offline verification against stored disk and git bundle (`export/repo.bundle`) artifacts (`elves receipts JOB`):
 
-- **Secret Santa web app** (job `20261210-1611Z-secret-santa-web-app-build-a-s`): 38 claims checked (38 verified, 0 contradicted, 0 unverifiable).
-- **North Pole workshop dashboard** (job `20261210-1622Z-north-pole-workshop-dashboard`): 93 claims checked (93 verified, 0 contradicted, 0 unverifiable).
+*Verified* means hard evidence (a recorded commit SHA, an attributed commit, a test run in the tool log); *consistent* means the evidence agrees but is indirect (for example a board says done and the branch exists, but no commit is attributed to that elf). Reproduce offline with `elves demo`.
+
+- **Secret Santa web app** (job `20261210-1611Z-secret-santa-web-app-build-a-s`): 38 claims checked (33 verified, 5 consistent, 0 contradicted, 0 unverifiable).
+- **North Pole workshop dashboard** (job `20261210-1622Z-north-pole-workshop-dashboard`): 93 claims checked (76 verified, 17 consistent, 0 contradicted, 0 unverifiable).
 
 ## How to read the tables
 
