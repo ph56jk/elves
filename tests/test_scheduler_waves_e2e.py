@@ -573,10 +573,41 @@ def test_soft_cross_elf_reruns_the_whole_chain_built_on_a_failed_attempt(monkeyp
     assert [guard_keep(c) for c in guards] == [
         {"elf-1/store": ["main"]},
         {"elf-1/store": ["main"], "elf-2/api": ["main", "elf-1/store"]},
-        {"elf-2/api": ["main", "elf-1/store"], "elf-3/ui": ["main", "elf-1/store", "elf-2/api", "elf-2/api-r2"]},
-        {"elf-1/store": ["main", "elf-1/store-r2"], "elf-3/ui": ["main", "elf-1/store-r2", "elf-1/store", "elf-2/api"]},
+        {
+            "elf-2/api": ["main", "elf-1/store", "elf-1/store-r2"],
+            "elf-3/ui": ["main", "elf-1/store", "elf-2/api", "elf-1/store-r2", "elf-2/api-r2"],
+        },
+        {
+            "elf-1/store": ["main", "elf-1/store-r2"],
+            "elf-3/ui": ["main", "elf-1/store-r2", "elf-1/store", "elf-2/api", "elf-2/api-r2"],
+        },
         {
             "elf-1/store": ["main", "elf-1/store-r2", "elf-2/api-r2"],
             "elf-2/api": ["main", "elf-1/store-r2", "elf-2/api-r2", "elf-1/store"],
         },
     ]
+
+
+def test_soft_cross_elf_a_task_that_merged_an_unrelated_teammate_is_checked_after_that_teammate_failed(monkeypatch):
+    """devin10-fuzz-say's harness (seed 9): a and b share no edge, so a was checked first, while b still counted as
+    running and was left out; b then failed after a had merged it, and a's branch took b's commits into main.
+    Failures now settle first."""
+    tasks = [
+        TaskSpec(id="a", agent="elf-1", title="title a", instructions="a", owns=["a.js"]),
+        TaskSpec(id="b", agent="elf-2", title="title b", instructions="b", owns=["b.js"]),
+    ]
+    result, client, _attempts, batches = run_plan(
+        monkeypatch,
+        tasks,
+        2,
+        ["claude"],
+        lambda task_id, attempt, brain: (task_id, attempt) != ("b", 1),
+        soft_cross_elf=True,
+        holds=lambda branch, other: (branch, other) == ("elf-1", "elf-2"),
+    )
+    assert result.status == "done", result.error
+    assert [[r["task"] for r in batch] for batch in batches] == [["a", "b"], ["a", "b"]]
+    assert result.merged_branches == ["elf-1/a-r2", "elf-2/b-r2"]
+    assert not _merged(client.created[0].commands, "elf-1")
+    guards = [guard_candidates(c) for c in client.created[0].commands if "git merge-base --all" in c]
+    assert guards[0] == ["elf-2"]

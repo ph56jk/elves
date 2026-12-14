@@ -5,7 +5,8 @@
   "coord/integ bb9a4b5: 2f1b3f5 (bridge writes scan for symlinks and keep file modes), d1f87b4 (grep checks that its path exists), 2f2c0e4 (_pushed_head without --short: real git rejects --short with two revisions)",
   "integ 61801a1: f129eaf (bound exec output collection: every exec passes collect_output=False and an on_output callback)",
   "coord/integ e1def4f: 4f480ee (LEAD's soft-handoff guard on e481d78 = ecdf97b: Santa checks a finished branch for commits of attempts that are not merged, one more Santa exec)",
-  "opus4-e2e f3ee1ea: dd2d84d (LEAD's guard v2: _branches_holding checks every merge base against main, the branches that will be merged and the candidate's upstreams, so siblings of a done upstream and a retry resuming its own attempt are not held; the guard command text changes)"
+  "opus4-e2e f3ee1ea: dd2d84d (LEAD's guard v2: _branches_holding checks every merge base against main, the branches that will be merged and the candidate's upstreams, so siblings of a done upstream and a retry resuming its own attempt are not held; the guard command text changes)",
+  "opus4-e2e f3ee1ea: 0c04dc1 (LEAD's guard v3, from devin10-fuzz-say's seed 9: a wave's failures settle before any held-commits check, so the store is also checked against api's crashed attempt, one more Santa exec)"
  ],
  "result": {
   "app_url": "https://3000-<sbx:santa>.sandbox.fake-archil.dev",
@@ -115,6 +116,7 @@
   {"box": "santa", "by": "orchestrator", "cmd": "<blob:3832f8e3bdcc:289>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 150}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
   {"box": "santa", "by": "orchestrator", "cmd": "git rev-parse --verify --quiet refs/remotes/origin/elf-1/store", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<C:5bcf3d9f/40>\n"},
   {"box": "santa", "by": "orchestrator", "cmd": "git rev-parse --verify --quiet refs/remotes/origin/elf-3/ui", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<C:8f07d766/40>\n"},
+  {"box": "santa", "by": "orchestrator", "cmd": "<blob:87c3c6382491:493>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
   {"box": "santa", "by": "orchestrator", "cmd": "<blob:ded4aa3656eb:490>", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": ""},
   {"box": "santa", "by": "orchestrator", "cmd": "git rev-parse --verify --quiet refs/remotes/origin/elf-1/store", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "<C:5bcf3d9f/40>\n"},
   {"box": "santa", "by": "orchestrator", "cmd": "git diff --name-only $(git merge-base HEAD origin/elf-1/store || echo origin/main)..origin/elf-1/store", "kw": {"collect_output": false, "cwd": "/work", "on_output": "<callback>", "timeout_seconds": 60}, "op": "exec", "rc": 0, "status": "completed", "stderr": "", "stdout": "package.json\nsrc/store.js\ntests/store.test.js\n"},
@@ -602,6 +604,9 @@
    "# todo 0",
    "# duration_ms 42.5",
    ""
+  ],
+  "87c3c6382491": [
+   "if git rev-parse --verify --quiet refs/remotes/origin/elf-2/api >/dev/null; then bases=\"$(git merge-base --all refs/remotes/origin/elf-2/api refs/remotes/origin/elf-1/store)\"; held=\"\"; if [ -z \"$bases\" ]; then held=1; fi; for base in $bases; do kept=\"\"; for k in refs/remotes/origin/main refs/remotes/origin/elf-1/store; do if git merge-base --is-ancestor \"$base\" \"$k\" 2>/dev/null; then kept=1; fi; done; if [ -z \"$kept\" ]; then held=1; fi; done; if [ -n \"$held\" ]; then echo elf-2/api; fi; fi"
   ],
   "93461be2174b": [
    "(git merge --abort >/dev/null 2>&1 || true) && (git rebase --abort >/dev/null 2>&1 || true) && (git cherry-pick --abort >/dev/null 2>&1 || true) && git reset -q --hard && git clean -fdq && git checkout -q --detach origin/main && (git branch -D elf-2 >/dev/null 2>&1 || true) && (git push -q origin --delete elf-2 >/dev/null 2>&1 || true) && git fetch -q --prune origin && git checkout -q -f -B elf-2/api-r2 origin/main && git clean -fd"

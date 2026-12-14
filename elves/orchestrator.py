@@ -648,8 +648,10 @@ def _branches_holding(
     candidate's own work unless main or a branch in ``keep[candidate]`` also has it: the branches that will be
     merged, and those of the tasks the candidate builds on (it merged their work, it did not write it). So ``branch``
     holds a candidate's own commits exactly when one of their merge bases (``--all``: there can be several) is on none
-    of those refs. A candidate that was never pushed has nothing to hold. When the check itself fails, every
-    candidate counts as held: Santa would rather run a task again than merge a failed attempt.
+    of those refs. A candidate that builds on ``branch``'s own task lists ``branch`` among those refs: what they
+    share came from ``branch`` (an upstream that merged its dependent's work is the one shape this does not catch).
+    A candidate that was never pushed has nothing to hold. When the check itself fails, every candidate counts as
+    held: Santa would rather run a task again than merge a failed attempt.
     """
     if not candidates:
         return []
@@ -658,7 +660,7 @@ def _branches_holding(
     for name in candidates:
         ref = shlex.quote(f"refs/remotes/origin/{name}")
         kept = dict.fromkeys([main_branch, *(keep or {}).get(name, [])])
-        refs = " ".join(shlex.quote(f"refs/remotes/origin/{other}") for other in kept if other != branch)
+        refs = " ".join(shlex.quote(f"refs/remotes/origin/{other}") for other in kept)
         blocks.append(
             f"if git rev-parse --verify --quiet {ref} >/dev/null; then "
             f'bases="$(git merge-base --all {ref} {tip})"; held=""; if [ -z "$bases" ]; then held=1; fi; '
@@ -2188,7 +2190,10 @@ def _execute_task_waves(
         # A wave lists tasks in topological order, so each upstream's outcome is settled before its dependents' are:
         # a final failure has already blocked them, and a retried or set-aside attempt is known to be discarded.
         wave_branch = {item["task"].id: item["branch"] for item in assignments}
-        for item, failure_reason in outcomes:
+        # Failures settle first (a stable sort keeps each group in topological order): a teammate that is not an
+        # upstream may have merged one, and a task still in queue.running is left out of every check below
+        # (devin10-fuzz-say's soft-handoff harness, seed 9: t0 merged a same-wave attempt that failed after it).
+        for item, failure_reason in sorted(outcomes, key=lambda pair: pair[1] is None):
             task_spec = item["task"]
             slot = item["slot"]
             branch = item["branch"]

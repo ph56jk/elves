@@ -47,11 +47,11 @@ def test_the_held_candidates_come_back_in_candidate_order_and_unknown_names_are_
     assert guard_candidates(santa.commands[0]) == ["elf-1/store", "elf-1/store-r2", "elf-3/ui"]
 
 
-def test_each_candidate_is_checked_against_main_and_its_own_kept_branches_never_the_checked_one():
+def test_each_candidate_is_checked_against_main_and_its_own_kept_branches():
     santa = _Santa(FakeResult(stdout=""))
     keep = {"elf-2/api": ["elf-1/store", "elf-3/ui", "elf-1/store"], "elf-1/store": []}
     assert _branches_holding(santa, "elf-3/ui", ["elf-2/api", "elf-1/store"], "main", keep) == []
-    assert guard_keep(santa.commands[0]) == {"elf-2/api": ["main", "elf-1/store"], "elf-1/store": ["main"]}
+    assert guard_keep(santa.commands[0]) == {"elf-2/api": ["main", "elf-1/store", "elf-3/ui"], "elf-1/store": ["main"]}
     assert "git merge-base --all refs/remotes/origin/elf-2/api refs/remotes/origin/elf-3/ui" in santa.commands[0]
 
 
@@ -242,3 +242,13 @@ def test_every_merge_base_is_checked_not_only_the_one_git_picks(shared_upstream)
     repo.fetch()
     keep = {"elf-2/api-late": ["elf-1/store-x"]}
     assert _branches_holding(repo.santa, "elf-3/ui-x", ["elf-2/api-late"], "main", keep) == ["elf-2/api-late"]
+
+
+@pytest.mark.skipif(BASH is None or GIT is None, reason="real git and bash are not available")
+def test_an_upstream_holds_nothing_of_a_failed_dependent_that_merged_it(shared_upstream):
+    """Failures settle first, so the store is checked against api's failed attempt, which merged the store: their merge
+    base is the store's own tip. api builds on the store, so the store's branch is among api's kept refs."""
+    repo = shared_upstream
+    repo.fetch()
+    assert _branches_holding(repo.santa, "elf-1/store", ["elf-2/api"], "main", {"elf-2/api": ["elf-1/store"]}) == []
+    assert _branches_holding(repo.santa, "elf-1/store", ["elf-2/api"], "main") == ["elf-2/api"]  # without it
