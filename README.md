@@ -31,9 +31,9 @@ In a clone it is `uv run elves demo`; `elves demo secret-santa` replays the shor
 
 | Reliability | Speed | Verification |
 |---|---|---|
-| 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s to stop Santa, fork 3 or 6 elves and restart him · Todo API run #9: 238 s vs 724 s for run #6, before two speed-ups (3.04×, combined effect; closest pair #7 → #8: 1.21×, n=1, after the task file gained acceptance checks) | 109/109 elf-written app tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
+| 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s to stop Santa, fork 3 or 6 elves and restart him · Todo API run #9: 238 s vs 724 s for run #6, before two speed-ups (3.04×, combined effect; closest pair #7 → #8: 1.21×, n=1; in all three pairs the task file gained acceptance checks in between) | 109/109 elf-written app tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
 
-*Phase 5* is the series of 10 live Archil runs recorded on 2026-12-10 (`#1`–`#10`; the baseline ran earlier that day). *Wave 1 soft handoffs* (`cdb253d`): a task that needs another elf's code no longer waits for a later wave; it starts in the same wave, writes against `CONTRACT.md` and merges the teammate's branch once its READY message arrives. A *combined effect* compares runs from before and after two changes, Wave 1 and `2e45941` (which removed a four-minute idle wait).
+*Phase 5* is the series of 10 live Archil runs recorded on 2026-12-10 (`#1`–`#10`; the baseline ran earlier that day). *Wave 1 soft handoffs* (`cdb253d`): a task that needs another elf's code no longer waits for a later wave; it starts in the same wave, writes against `CONTRACT.md` and merges the teammate's branch once its READY message arrives. A *combined effect* compares runs from before and after two changes, Wave 1 and `2e45941` (which removed a four-minute idle wait). All three pairs (#6 → #9, #5 → #10, #7 → #8) also span `41d6a97`, which added 16, 24 and 11 acceptance checks to the Todo API, North Pole and Secret Santa task files: the later run of each pair had a longer task file and passed checks over HTTP that the earlier one never ran.
 
 **To run Elves for real:**
 

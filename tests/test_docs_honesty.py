@@ -62,7 +62,7 @@ def test_readme_and_submission_lead_with_the_demo_and_state_exact_run_scope() ->
     assert demo in submission
     assert "10/10 Phase 5 runs + 1 baseline done" in readme
     assert "10 end-to-end live Archil runs" not in readme, "Baseline + Phase 5 #1-#10 is 11 runs"
-    assert "closest pair #7 → #8: 1.21×, n=1, after the task file gained acceptance checks" in readme
+    assert "closest pair #7 → #8: 1.21×, n=1; in all three pairs the task file gained acceptance checks in between" in readme
     assert "like-for-like" not in readme
     assert "10/10 Phase 5 live Archil runs + 1 baseline" in submission
     assert "`devin`, `pi`, `agy`, `opencode`, and `hermes` remain disabled" not in readme
@@ -549,3 +549,32 @@ def test_submission_archil_row_gives_recorded_evidence_not_a_list_of_calls() -> 
     assert len(summary["merged_branches"]) == 8 and "8 elf branches pushed to `/workshop/repo.git` and merged" in row
     assert meta["app_url"].startswith("https://3000-") and meta["dashboard_url"].startswith("https://8080-")
     assert "ports 3000 and 8080 exposed, 1 `disk.share` link" in row and meta["report_url"]
+
+
+def test_every_speed_pair_says_its_task_file_gained_acceptance_checks_in_between() -> None:
+    """Rank judge, cycle 8: only #7 -> #8 carried the 41d6a97 caveat, but that commit (14:46 UTC) also gave the Todo
+    API and North Pole task files their first acceptance checks, between #6 (14:13) and #9 (16:17) and between #5
+    (13:40) and #10 (16:22). The later runs' recorded results show those checks; the earlier rows show none."""
+    import json
+
+    counts = {}
+    for name in ("todo-api", "north-pole", "secret-santa"):
+        text = (ROOT / "examples" / f"{name}.md").read_text(encoding="utf-8")
+        block = text.split("```acceptance", 1)[1].split("```", 1)[0]
+        counts[name] = len([line for line in block.splitlines() if line.strip()])
+    assert counts == {"todo-api": 16, "north-pole": 24, "secret-santa": 11}
+    rows = json.loads((DOCS / "RESULTS.json").read_text(encoding="utf-8"))["rows"]
+    recorded = {row["example_path"]: (row["job_id"][:14], row["acceptance"]["passed"], row["acceptance"]["total"]) for row in rows}
+    assert recorded["examples/todo-api.md"] == ("20261210-1617Z", 16, 16)
+    assert recorded["examples/north-pole.md"] == ("20261210-1622Z", 24, 24)
+    assert recorded["examples/secret-santa.md"] == ("20261210-1611Z", 11, 11)
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for job in ("20261210-1413Z-todo-rest-api", "20261210-1340Z-north-pole", "20261210-1426Z-secret-santa"):
+        row = next(line for line in readme.splitlines() if job in line)
+        assert "HTTP" not in row, f"{job} ran before 41d6a97: no acceptance checks"
+    assert ("All three pairs (#6 → #9, #5 → #10, #7 → #8) also span `41d6a97`, which added 16, 24 and 11 acceptance "
+            "checks to the Todo API, North Pole and Secret Santa task files") in readme
+    for doc in ("index.html", "brand.md"):
+        assert "The same commit added 16 and 24 checks to the Todo API and North Pole task files, so the 3.04× and " \
+               "2.07× pairs span it" in _doc(doc), doc
+
