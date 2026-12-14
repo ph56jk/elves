@@ -141,7 +141,13 @@ def _git_executable() -> str | None:
     run on the laptop for every later git call.
     """
     name = "git.exe" if os.name == "nt" else "git"
-    for entry in os.environ.get("PATH", "").split(os.pathsep):
+    path = os.environ.get("PATH")
+    if path is None:  # unset (`env -i`, a stripped service): search the default path, as exec and shutil.which do
+        try:
+            path = os.confstr("CS_PATH")
+        except (AttributeError, ValueError):
+            path = os.defpath
+    for entry in (path or "").split(os.pathsep):
         entry = entry.strip().strip('"')
         if entry and os.path.isabs(entry):  # an empty or relative entry means the current directory
             candidate = os.path.join(entry, name)

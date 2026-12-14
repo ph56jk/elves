@@ -54,3 +54,22 @@ def test_the_cli_turns_off_the_current_directory_lookup_for_brain_clis(tmp_path,
     assert result.exit_code == 0
     assert shutil.which("elvesprobe") is None
     assert resolve_cli_binary("elvesprobe") == "elvesprobe"
+
+
+def test_git_is_found_on_the_default_search_path_when_PATH_is_unset(monkeypatch):
+    """With PATH unset (`env -i`, a stripped service), exec and shutil.which search the platform's default path
+    (os.confstr("CS_PATH"), else os.defpath): pull must find git there too, still by absolute path only."""
+    real_git = shutil.which("git")
+    if real_git is None:
+        pytest.skip("needs git")
+    git_dir = os.path.dirname(os.path.abspath(real_git))
+    monkeypatch.delenv("PATH", raising=False)
+    # The default search path of a POSIX system; Windows has no confstr, so stand one in for it there.
+    monkeypatch.setattr(os, "confstr", lambda name: f"relative-dir{os.pathsep}{git_dir}", raising=False)
+
+    from elves.pull import _git_executable
+
+    found = _git_executable()
+
+    assert found is not None and os.path.isabs(found)
+    assert os.path.normcase(os.path.dirname(found)) == os.path.normcase(git_dir)
