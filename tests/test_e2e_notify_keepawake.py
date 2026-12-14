@@ -365,3 +365,55 @@ def test_cli_ctrl_c_in_the_keep_awake_start_up_poll_exits_130_with_nothing_held(
     assert out.exit_code == 130 and "Traceback" not in out.output, out.output
     assert h.run_job_calls == 0 and job_sandboxes(h) == [] and not http.requests
     assert len(ka.procs) == 1 and not ka.held, ka.events
+
+
+# ================================================================ local checks come before the GitHub issue fetch
+ISSUE_URL = "https://github.com/o/r/issues/1"
+
+
+def _run_with_issue(monkeypatch, tmp_path, *args: str, env_text: str = ENV_TEXT):
+    """`elves run --issue URL ...` with fetch_github_issue recording its calls (and failing: no GitHub here)."""
+    import elves.issue_loader
+    from elves.cli import app
+
+    fetched: list[str] = []
+
+    def fetch_github_issue(url):
+        fetched.append(url)
+        raise elves.issue_loader.IssueLoadError("offline test: GitHub is not reachable")
+
+    monkeypatch.setattr(elves.issue_loader, "fetch_github_issue", fetch_github_issue)  # imported at call time
+    env = tmp_path / ".env"
+    env.write_text(env_text, encoding="utf-8")
+    out = CliRunner().invoke(app, ["run", "--issue", ISSUE_URL, "--env-file", str(env), *args], catch_exceptions=False)
+    return out, fetched
+
+
+@pytest.mark.parametrize(
+    "args, env_text, message",
+    [
+        (["--notify", "bogus"], ENV_TEXT, "Invalid --notify target"),
+        (["--elves", "99"], ENV_TEXT, "--elves must be between 1 and"),
+        (["--notify", "telegram"], ENV_TEXT, "Telegram notification requires"),
+        ([], "ARCHIL_API_KEY=key-e2e-cli-00000000\n", "ELVES_DISK_ID is not set"),
+    ],
+    ids=["notify-typo", "elves-out-of-range", "telegram-without-credentials", "env-without-disk"],
+)
+def test_local_checks_fail_before_the_issue_is_fetched(monkeypatch, tmp_path, args, env_text, message):
+    """`--issue` costs a GitHub API call (unauthenticated and rate limited, or slow when offline): a typo in another
+    option or a broken .env must be reported first, and without any network request."""
+    monkeypatch.delenv("ELVES_DISK_ID", raising=False)
+    http = FakeNotifyHTTP(monkeypatch)
+    out, fetched = _run_with_issue(monkeypatch, tmp_path, *args, env_text=env_text)
+    assert out.exit_code == 1, out.output
+    assert message in out.stderr, out.stderr
+    assert fetched == [], f"GitHub was asked for {fetched} before the local checks failed"
+    assert not http.blocked
+
+
+def test_the_issue_is_fetched_once_the_local_checks_pass(monkeypatch, tmp_path):
+    http = FakeNotifyHTTP(monkeypatch)
+    out, fetched = _run_with_issue(monkeypatch, tmp_path, "--elves", "2", "--notify", f"ntfy:{TOPIC}")
+    assert out.exit_code == 1, out.output
+    assert "offline test: GitHub is not reachable" in out.stderr, out.stderr
+    assert fetched == [ISSUE_URL] and not http.requests and not http.blocked

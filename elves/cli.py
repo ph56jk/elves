@@ -415,20 +415,10 @@ def run(
     from .orchestrator import OrchestratorError, run_job
     from .task_loader import resolve_task
 
-    source_issue: dict | None = None
     if issue is not None:
         if task is not None or task_file is not None:
             _fail("Pass exactly one task source: --issue cannot be combined with inline task or --task-file.", soft_wrap=True)
             return
-        try:
-            loaded_issue = fetch_github_issue(issue)
-        except IssueLoadError as exc:
-            _fail(str(exc), soft_wrap=True)
-            return
-        task_text = format_issue_as_task(loaded_issue)
-        source_issue = loaded_issue.to_metadata(repo_url=repo)
-        if repo is None:
-            console.print(safe_text(f"Tip: pass --repo {loaded_issue.repo_url} to start from that repository.", style="dim"), soft_wrap=True)
     else:
         try:
             task_text = resolve_task(task, task_file)
@@ -468,12 +458,30 @@ def run(
             return
 
     try:
-        from .keep_awake import keep_awake
-
         if notify_target is not None and notify_target.kind == "telegram":
             notify_mod.resolve_telegram_credentials(env_file=env_file)
         settings = load_settings(env_file)
         preflight.check_run(settings, env_file, mock=mock)
+    except Exception as exc:
+        _fail_friendly(exc)
+        return
+
+    # Only once every local check passed: --issue costs a GitHub API request (unauthenticated, rate limited).
+    source_issue: dict | None = None
+    if issue is not None:
+        try:
+            loaded_issue = fetch_github_issue(issue)
+        except IssueLoadError as exc:
+            _fail(str(exc), soft_wrap=True)
+            return
+        task_text = format_issue_as_task(loaded_issue)
+        source_issue = loaded_issue.to_metadata(repo_url=repo)
+        if repo is None:
+            console.print(safe_text(f"Tip: pass --repo {loaded_issue.repo_url} to start from that repository.", style="dim"), soft_wrap=True)
+
+    try:
+        from .keep_awake import keep_awake
+
         with keep_awake(
             "Elves run waiting on agents and Archil sandboxes",
             enabled=not no_keep_awake,
