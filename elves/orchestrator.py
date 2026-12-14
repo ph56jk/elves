@@ -185,9 +185,10 @@ def _raise_interrupt(*_: Any) -> None:
 
 
 def _ignore_interrupts() -> Callable[[], None]:
-    """Ignore SIGINT and SIGTERM (main thread only); returns a function that restores the previous handlers."""
+    """Ignore SIGINT, SIGTERM and SIGHUP (main thread only); returns a function that restores the previous handlers."""
     previous: dict[int, Any] = {}
-    for sig in (signal.SIGINT, getattr(signal, "SIGTERM", None)):
+    # A hangup can come twice (the shell and the kernel both send one): neither may cut the sandbox deletion short.
+    for sig in (signal.SIGINT, getattr(signal, "SIGTERM", None), getattr(signal, "SIGHUP", None)):
         if sig is None:
             continue
         try:
@@ -2716,6 +2717,16 @@ def run_job(
             previous_term = signal.signal(sigterm, _raise_interrupt)
         except (ValueError, OSError, AttributeError):
             previous_term = None
+    # A closed terminal or a dropped SSH session (SIGHUP) would otherwise kill the CLI before any cleanup, leaving the
+    # sandboxes billing and child.env on disk. Under nohup (SIG_IGN) a hangup stays ignored.
+    previous_hup = None
+    sighup = getattr(signal, "SIGHUP", None)
+    if in_main and sighup is not None:
+        try:
+            if signal.getsignal(sighup) is not signal.SIG_IGN:
+                previous_hup = signal.signal(sighup, _raise_interrupt)
+        except (ValueError, OSError, AttributeError):
+            previous_hup = None
     try:
         # 1. INIT JOB
         run.phase("INIT")
@@ -3210,6 +3221,11 @@ def run_job(
             if in_main and sigterm is not None and previous_term is not None:
                 try:
                     signal.signal(sigterm, previous_term)
+                except (ValueError, OSError, AttributeError):
+                    pass
+            if in_main and sighup is not None and previous_hup is not None:
+                try:
+                    signal.signal(sighup, previous_hup)
                 except (ValueError, OSError, AttributeError):
                     pass
             restore_logs()
