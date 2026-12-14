@@ -20,10 +20,11 @@
 | 10/10 runs done · 0 merge conflicts · 0 repair rounds | 8.8 s warm fork of Santa · 3.04× Wave-1 speedup (Todo API #9 vs #6) | 109/109 tests · 51/51 HTTP checks (runs #8–#10) · 0 host files written |
 
 ```bash
-uv sync && cp .env.example .env   # add ARCHIL_API_KEY
+uv sync
+cp .env.example .env               # add ARCHIL_API_KEY
 uv run elves init
-./demo.sh --mock                  # real Archil sandboxes, scripted elves, no Claude quota
-./demo.sh                         # live Claude Code run
+./demo.sh --mock                   # real Archil sandboxes, scripted elves, no Claude quota (bash/WSL/macOS/Linux; or `uv run elves run "Build demo" --mock`)
+./demo.sh                          # live Claude Code run
 ```
 
 **Run without cloning (`uvx` / `uv tool install`):**
@@ -51,6 +52,20 @@ Elves separates the part that thinks from the part that executes. Agent brains (
 ![Elves architecture](docs/img/architecture.svg)
 
 Every sandbox mounts only `jobs/<job_id>` at `/workshop` (`SandboxMountSpec`), isolating the bare git remote (`/workshop/repo.git`), board, chat, logs, and reports per job while sharing one workshop disk.
+
+## Built on Archil
+
+Elves treats Archil as both the sandbox execution boundary and the shared control plane:
+
+- **Warm fork (`sandbox.fork()`):** After Santa commits `CONTRACT.md` in `/work`, Elves pauses Santa once and forks all elf sandboxes in parallel in `8.8 s` (`9.3–10.0 s` full spawn phase across Runs `#8–#10`, with fresh-sandbox fallback).
+- **Per-job shared mount (`SandboxMountSpec`):** Every sandbox mounts only `jobs/<job_id>` at `/workshop`, keeping `/workshop/repo.git`, board, chat, logs, and reports isolated per job on one `elves-workshop` disk.
+- **Sandbox execution & file transfer (`Sandbox.exec`, `Sandbox.run`, `Sandbox.files.upload_file`):** All git, package install, test runs, background HTTP servers, and bounded file reads/writes happen inside `node:24-bookworm` sandboxes—never on your laptop.
+- **Live HTTP exposure (`Sandbox.expose_port`):** Publishes HTTPS URLs for the live app on port `3000` and the auto-refreshing job dashboard on port `8080`.
+- **Zero-SSH shared object bus (`Disk.put_object` / `get_object` / `append_object` / `list_objects`):** Powers `elves watch`, human chat injection (`elves say`), board coordination, JSONL audit logs, `PATCH_NOTES.md`, and offline claim verification (`elves receipts`).
+- **7-day report sharing (`Disk.share`):** Mints a bearer share link (`expires_in=604800`) to a self-contained HTML report with SVG swimlanes, merge graphs, and claim receipts.
+- **Layered cleanup (`labels`, `on_timeout="delete"`, `set_timeout`):** Tags every sandbox with `app=elves`, `job`, `agent`, and `run`, reconciles deletions in `finally` / `elves cleanup`, and relies on Archil TTL expiration as a hard backstop.
+
+See [Archil & MCP notes](docs/ARCHIL_NOTES.md) for SDK measurements and the live `sandbox.fork()` benchmark.
 
 ## Commands
 

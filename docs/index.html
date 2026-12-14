@@ -1193,7 +1193,9 @@
         <h3><span class="step-idx">01</span> Install &amp; create workshop disk</h3>
         <p>Add your <code>ARCHIL_API_KEY</code> inside <code>.env</code>; <code>elves init</code> updates only <code>ELVES_DISK_ID=</code> safely.</p>
         <div class="code-block">
-          <pre data-copy>uv sync &amp;&amp; cp .env.example .env &amp;&amp; uv run elves init</pre>
+          <pre data-copy>uv sync
+cp .env.example .env
+uv run elves init</pre>
         </div>
       </article>
 
@@ -1201,7 +1203,8 @@
         <h3><span class="step-idx">02</span> Verify offline suite &amp; brain isolation</h3>
         <p>Run CLI auth/isolation checks plus the offline test suite (no Archil or Claude calls; drop <code>--offline</code> after <code>.env</code> setup for a live probe).</p>
         <div class="code-block">
-          <pre data-copy>uv run elves doctor --offline &amp;&amp; uv run pytest -q</pre>
+          <pre data-copy>uv run elves doctor --offline
+uv run pytest -q</pre>
         </div>
       </article>
 
