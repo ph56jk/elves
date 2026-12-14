@@ -4,13 +4,19 @@ Offline: the real ``run_job`` on ``FakeArchil`` with ``FakeClaude`` brains (``E2
 
 from __future__ import annotations
 
+import io
 import signal
 from pathlib import Path
+from types import SimpleNamespace
 
+import httpx
 import pytest
+from rich.console import Console
 
+import fakes
 from elves import orchestrator
-from fakes import E2EHarness
+from elves.config import Settings
+from fakes import E2EHarness, MemDisk
 
 
 # A quit after the report ------------------------------------------------------------------------------------------
@@ -78,3 +84,60 @@ def test_a_failed_fork_announcement_keeps_the_forks(monkeypatch):
     summary = h.assert_clean_exit("done")  # before the fix: failed, KeyError: 'elf-1' (forks deleted, no fallback)
     assert summary["spawn_mode"] == "fork"
     assert "falling back" not in h.console_text()
+
+
+# A Santa stop that raises after it took effect --------------------------------------------------------------------
+def test_a_santa_stop_that_raises_after_stopping_restarts_santa_before_the_fallback(monkeypatch):
+    h = E2EHarness(monkeypatch)
+    real_stop, raised = fakes.ArchilSandbox.stop, []
+
+    def stop(self, *, wait=True, **kw):
+        res = real_stop(self, wait=wait, **kw)  # Archil applied the stop (processes killed, status stopped)
+        if self.agent == "santa" and not raised:
+            raised.append(1)
+            raise httpx.ConnectError("[Errno 10061] connection refused")  # the SDK's status poll ran out of retries
+        return res
+
+    monkeypatch.setattr(fakes.ArchilSandbox, "stop", stop)
+    h.run()
+    h.assert_clean_exit("done")  # before the fix: failed, 'exec on stopped sandbox santa' after a full wave
+    assert h.result.spawn_mode == "create" and raised
+    santa = h.world.by_agent("santa")[0]
+    assert sum("http.server" in cmd for cmd, _ in santa.runs) == 2  # the dashboard was served again
+
+
+def test_the_stop_check_reads_archils_status_not_the_stale_handle():
+    """archil returns a new Sandbox from stop/start: the old handle keeps saying 'running'."""
+
+    class Santa:
+        id = "sbx-santa"
+        status = "running"  # stale, as on a real SDK handle
+
+        def __init__(self) -> None:
+            self.server, self.events = "running", []
+
+        def stop(self, *, wait=True):
+            self.events.append("stop")
+            self.server = "stopped"
+            raise httpx.ConnectError("status poll failed")
+
+        def refresh(self):
+            return SimpleNamespace(status=self.server)
+
+        def start(self, *, wait=True):
+            self.events.append("start")
+            self.server = "running"
+            return self
+
+        def run(self, command, **kw):
+            self.events.append("serve")
+            return SimpleNamespace(disconnect=lambda: None)
+
+        def fork(self, **kw):
+            raise AssertionError("no fork after a failed stop")
+
+    run = orchestrator._Run(Settings(), None, MemDisk(), "job-x", Console(file=io.StringIO()))
+    run.santa = Santa()
+    with pytest.raises(httpx.ConnectError):
+        orchestrator._spawn_elves_via_fork(run, ["elf-1"], 600, restart_dashboard=True)
+    assert run.santa.events == ["stop", "start", "serve"] and run.santa.server == "running"  # before: ["stop"]

@@ -879,6 +879,15 @@ def _start_dashboard_server(run: _Run) -> None:
         pass
 
 
+def _current_status(sandbox: Any) -> str | None:
+    """The status Archil reports now (an SDK handle's ``status`` is stale after stop/start); ``None`` if unknown."""
+    try:
+        refresh = getattr(sandbox, "refresh", None)
+        return getattr(refresh() if callable(refresh) else sandbox, "status", None)
+    except Exception:
+        return None
+
+
 def _restart_santa(run: _Run, *, restart_dashboard: bool) -> None:
     try:
         run.santa.start(wait=True)
@@ -958,7 +967,14 @@ def _spawn_elves_via_fork(
     failed (the caller deletes the forks and falls back to fresh sandboxes).
     """
     started = time.monotonic()
-    run.santa.stop(wait=True)  # if this raises, Santa was never stopped and the caller can fall back
+    try:
+        run.santa.stop(wait=True)
+    except Exception:
+        # stop() can raise after Archil accepted the stop (a status poll that ran out of retries, or a resent POST
+        # that was refused). Never let the caller fall back with Santa down: the elves would work for nothing.
+        if _current_status(run.santa) != "running":
+            _restart_santa(run, restart_dashboard=restart_dashboard)  # SantaRestartError if Santa cannot come back
+        raise
     try:
         errors = _run_parallel_setup(
             slot_names,
