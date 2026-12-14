@@ -38,6 +38,7 @@ CHAT_POLL_SECONDS = 2.0
 MAX_CHAT_READ_TRIES = 5  # downloads of a chat message (one per poll) before a failing one is reported unreadable
 _MENTION = re.compile(r"@([a-zA-Z0-9_-]+)")
 _AGENT_NAME = re.compile(r"elf-\d+|santa")  # mention tokens that must name a real teammate
+_BARE_LF = re.compile(r"(?<!\r)\n")  # how read_file shows a CRLF file's line breaks
 _SKIP_DIRS = [".git", "node_modules", "__pycache__", ".venv"]
 
 
@@ -530,14 +531,23 @@ class BridgeCore:
             remote = resolve_sandbox_path(self.cwd, path)
             real, mode = self._reject_symlink_escape(remote)  # edit what a link names, keeping its mode
             text = self._download(real).decode("utf-8")
-            count = text.count(old_string) if old_string else 0
+            old, new = old_string, new_string
+            count = text.count(old) if old else 0
+            crlf = count == 0 and "\r\n" in text and _BARE_LF.search(old) is not None
+            if crlf:
+                # read_file shows a CRLF file's lines without the "\r", so an old_string copied from it has "\n" line
+                # breaks: match them, and write new_string's, as the file's "\r\n".
+                old, new = _BARE_LF.sub("\r\n", old), _BARE_LF.sub("\r\n", new)
+                count = text.count(old)
             if count == 0:
-                raise ValueError("old_string not found in file")
+                hint = " (the file uses CRLF line endings; old_string was also tried with CRLF line breaks)"
+                raise ValueError("old_string not found in file" + (hint if crlf else ""))
             if count > 1 and not replace_all:
                 raise ValueError(f"old_string matches {count} times; add context or set replace_all=true")
-            updated = text.replace(old_string, new_string) if replace_all else text.replace(old_string, new_string, 1)
+            updated = text.replace(old, new) if replace_all else text.replace(old, new, 1)
             self._upload(real, updated.encode("utf-8"), mode)
-            return f"Edited {remote} ({count if replace_all else 1} replacement(s))"
+            note = ", with the file's CRLF line breaks" if crlf else ""
+            return f"Edited {remote} ({count if replace_all else 1} replacement(s){note})"
 
         return self._run("edit_file", {"path": path, "replace_all": replace_all}, go)
 

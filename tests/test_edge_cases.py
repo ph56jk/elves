@@ -246,16 +246,17 @@ def test_read_file_very_long_single_line_is_truncated_with_line_number(bridge):
     assert len(out) < 31_000
 
 
-def test_edit_file_crlf_requires_exact_match_and_preserves_other_endings(bridge):
+def test_edit_file_crlf_matches_lf_line_breaks_and_preserves_other_endings(bridge):
     core, sandbox = bridge
     original = "one\r\ntwo\r\nthree\r\n"
     core.write_file("crlf-edit.txt", original)
 
-    assert "ERROR" in core.edit_file("crlf-edit.txt", "two\n", "TWO\n")
-    assert uploaded(sandbox, "crlf-edit.txt") == original.encode()
-
-    assert "1 replacement" in core.edit_file("crlf-edit.txt", "two\r\n", "TWO\r\n")
+    # read_file shows these lines without "\r", so an LF line break in old_string matches the file's CRLF
+    assert "1 replacement" in core.edit_file("crlf-edit.txt", "two\n", "TWO\n")
     assert uploaded(sandbox, "crlf-edit.txt") == b"one\r\nTWO\r\nthree\r\n"
+
+    assert "1 replacement" in core.edit_file("crlf-edit.txt", "TWO\r\n", "two\r\n")
+    assert uploaded(sandbox, "crlf-edit.txt") == original.encode()
 
 
 def test_edit_file_empty_file_and_file_without_trailing_newline(bridge):
