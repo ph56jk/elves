@@ -129,7 +129,7 @@ def _checked_settings(env_file: Path) -> Settings:
     return settings
 
 
-@app.command()
+@app.command(rich_help_panel="Start")
 def demo(
     snapshot: Optional[Path] = typer.Argument(
         None, help="A job snapshot from `elves export` (default: the recorded live run bundled with Elves)."
@@ -182,7 +182,7 @@ def demo(
         _fail_friendly(exc, "Could not play the demo")
 
 
-@app.command()
+@app.command(rich_help_panel="Start")
 def init(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file.")) -> None:
     """Create the shared "elves-workshop" disk, reuse an existing one, or verify ELVES_DISK_ID."""
     from . import preflight
@@ -213,7 +213,7 @@ def init(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
         _fail_friendly(exc)
 
 
-@app.command()
+@app.command(hidden=True)
 def bridge(
     job: str = typer.Option(..., "--job", help="Job id."),
     agent: str = typer.Option(..., "--agent", help="Agent name, for example elf-1."),
@@ -249,7 +249,7 @@ def bridge(
         _fail_friendly(exc)
 
 
-@app.command()
+@app.command(rich_help_panel="Tools")
 def cleanup(
     job: Optional[str] = typer.Option(None, "--job", help="Only delete sandboxes of this job (see `elves jobs`)."),
     yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask before deleting the sandboxes of every job."),
@@ -298,7 +298,7 @@ def cleanup(
         )
 
 
-@app.command()
+@app.command(rich_help_panel="Start")
 def run(
     task: Optional[str] = typer.Argument(None, help="The coding task."),
     task_file: Optional[Path] = typer.Option(None, "--task-file", help="Read the coding task from a UTF-8 file."),
@@ -442,10 +442,10 @@ def run(
         raise typer.Exit(1)
 
 
-app.command(name="bench")(bench_command)  # options and help live in elves/bench.py
+app.command(name="bench", rich_help_panel="Tools")(bench_command)  # options and help live in elves/bench.py
 
 
-@app.command()
+@app.command(rich_help_panel="Watch")
 def watch(
     job: str = typer.Argument(..., help="Job id."),
     interval: float = typer.Option(1.5, "--interval", help="Refresh interval in seconds."),
@@ -484,7 +484,7 @@ def watch(
         _fail_friendly(exc)
 
 
-@app.command()
+@app.command(rich_help_panel="Watch")
 def jobs(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file.")) -> None:
     """List jobs stored on the workshop disk."""
     from rich.table import Table
@@ -514,7 +514,7 @@ def jobs(env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of
     console.print(table if found else "No jobs yet.")
 
 
-@app.command()
+@app.command(rich_help_panel="Start")
 def doctor(
     brains: Optional[str] = typer.Option(None, "--brains", help="Comma-separated brains to check (default: enabled brains)."),
     offline: bool = typer.Option(False, "--offline", help="Check CLI install, env filtering, and auth only without Archil probes."),
@@ -558,7 +558,7 @@ def doctor(
         _fail_friendly(exc)
 
 
-@app.command()
+@app.command(rich_help_panel="Results")
 def report(
     job: str = typer.Argument(..., help="Job id."),
     markdown: bool = typer.Option(False, "--markdown", help="Print the report as Markdown instead of publishing HTML."),
@@ -584,7 +584,7 @@ def report(
     console.print(f"Report for [bold]{job}[/bold]: {url}", soft_wrap=True)
 
 
-@app.command()
+@app.command(rich_help_panel="Results")
 def receipts(
     job: str = typer.Argument(..., help="Job id."),
     json_output: bool = typer.Option(False, "--json", help="Print claim receipts as JSON."),
@@ -618,7 +618,7 @@ def receipts(
     console.print(safe_text(verified_report.summary_line(), style="dim"), soft_wrap=True)
 
 
-@app.command()
+@app.command(rich_help_panel="Watch")
 def say(
     job: str = typer.Argument(..., help="Running job id."),
     message: str = typer.Argument(..., help="Message for the elves (@elf-N, @santa, @all)."),
@@ -640,7 +640,7 @@ def say(
     console.print(safe_text(f"Posted to {job} as {posted.agent} at {posted.ts_ms}."), soft_wrap=True)
 
 
-@app.command()
+@app.command(rich_help_panel="Results")
 def pull(
     job: str = typer.Argument(..., help="Job id."),
     dest: Optional[Path] = typer.Argument(None, help="Destination directory (default: ./<job-id>)."),
@@ -681,7 +681,7 @@ def pull(
     )
 
 
-@app.command()
+@app.command(rich_help_panel="Watch")
 def ps(
     job: Optional[str] = typer.Option(None, "--job", help="Only list sandboxes of this job."),
     env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
@@ -719,7 +719,7 @@ def ps(
     console.print(table)
 
 
-@app.command()
+@app.command(rich_help_panel="Watch")
 def disk(
     job: str = typer.Argument(..., help="Job id."),
     env_file: Path = typer.Option(Path(".env"), "--env-file", help="Path of the .env file."),
@@ -739,10 +739,10 @@ def disk(
     console.print(safe_text(tree), soft_wrap=False)  # object keys are file names agents chose
 
 
-app.command(name="hands")(hands_command)
+app.command(name="hands", rich_help_panel="Tools")(hands_command)
 
 
-@app.command(name="export")
+@app.command(name="export", rich_help_panel="Results")
 def export_job(
     job: str = typer.Argument(..., help="Job id (see `elves jobs`)."),
     out: Optional[Path] = typer.Argument(None, help="Snapshot file to write (default: ./<job>.snapshot.json.gz)."),
@@ -778,3 +778,4 @@ def export_job(
         soft_wrap=True,
     )
     console.print(safe_text(f"Replay it anywhere, no key needed: elves demo {target}", style="dim"), soft_wrap=True)
+
