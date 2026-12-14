@@ -7,6 +7,7 @@ or a prefix cut at a word that ends in "…". The package chips only change stat
 
 from __future__ import annotations
 
+import json
 import re
 from html import unescape
 from html.parser import HTMLParser
@@ -181,3 +182,17 @@ def test_the_stated_playback_speeds_are_the_ones_the_player_uses():
     assert f"played back at {speed}\u00d7, and at {fast}\u00d7 through quiet stretches (\u00bb on the clock)" in intro, intro
     assert "The clock always shows the run\u2019s own time." in intro
     assert 0 < speed < fast and quiet > 0
+
+
+def test_the_footer_explains_the_report_time_card_with_recorded_numbers():
+    html = INDEX.read_text(encoding="utf-8")
+    section = html[html.index('id="replay"') : html.index('id="how-it-works"')]
+    foot = _norm(unescape(re.sub(r"<[^>]+>", " ", section.split('<p class="replay-foot">', 1)[1].split("</p>", 1)[0])))
+    m = re.search(r"Time card reads (\d+)s because it is stamped before the ([\d.]+) s step .+ the ([\d.]+) s run total", foot)
+    assert m, foot
+    card, report_s, total_s = int(m.group(1)), float(m.group(2)), float(m.group(3))
+    assert f'Time</div><div class="v">{card}s<' in REPORT.read_text(encoding="utf-8")
+    rows = json.loads((ROOT / "docs" / "RESULTS.json").read_text(encoding="utf-8"))["rows"]
+    timings = next(row for row in rows if row["job_id"] == JOB)["step_timings"]
+    assert (report_s, total_s) == (timings["report_s"], timings["total_s"])
+    assert card == int(total_s - report_s), "the card is the total minus the report step"
