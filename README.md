@@ -1,7 +1,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/banner-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/img/banner-light.svg">
-  <img src="docs/img/banner.svg" alt="Elves: One command. A team of AI elves. Zero code on your laptop." width="100%">
+  <img src="docs/img/banner.svg" alt="Elves: One command. A team of AI elves. Their code runs only in Archil." width="100%">
 </picture>
 
 # Elves
@@ -85,7 +85,7 @@ Elves treats Archil as both the sandbox execution boundary and the shared contro
 
 - **Fork from a stopped Santa (`stop()` → `fork()` → `start()`):** After Santa commits `CONTRACT.md` in `/work`, Elves stops Santa once (Archil refuses to fork a running or paused sandbox that has a disk mounted; both failed in our live spike), forks all elf sandboxes in parallel, then starts Santa and his dashboard again: `8.8 s` for the whole sequence in Runs `#8–#10` (`9.3–10.0 s` full spawn phase), with fresh-sandbox fallback.
 - **Per-job shared mount (`SandboxMountSpec`):** Every sandbox mounts only `jobs/<job_id>` at `/workshop`, keeping `/workshop/repo.git`, board, chat, logs, and reports isolated per job on one `elves-workshop` disk.
-- **Sandbox execution & file transfer (`Sandbox.exec`, `Sandbox.run`, `Sandbox.files.upload_file`):** All git, package install, test runs, background HTTP servers, and bounded file reads/writes happen inside `node:24-bookworm` sandboxes—never on your laptop.
+- **Sandbox execution & file transfer (`Sandbox.exec`, `Sandbox.run`, `Sandbox.files.upload_file`):** All agent and Santa git work, package installs, test runs, background HTTP servers, and bounded file reads/writes happen inside `node:24-bookworm` sandboxes. On your laptop, Elves only reads the exported git bundle (`elves receipts`) or clones it without running its code (`elves pull`).
 - **Live HTTP exposure & public-URL QA (`Sandbox.expose_port`):** Publishes HTTPS URLs for the live app on port `3000` and the auto-refreshing job dashboard on port `8080`; the QA elf's MCP tool calls execute in Santa's sandbox (no separate QA sandbox) and test the app's own `expose_port` URL, never localhost—in the bundled Run `#10` the QA elf reported that it passed `138` checks with API requests and Playwright headless Chromium (its own count: the tool log keeps its five `bash` commands, not their output).
 - **Zero-SSH shared object bus (`Disk.put_object` / `get_object` / `append_object` / `list_objects`):** Powers `elves watch`, human chat injection (`elves say`), board coordination, JSONL audit logs, `PATCH_NOTES.md`, and offline claim verification (`elves receipts`).
 - **7-day report sharing (`Disk.share`):** Mints a bearer share link (`expires_in=604800`) to a self-contained HTML report with SVG swimlanes, merge graphs, and claim receipts.
@@ -128,7 +128,7 @@ Every command except `elves demo` (which never reads `.env`) accepts `--env-file
 
 Elves publishes explicit software boundaries instead of relying on prompt politeness alone:
 
-- **No local shell or laptop file writes from agent brains:** `claude` runs with `--tools ""` and `--strict-mcp-config`, `codex` strips `apply_patch_tool_type` and `shell_type` via `elves/brains/codex.py::strip_model_catalog` with 10 local-execution `--disable` flags and an empty `-C` directory, and every tool routes through `elves/bridge.py` into per-job Archil sandboxes (`tests/test_fix_planning_isolation.py`, `tests/test_security_audit.py::test_bridge_bash_is_sent_to_the_sandbox_not_executed_on_the_host`).
+- **No local shell or file-write tools for agent brains:** `claude` runs with `--tools ""` and `--strict-mcp-config`, `codex` strips `apply_patch_tool_type` and `shell_type` via `elves/brains/codex.py::strip_model_catalog` with 10 local-execution `--disable` flags and an empty `-C` directory, and every tool routes through `elves/bridge.py` into per-job Archil sandboxes (`tests/test_fix_planning_isolation.py`, `tests/test_security_audit.py::test_bridge_bash_is_sent_to_the_sandbox_not_executed_on_the_host`). Claude Code still keeps its own session files on the laptop, as for any `claude -p` run; only Santa passes `--no-session-persistence` (Codex runs with `--ephemeral`).
 - **No forwarding of ambient API keys or billing tokens to brains:** `elves/config.py::load_settings` does not mutate `os.environ`, and `elves/brains/base.py::filter_env` / `elves/brain_runner.py::clean_claude_env` keep a small operational allowlist while explicitly denying API keys, auth tokens, passwords, and secrets (`tests/test_env_isolation.py::test_clean_claude_env_uses_minimal_allowlist_with_fake_base`, `tests/test_brains.py::test_filter_env_secret_denial_wins_over_explicit_extras`).
 - **No unvetted or API-metered CLI adapters enabled by default:** `devin` and `pi` remain disabled in `elves/brains/__init__.py` (`tests/test_brains.py::test_adapter_registry_metadata`).
 - **No hook, filter driver, or submodule execution during `elves pull`:** `elves/pull.py::pull_job` clones exported bundles with user/system git config disabled, `transfer.fsckObjects=true`, `core.symlinks=false`, `submodule.recurse=false`, and case-collision rejection (`tests/test_pull_hardening.py`).

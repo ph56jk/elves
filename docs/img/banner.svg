@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="260" viewBox="0 0 1200 260" role="img" aria-labelledby="ba-title ba-desc">
-  <title id="ba-title">Elves — One command. A team of AI elves. Zero code on your laptop.</title>
+  <title id="ba-title">Elves — One command. A team of AI elves. Their code runs only in Archil.</title>
   <desc id="ba-desc">Adaptive Minimal Tech banner showing Elves wordmark, tagline, verified benchmark strip, and a geometric fork diagram: santa is stopped, forked with sandbox.fork() into elf-1, elf-2 (claude) and elf-3 (codex) and started again, in 8.8 s.</desc>
   <style>
     .ba-root {
@@ -79,7 +79,7 @@
 
       <rect class="ba-accent" x="0" y="64" width="64" height="3" rx="1.5"/>
 
-      <text class="b-sans ba-ink" x="0" y="102" font-size="21" font-weight="650" letter-spacing="-0.015em">One command. A team of AI elves. Zero code on your laptop.</text>
+      <text class="b-sans ba-ink" x="0" y="102" font-size="21" font-weight="650" letter-spacing="-0.015em">One command. A team of AI elves. Their code runs only in Archil.</text>
       <text class="b-sans ba-muted" x="0" y="130" font-size="14.5">Brains stay local with 0 local tools. Hands run in isolated Archil sandboxes.</text>
 
       <g transform="translate(0, 152)">

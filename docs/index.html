@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Elves — One command. A team of AI elves. Zero code on your laptop.</title>
+<title>Elves — One command. A team of AI elves. Their code runs only in Archil.</title>
 <meta name="description" content="Brains on your laptop. Hands in Archil sandboxes. One shared workbench. A team of AI elves plans, builds, tests, merges, and ships live apps with zero local tools.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#090b0d">
@@ -11,7 +11,7 @@
 <!-- Open Graph -->
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://ph56jk.github.io/elves/">
-<meta property="og:title" content="Elves — One command. A team of AI elves. Zero code on your laptop.">
+<meta property="og:title" content="Elves — One command. A team of AI elves. Their code runs only in Archil.">
 <meta property="og:description" content="Brains on your laptop. Hands in Archil sandboxes. 10/10 Phase 5 live runs done (+1 baseline), 0 merge conflicts, 51/51 HTTP checks (runs #8–#10). Try it with no key: elves demo.">
 <meta property="og:image" content="https://ph56jk.github.io/elves/img/og.png">
 <meta property="og:image:width" content="1200">
@@ -19,7 +19,7 @@
 
 <!-- Twitter Card -->
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Elves — One command. A team of AI elves. Zero code on your laptop.">
+<meta name="twitter:title" content="Elves — One command. A team of AI elves. Their code runs only in Archil.">
 <meta name="twitter:description" content="Brains on your laptop. Hands in Archil sandboxes. 10/10 Phase 5 live runs done (+1 baseline), 0 merge conflicts, 51/51 HTTP checks (runs #8–#10). Try it with no key: elves demo.">
 <meta name="twitter:image" content="https://ph56jk.github.io/elves/img/og.png">
 
@@ -1329,7 +1329,7 @@
   <div class="wrap">
     <p class="kicker">Architecture</p>
     <h2 id="arch-title">Brains stay home. Hands run in Archil.</h2>
-    <p class="intro">Every sandbox mounts only its own <code>jobs/&lt;id&gt;/</code> directory from one shared Archil disk at <code>/workshop</code>. Agents never touch your host filesystem or other jobs' artifacts.</p>
+    <p class="intro">Every sandbox mounts only its own <code>jobs/&lt;id&gt;/</code> directory from one shared Archil disk at <code>/workshop</code>. No sandbox mounts your host filesystem or another job's folder.</p>
 
     <figure class="arch-frame">
       <a class="arch-scroll" href="img/architecture.svg"><img src="img/architecture.svg" alt="Elves architecture diagram showing local Claude and Codex brains with 0 local tools talking via MCP stdio to elves bridge, which drives Santa and elf Archil sandboxes sharing a per-job /workshop mount on one Archil disk." width="1000" height="600"></a>
