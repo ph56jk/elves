@@ -523,12 +523,24 @@ class WatchView:
         usage = None
         if self.meta:
             usage = next((u for u in reversed(self.meta.sandboxes) if u.agent == row.agent and u.sandbox_id), None)
+        borrowed = False
+        if usage is None and row.agent == "qa-elf" and self.meta:
+            # The QA elf runs inside Santa's sandbox (orchestrator passes run.santa.id), so it has no
+            # usage row of its own; showing "-" would pretend it ran nowhere.
+            usage = next((u for u in reversed(self.meta.sandboxes) if u.agent == "santa" and u.sandbox_id), None)
+            borrowed = usage is not None
         if usage is None:
             return Text("-", style=MUTED_STYLE)
         short = short_sandbox_id(usage.sandbox_id)
         if glyphs.ellipsis != "…":
             short = short.replace("…", "~")
         live = usage.ended_ms is None
+        if borrowed:
+            # Wide frames name the sandbox; narrow ones only whose it is — the full id plus the
+            # annotation would widen the column for every row and starve the Now/fold columns.
+            if wide:
+                return Text(f"{short} (santa's)", style="" if live else MUTED_STYLE)
+            return Text("(santa's)", style="" if live else MUTED_STYLE)
         if wide:
             return Text(f"{short} ({'live' if live else 'done'})", style="" if live else MUTED_STYLE)
         return Text(short, style="" if live else MUTED_STYLE)
@@ -1233,6 +1245,18 @@ def snapshot_at(
         for agent, entry in orig_board.items():
             if entry.updated_ms > 0 and clamped >= entry.updated_ms:
                 board_map[agent] = entry
+
+    # Brain labels are display metadata the live board never recorded on every row: Santa writes his
+    # own entries without one, so a rebuild or an overlay of the recorded rows would otherwise drop
+    # the tag the replay showed him with from the start. Fill the gaps from the team table (which the
+    # view layer falls back to as well) and, for Santa, from the same fallback the seeding used.
+    if orig_meta is not None:
+        for agent, entry in list(board_map.items()):
+            if entry.brain is not None:
+                continue
+            fallback = (orig_meta.team.get(agent) if orig_meta.team else None) or (santa_brain if agent == "santa" else None)
+            if fallback:
+                board_map[agent] = entry.model_copy(update={"brain": fallback})
 
     reconstructed_board = sorted(board_map.values(), key=lambda entry: entry.agent)
 
