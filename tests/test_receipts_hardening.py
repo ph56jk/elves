@@ -174,3 +174,15 @@ def test_a_delivery_claim_after_a_negation_in_the_same_sentence_is_still_checked
 )
 def test_a_file_the_elf_waits_for_or_never_pushed_is_not_a_delivery_claim(message):
     assert _kind(_receipts(message, agent="elf-2", facts=FILE_FACTS), "file") == [("src/api.js", "verified")]
+
+
+# ----------------------------------------------------------------------------- Santa's failure counts
+
+
+def test_a_santa_failure_claim_is_verified_only_when_every_count_matches():
+    assert _kind(_receipts("10 pass, 2 fail", agent="santa", summary=FAILED_2), "tests") == [
+        ("10 pass, 2 fail", "verified")
+    ]
+    # The same failed count with other pass counts may be an earlier run of the heal loop: indirect evidence only.
+    for message in ("5 pass, 2 fail", "15 tests, 13 passed, 2 failed"):
+        assert [v for _, v in _kind(_receipts(message, agent="santa", summary=FAILED_2), "tests")] == ["consistent"]

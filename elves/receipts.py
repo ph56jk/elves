@@ -736,7 +736,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                 verdict = "contradicted"
                 evidence = "claimed pass/fail counts are impossible for the stated total"
             elif agent == "santa" and failure_claim:
-                if final_tests_passed is False and final_failed == c_fail:
+                if final_tests_passed is False and final_failed == c_fail and c_pass in (None, final_passed):
                     verdict = "verified"
                     evidence = f"matches the final integration run ({final_failed} failed)"
                 elif final_tests_passed is False:
