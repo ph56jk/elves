@@ -252,3 +252,43 @@ def test_failed_e2e_job_exports_bundle_on_disk_when_commits_exist(monkeypatch):
     assert e2e_summary["bundle_key"] == bundle_key(e2e.job_id)
     bundle = e2e.world.disk.text(bundle_key(e2e.job_id))
     assert "refs/heads/main" in bundle and "refs/remotes/origin/elf-1/store" in bundle
+
+
+def test_pull_imports_the_elf_branches_santa_held_as_remote_tracking_refs(tmp_path):
+    """Santa's bundle carries each elf branch as refs/remotes/origin/<branch> (he fetched them from repo.git).
+
+    A plain clone copies only refs/heads/*, so the pull used to come with main alone and count "origin" (origin/HEAD)
+    as a branch; the branches the report and the receipts name were missing from the pulled repository.
+    """
+    repo = tmp_path / "santa-work"
+    repo.mkdir()
+    git = ["git", "-C", str(repo), "-c", "user.name=santa", "-c", "user.email=santa@elves.local"]
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    (repo / "README.md").write_text("# Demo\n", encoding="utf-8")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "chore: init"], check=True)
+    subprocess.run([*git, "checkout", "-q", "-b", "elf-1/store"], check=True)
+    (repo / "store.js").write_text("module.exports = {};\n", encoding="utf-8")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "feat: store"], check=True)
+    store = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run([*git, "checkout", "-q", "main"], check=True)
+    main = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    # what Santa's /work holds after `git fetch origin`: the elf branch only as a remote-tracking ref
+    subprocess.run([*git, "update-ref", "refs/remotes/origin/elf-1/store", store], check=True)
+    subprocess.run([*git, "update-ref", "refs/remotes/origin/main", main], check=True)
+    subprocess.run([*git, "branch", "-q", "-D", "elf-1/store"], check=True)
+    bundle = tmp_path / "repo.bundle"
+    subprocess.run([*git, "bundle", "create", str(bundle), "--all"], check=True, capture_output=True)
+
+    disk = MemDisk()
+    job_id = "20261210-demo-pull"
+    disk.put_object(bundle_key(job_id), bundle.read_bytes(), "application/octet-stream")
+    pulled = pull_job(disk, job_id, dest=tmp_path / "code")
+
+    assert pulled.branches == ["main", "origin/elf-1/store", "origin/main"]
+    shown = subprocess.run(
+        ["git", "-C", str(pulled.dest), "show", "origin/elf-1/store:store.js"], check=True, capture_output=True, text=True
+    )
+    assert shown.stdout == "module.exports = {};\n"
+    assert not (pulled.dest / "store.js").exists()  # only main is checked out

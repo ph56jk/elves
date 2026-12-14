@@ -743,3 +743,47 @@ def test_demo_final_frame_closes_every_agent_and_shows_chat_in_utc(path, tmp_pat
     banner = Console(file=io.StringIO(), width=160, color_system=None, force_terminal=False, record=True)
     banner.print(render_watch_view(snapshot_at(data, end_ms, speed=20.0), live=True))
     assert "Replay: 20x speed" in banner.export_text() and "Replay: Replay" not in banner.export_text()
+
+
+@pytest.mark.parametrize("path", snapshot_mod.bundled_snapshots(), ids=lambda p: p.name)
+def test_demo_pull_brings_the_elf_branches_and_a_used_folder_fails_before_the_replay(path, tmp_path):
+    """The cycle-4 ux judge got main alone ("3 branch(es)": main, origin, origin/main) and, on a second try with the
+    same --pull folder, waited through the whole replay to read "Network or operating-system error"."""
+    import shutil
+
+    from elves.demo import DemoError
+
+    if shutil.which("git") is None:
+        pytest.skip("git is needed to import the bundle")
+    snap = load_snapshot(path)
+    bundle = tmp_path / "repo.bundle"
+    bundle.write_bytes(snap.objects["export/repo.bundle"])
+    heads = subprocess.run(["git", "bundle", "list-heads", str(bundle)], check=True, capture_output=True, text=True)
+    elf_refs = sorted(
+        "origin/" + ref.split("refs/remotes/origin/", 1)[1]
+        for ref in heads.stdout.split()
+        if ref.startswith("refs/remotes/origin/") and ref != "refs/remotes/origin/main"
+    )
+    assert len(elf_refs) >= 3
+
+    console = Console(file=io.StringIO(), width=400, color_system=None, force_terminal=False, record=True)
+    run_demo(snap, console=console, replay=False, report_path=tmp_path / "r.html", open_browser=False, pull_dest=tmp_path / "code")
+    text = console.export_text()
+    assert f" commit(s), {len(elf_refs)} elf branch(es)) imported" in text
+    assert "Branches: " + ", ".join(elf_refs) in text
+    for ref in elf_refs:
+        subprocess.run(["git", "-C", str(tmp_path / "code"), "rev-parse", "--verify", "-q", ref], check=True, capture_output=True)
+
+    # The header names the task without its Markdown "#", and step 1/3 starts with the ledger `elves disk` prints
+    assert re.search(r"Task\s+#", text) is None and re.search(r"Task\s+\w", text)
+    ledger = re.search(r"Archil ledger: (\d+) sandboxes \(1 created, (\d+) forked\)", text)
+    assert ledger and int(ledger.group(1)) == int(ledger.group(2)) + 1
+    assert " snapshot objects (" in text and " disk objects (" not in text  # the snapshot leaves repo.git/ out
+
+    again = Console(file=io.StringIO(), width=400, color_system=None, force_terminal=True, record=True)
+    with pytest.raises(DemoError, match="not an empty folder"):
+        run_demo(
+            snap, console=again, replay=True, report_path=tmp_path / "r2.html", open_browser=False,
+            pull_dest=tmp_path / "code", sleep_fn=lambda s: pytest.fail("the replay started before the --pull check"),
+        )
+    assert again.export_text() == ""

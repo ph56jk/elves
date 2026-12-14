@@ -333,6 +333,12 @@ def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
                 None, "clone", "--no-checkout", "--template=", "--no-hardlinks", str(bundle_file), str(target),
                 what="git clone of bundle",
             )
+            # Santa's bundle holds the elves' branches as his remote-tracking refs (refs/remotes/origin/elf-1/...),
+            # which a clone leaves out; fetch them too, so the branches the report and the receipts name exist here.
+            git.must(
+                target, "fetch", "-q", "--no-tags", "--no-recurse-submodules", str(bundle_file),
+                "+refs/remotes/origin/*:refs/remotes/origin/*", what="git fetch of the elf branches",
+            )
             has_head = git.run("rev-parse", "--verify", "-q", "HEAD^{commit}", repo=target).returncode == 0
             if has_head:
                 problems, warnings, symlinks = inspect_tree(_tree_entries(git, target))
@@ -352,8 +358,9 @@ def pull_job(disk: Any, job_id: str, dest: Path | None = None) -> PullResult:
 
         count_text = git.output(target, "rev-list", "--count", "HEAD")
         commits = int(count_text) if (count_text.isascii() and count_text.isdigit()) else 0
-        branches_raw = git.output(target, "branch", "-a", "--format=%(refname:short)")
-        branches = [line.strip() for line in branches_raw.splitlines() if line.strip()]
+        # main, then the elves' branches as origin/<branch>; origin/HEAD only points at origin/main, so it is left out
+        refs = git.output(target, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
+        branches = [ref.split("/", 2)[2] for ref in refs.splitlines() if ref.count("/") >= 2 and not ref.endswith("/HEAD")]
         graph = git.output(target, "log", "--graph", "--oneline", "--decorate", "--all", "-n", "25")
 
     patch_notes_path: Path | None = None

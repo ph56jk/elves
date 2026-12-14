@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import re
+import shutil
 import time
 import unicodedata
 import webbrowser
@@ -187,10 +188,12 @@ def _header(snapshot: JobSnapshot, meta: Any, source_label: str, sep: str = " ·
     table.add_column(overflow="fold")  # wrap long paths: an ellipsis is not printable on every console
     # Everything below comes from the snapshot file or from agent-written objects: print it literally (no markup,
     # no control sequences).
-    task = (getattr(meta, "task", "") or "").strip().splitlines()
+    from .watch import _task_headline
+
+    task = _task_headline(getattr(meta, "task", "") or "")  # the first line of a task file, without its Markdown "#"
     table.add_row("Job", safe_text(snapshot.job_id))
     if task:
-        table.add_row("Task", safe_text(task[0][:100]))
+        table.add_row("Task", safe_text(task[:100]))
     if meta is not None:
         table.add_row("Recorded", safe_text(f"{meta.created_at or '-'}{sep}status {meta.status}{sep}mode {meta.mode}"))
         table.add_row("Team", safe_text(f"Santa + {_team_line(meta)}"))
@@ -304,6 +307,32 @@ def report_target(report_path: Path | None) -> Path | None:
     return target
 
 
+def pull_target(pull_dest: Path | None) -> Path | None:
+    """Where --pull imports the code; checked before the replay, so a used folder fails now, not after it."""
+    if pull_dest is None:
+        return None
+    target = Path(pull_dest).resolve()
+    try:
+        used = target.exists() and (not target.is_dir() or any(target.iterdir()))
+    except OSError as exc:
+        raise DemoError(f"Cannot import the code into {target} ({exc.strerror or exc}); pass --pull with a new or empty folder.") from exc
+    if used:
+        raise DemoError(f"Cannot import the code into {target}: it is not an empty folder; pass --pull with a new or empty folder.")
+    if shutil.which("git") is None:
+        raise DemoError("--pull needs git on PATH to import the recorded git bundle; install git, or leave out --pull.")
+    return target
+
+
+def demo_ledger_line(ledger: Any, snapshot: JobSnapshot, sep: str) -> str:
+    """The ledger `elves disk` prints first; objects are counted in the snapshot, which leaves the git objects out."""
+    from .archil_ledger import format_archil_ledger_line
+
+    line = format_archil_ledger_line(ledger)
+    if snapshot.skipped:
+        line = line.replace(" disk object", " snapshot object", 1)
+    return line.replace(" · ", sep)
+
+
 def _clip(text: Any, limit: int) -> str:
     flat = " ".join(str(text or "").split())
     if len(flat) <= limit:
@@ -386,9 +415,18 @@ def run_demo(
     sep = " · " if can_draw(console, "·") else " - "
     arrow = "→" if can_draw(console, "→") else "->"
     target = report_target(report_path)  # checked up front: a bad --report fails now, not after the replay
+    pull_to = pull_target(pull_dest)  # and so is the --pull folder
     console.print(_header(snapshot, meta, source_label, sep, summary))
 
     console.rule("[bold]1/3 The shared Archil disk this job coordinated on[/bold] (elves disk)")
+    from .archil_ledger import build_archil_ledger
+
+    try:
+        ledger = build_archil_ledger(disk, job, meta=meta, summary=summary)
+    except Exception:  # best effort, like the summary: a snapshot from an older Elves may lack what it counts
+        ledger = None
+    if ledger is not None:
+        console.print(safe_text(demo_ledger_line(ledger, snapshot, sep), style="bold"))
     tree = compact_disk_tree(disk, job, ascii_only=not can_draw(console, "├└│…"))
     console.print(safe_text(tree), soft_wrap=False)  # object keys are names agents chose
     for prefix, count in sorted(snapshot.skipped.items()):
@@ -450,18 +488,24 @@ def run_demo(
                 console.print(safe_text("          opened in your browser", style="dim"))
 
     pulled_to: Path | None = None
-    if pull_dest is not None:
+    if pull_to is not None:
         from .pull import pull_job
 
-        pulled = pull_job(disk, job, dest=pull_dest)
+        try:
+            pulled = pull_job(disk, job, dest=pull_to)
+        except (OSError, RuntimeError, ValueError) as exc:  # the folder filled up meanwhile, git failed, ...
+            raise DemoError(f"The demo played, but --pull could not import the code: {exc}") from exc
         pulled_to = pulled.dest
+        elf_branches = [b for b in pulled.branches if b.startswith("origin/") and b[len("origin/"):] not in pulled.branches]
         console.print(
             safe_text(
-                f"Code:     {pulled.dest} ({pulled.commits} commit(s), {len(pulled.branches)} branch(es)) "
+                f"Code:     {pulled.dest} ({pulled.commits} commit(s), {len(elf_branches)} elf branch(es)) "
                 "imported from the recorded git bundle; zero agent code was executed.",
             ),
             soft_wrap=True,
         )
+        if elf_branches:
+            console.print(safe_text("Branches: " + ", ".join(elf_branches), style="dim"), soft_wrap=True)
     else:
         console.print(safe_text("Code:     add --pull DIR to import the code the elves wrote (git bundle, nothing runs)", style="dim"))
 

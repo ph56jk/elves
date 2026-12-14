@@ -29,7 +29,7 @@ Start here when you have no Archil key yet: replays a recorded real run on your 
 | `--no-replay` | off | Skip the animated replay; print the final dashboard frame. |
 | `--report PATH` | `elves-demo-report.html` | Where to write the HTML report; a folder gets `elves-demo-report.html` inside it. Checked before the replay starts. |
 | `--no-open` | off | Do not open the report in a browser (it is never opened when stdin is not a terminal). |
-| `--pull DIR` | none | Also import the code the elves wrote from the recorded git bundle into `DIR` (nothing runs). |
+| `--pull DIR` | none | Also import the code the elves wrote from the recorded git bundle into `DIR` (nothing runs): `main` plus every elf branch as `origin/<branch>` (for example `origin/elf-1/store`). `DIR` must be new or empty and git must be on PATH; both are checked before the replay starts. |
 
 ## `elves init`
 
@@ -154,7 +154,7 @@ Displays the shared-disk object hierarchy for one job (`task.md`, `plan.json`, `
 
 ## `elves pull JOB [DEST]`
 
-Imports the finished repository from the shared disk git bundle (`jobs/<job>/export/repo.bundle`, kept out of the publicly served `result/` folder, capped at 1 GiB, re-exported after QA repairs, and also exported best-effort on failure once commits exist; jobs from older versions are read from `result/repo.bundle`) into `DEST` (or `./<job>`) via `disk.get_object` and `git clone` without executing any agent code locally. Git runs with your user and system git config switched off (no filter drivers such as git-lfs, no hooks, no fsmonitor), objects are fsck-checked, trees with case-colliding paths or `.git` look-alikes are refused, symlinks are checked out as plain files (listed as warnings, flagged when they point outside the repository) and submodules are never fetched. On any failure the destination is left as it was. The pulled files are agent-written code: inspect them before running commands from the folder on your laptop.
+Imports the finished repository from the shared disk git bundle (`jobs/<job>/export/repo.bundle`, kept out of the publicly served `result/` folder, capped at 1 GiB, re-exported after QA repairs, and also exported best-effort on failure once commits exist; jobs from older versions are read from `result/repo.bundle`) into `DEST` (or `./<job>`) via `disk.get_object` and `git clone` without executing any agent code locally. The elves' branches, which the bundle holds as Santa's `refs/remotes/origin/*`, are fetched as well, so `git log origin/elf-1/store` works on the branches the report and the receipts name. Git runs with your user and system git config switched off (no filter drivers such as git-lfs, no hooks, no fsmonitor), objects are fsck-checked, trees with case-colliding paths or `.git` look-alikes are refused, symlinks are checked out as plain files (listed as warnings, flagged when they point outside the repository) and submodules are never fetched. On any failure the destination is left as it was. The pulled files are agent-written code: inspect them before running commands from the folder on your laptop.
 
 | Option | Default | Meaning |
 |---|---|---|
