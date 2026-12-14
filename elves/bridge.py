@@ -266,13 +266,20 @@ def scan(p, shown):
                     sys.exit(0)
     except OSError:
         pass
+# As in _LIST_SCRIPT: os.walk yields nothing for a missing path, which would read as "(no matches)".
+if not os.path.lexists(root):
+    print(f"missing path: {root}", file=sys.stderr)
+    sys.exit(2)
 if os.path.isfile(root):
     scan(root, os.path.basename(root))
-else:
+elif os.path.isdir(root):
     for dp, dn, fn in os.walk(root):
         dn[:] = sorted(d for d in dn if d not in skip)
         for f in sorted(fn):
             scan(os.path.join(dp, f), os.path.relpath(os.path.join(dp, f), root))
+else:
+    print(f"not a regular file or directory: {root}", file=sys.stderr)
+    sys.exit(2)
 """
 
 
