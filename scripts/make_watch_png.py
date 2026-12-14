@@ -22,6 +22,7 @@ from rich.console import Console
 
 import elves.snapshot as snapshot_mod
 from elves import watch
+from elves.demo import auto_speed
 
 ROOT = Path(__file__).resolve().parents[1]
 JOB = "20261210-1622Z-north-pole-workshop-dashboard"
@@ -41,10 +42,11 @@ def frame_svg(at_s: int, width: int = 120) -> str:
             break
     else:
         raise SystemExit(f"{JOB} is not bundled")
-    start, _ = watch.replay_time_bounds(data)
+    start, end = watch.replay_time_bounds(data)
+    speed = auto_speed((end - start) / 1000)  # what `elves demo` plays it at (30.7x for Run #10)
     with open(os.devnull, "w", encoding="utf-8") as sink:
         console = Console(record=True, width=width, force_terminal=True, color_system="truecolor", file=sink)
-        snapshot = watch.snapshot_at(data, start + at_s * 1000, speed=30.0)
+        snapshot = watch.snapshot_at(data, start + at_s * 1000, speed=speed)
         console.print(watch.render_watch_view(snapshot, live=True, tz=timezone.utc))
     return console.export_svg(title="elves demo · replay of real Run #10")
 

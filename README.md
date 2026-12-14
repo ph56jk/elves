@@ -25,6 +25,10 @@ uvx --from git+https://github.com/ph56jk/elves elves demo
 
 In a clone it is `uv run elves demo`; `elves demo secret-santa` replays the shorter Run #8 (3 elves, 5 minutes).
 
+![elves demo: the terminal dashboard replaying real Run #10, 5 minutes in](docs/img/watch.png)
+
+*`elves demo` replaying real Run #10 at +5m 00s in a 120-column terminal; `uv run --python 3.13 python scripts/make_watch_png.py` regenerates it from the bundled recording.*
+
 | Reliability | Speed | Verification |
 |---|---|---|
 | 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s to stop Santa, fork 3 or 6 elves and restart him · Todo API run #9: 238 s vs 724 s for run #6, before two speed-ups (3.04×, combined effect; like-for-like #7 → #8: 1.21×, n=1) | 109/109 elf-written app tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
@@ -280,15 +284,11 @@ Example `elves run` summary output (from live Run `#8`; interactive terminals al
 </details>
 
 <details>
-<summary>Screenshots: HTML report & live terminal dashboard</summary>
+<summary>Screenshot: the HTML report</summary>
 
 ![The HTML report elves demo writes for real Run #10](docs/img/report.png)
 
 *The top of the HTML report `elves demo` writes for real Run #10, 1400 px wide; `uv run --python 3.13 python scripts/make_report_png.py` regenerates it from the bundled recording.*
-
-![elves demo: the terminal dashboard replaying real Run #10, 5 minutes in](docs/img/watch.png)
-
-*`elves demo` replaying real Run #10 at +5m 00s in a 120-column terminal; `uv run --python 3.13 python scripts/make_watch_png.py` regenerates it from the bundled recording.*
 
 </details>
 

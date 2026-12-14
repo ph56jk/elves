@@ -362,6 +362,7 @@ def test_archil_docs_say_what_the_code_and_the_recorded_runs_show() -> None:
 
 def test_readme_watch_screenshot_is_the_run_10_replay_that_the_script_regenerates() -> None:
     """First-ten-minutes verifier, cycle 5: docs/img/watch.png showed the old dashboard of the baseline run."""
+    import hashlib
     import struct
 
     import elves.snapshot as snapshot_mod
@@ -372,12 +373,17 @@ def test_readme_watch_screenshot_is_the_run_10_replay_that_the_script_regenerate
     script = (ROOT / "scripts" / "make_watch_png.py").read_text(encoding="utf-8")
     assert 'JOB = "20261210-1622Z-north-pole-workshop-dashboard"' in script
     assert "default=300" in script and "width: int = 120" in script
+    # Cycle-7 judges: the PNG said "30x speed · +5m 00s / 15m 06s" after c757140 made it 15m 21s; the script now uses
+    # the demo's own speed, and the stale image must not come back.
+    assert "speed = auto_speed((end - start) / 1000)" in script
     bundled = {snapshot_mod.load_snapshot(path).job_id for path in snapshot_mod.bundled_snapshots()}
     assert "20261210-1622Z-north-pole-workshop-dashboard" in bundled
     png = (DOCS / "img" / "watch.png").read_bytes()
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     width, _height = struct.unpack(">II", png[16:24])
     assert width == 1482  # Rich's SVG export of a 120-column terminal; the old screenshot was 1220 wide
+    stale = "2262e4a3afed9ad9c213a8c262bbb119c3dafc0e5ff269ebe11b29020c2331bc"  # 30x · 15m 06s, orange contained line
+    assert hashlib.sha256(png).hexdigest() != stale
 
 
 def test_readme_first_screen_says_what_elves_does_and_puts_the_zero_key_demo_before_the_stats() -> None:
@@ -392,6 +398,7 @@ def test_readme_first_screen_says_what_elves_does_and_puts_the_zero_key_demo_bef
         f"Give Santa (the planner) one task. {lede}",
         "**No Archil key yet? Start here.**",
         "uvx --from git+https://github.com/ph56jk/elves elves demo\n",
+        "](docs/img/watch.png)",  # what the demo shows, before any table (cycle-7 first-ten-minutes judge)
         "| Reliability | Speed | Verification |",
         "*Phase 5* is the series of 10 live Archil runs",
         "**To run Elves for real:**",
