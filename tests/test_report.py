@@ -70,6 +70,12 @@ def test_report_is_self_contained_and_themed():
     assert "@import" not in html and "url(http" not in html and "cdn" not in html.lower()
 
 
+def test_chat_timestamp_footnote_covers_jobs_over_one_hour():
+    html = render_report_html(data())
+    assert "Timestamps are elapsed time since the job started (+M:SS, then +H:MM:SS)." in html
+    assert "Times are minutes:seconds since the job started." not in html
+
+
 def test_report_uses_enhanced_stylesheet_and_workshop_header():
     html = render_report_html(data())
     assert CSS == ENHANCED_CSS

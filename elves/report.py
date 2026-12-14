@@ -1012,7 +1012,7 @@ def render_report_html(
         out.append('<p class="muted">no messages</p>')
     out.append("</div>")
     if data.chat:
-        out.append('<p class="sub small">Times are minutes:seconds since the job started.</p>')
+        out.append('<p class="sub small">Timestamps are elapsed time since the job started (+M:SS, then +H:MM:SS).</p>')
 
     if receipts.total > 0:
         count_parts = [
