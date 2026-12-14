@@ -69,6 +69,13 @@ def test_offline_table_says_not_probed_and_uses_words_not_enum_names():
             "Elves could not run `claude auth status`",
         ),
         (_codex(isolation="not_logged_in", detail="codex login status failed: timed out"), "could not run `codex login"),
+        (
+            _codex(isolation="blocked_billing_risk", logged_in=True, billing_risk=True, auth_method="api key"),
+            "logged in with an API key, which bills per use",
+        ),
+        (_codex(isolation="not_logged_in", auth_method="chatgpt"), "`codex debug models` failed"),
+        (_claude(logged_in=True, auth_method="claude.ai", env_clean=False), "failed the environment check"),
+        (_codex(logged_in=True, auth_method="chatgpt", live_probed=True, local_tool_calls=1), "failed the live isolation"),
     ],
 )
 def test_each_problem_gets_the_same_fix_the_run_errors_give(result, needle):
@@ -88,11 +95,49 @@ def test_a_ready_claude_points_at_init_and_a_mock_run_and_codex_stays_optional()
     assert doctor_next_steps(DoctorReport(offline=False, results=[_claude(ok=True, live_probed=True)])) == []
 
 
+CLAUDE_OK = {"logged_in": True, "auth_method": "claude.ai", "ok": True}
+
+
+@pytest.mark.parametrize(
+    ("results", "ready"),
+    [
+        ([_claude(**CLAUDE_OK), _codex(installed=False, isolation="not_installed")], True),
+        ([_claude(**CLAUDE_OK), _codex(isolation="not_logged_in")], True),
+        ([_claude(**CLAUDE_OK), _codex(logged_in=True, billing_risk=True, isolation="blocked_billing_risk")], True),
+        ([_claude(**CLAUDE_OK), _codex(logged_in=True, auth_method="chatgpt", env_clean=False)], False),
+        ([_claude(isolation="not_logged_in"), _codex(logged_in=True, auth_method="chatgpt", ok=True)], False),
+        ([_codex(logged_in=True, auth_method="chatgpt", ok=True)], False),
+    ],
+    ids=["codex-missing", "codex-logged-out", "codex-billing-risk", "codex-logged-in-but-leaks", "no-claude", "codex-only"],
+)
+def test_exit_status_needs_claude_and_every_logged_in_brain_but_codex_is_optional(results, ready):
+    from elves.doctor import doctor_ready
+
+    report = DoctorReport(offline=True, results=results)
+    assert doctor_ready(report) is ready
+    assert doctor_ready(report, brains_explicit=True) is report.ok, "--brains: every listed brain must pass"
+
+
+def test_cli_exit_is_zero_with_claude_ready_and_codex_missing_unless_codex_was_asked_for(monkeypatch, tmp_path):
+    report = DoctorReport(
+        offline=True, results=[_claude(**CLAUDE_OK), _codex(installed=False, isolation="not_installed")]
+    )
+    monkeypatch.setattr(doctor, "run_doctor", lambda settings, **kw: report)
+    monkeypatch.chdir(tmp_path)
+    default = runner.invoke(app, ["doctor", "--offline"])
+    assert default.exit_code == 0, default.output
+    assert "Codex is optional" in " ".join(default.stdout.split())
+    assert runner.invoke(app, ["doctor", "--offline", "--brains", "claude,codex"]).exit_code == 1
+    assert runner.invoke(app, ["doctor", "--offline", "--json"]).exit_code == 0
+
+
 def test_the_demo_is_offered_only_when_a_recording_ships(monkeypatch):
     report = DoctorReport(offline=True, results=[_claude(isolation="not_logged_in")])
     assert not any("elves demo" in step for step in doctor_next_steps(report))
     monkeypatch.setattr(snapshot_mod, "bundled_snapshots", lambda: ["run10.snapshot.json.gz"])
     assert any(step.startswith("No Archil key yet? `elves demo`") for step in doctor_next_steps(report))
+    live = DoctorReport(offline=False, results=report.results)
+    assert not any("elves demo" in step for step in doctor_next_steps(live)), "a live doctor already has a key"
 
 
 def test_cli_prints_the_next_steps_after_the_table_and_keeps_json_and_exit_code(monkeypatch, tmp_path):

@@ -574,6 +574,21 @@ def _tools_cell(result: BrainDoctorResult) -> str:
     return f"{result.mcp_tool_calls} / {result.local_tool_calls}"
 
 
+def doctor_ready(report: DoctorReport, *, brains_explicit: bool = False) -> bool:
+    """The exit status of `elves doctor`: could a real run start?
+
+    Brains named with --brains must all pass. By default Claude must pass (Santa always plans with it), and so must any
+    other brain that is logged in. A brain that is only missing, logged out or on billing-risk auth is optional: it is
+    reported and gets a next step, but does not fail the check.
+    """
+    if brains_explicit:
+        return report.ok
+    claude = [result for result in report.results if result.brain == "claude"]
+    if not claude or not all(result.ok for result in claude):
+        return False
+    return all(result.ok for result in report.results if result.logged_in and not result.billing_risk)
+
+
 def doctor_next_steps(report: DoctorReport) -> list[str]:
     """One line per thing to do next, in the same words as the `elves run` error hints (Claude required, Codex optional)."""
     from .preflight import CLAUDE_INSTALL_COMMAND
@@ -582,7 +597,13 @@ def doctor_next_steps(report: DoctorReport) -> list[str]:
     for result in report.results:
         if result.ok or not result.enabled:
             continue
-        if result.brain == "claude":
+        if result.logged_in and not result.billing_risk:
+            check = "live isolation probe" if result.live_probed else "environment check"
+            steps.append(
+                f"`{result.brain}` is logged in but failed the {check} (see Detail), so Elves will not run it until "
+                "that passes."
+            )
+        elif result.brain == "claude":
             if result.isolation == "not_installed":
                 steps.append(
                     f"Install Claude Code (`{CLAUDE_INSTALL_COMMAND}`), run `claude` and log in with your claude.ai "
@@ -604,20 +625,27 @@ def doctor_next_steps(report: DoctorReport) -> list[str]:
                     "`claude auth status`). Santa always plans with Claude, so every real run needs it."
                 )
         elif result.brain == "codex":
+            optional = "Codex is optional (only for codex elves, e.g. --team claude:2,codex:1)"
             if result.isolation == "not_installed":
+                steps.append(f"{optional}: install it with `npm install -g @openai/codex`, then run `codex login`.")
+            elif result.billing_risk:
                 steps.append(
-                    "Codex is optional (only for codex elves, e.g. --team claude:2,codex:1): install it with "
-                    "`npm install -g @openai/codex`, then run `codex login`."
+                    f"{optional}. It is logged in with an API key, which bills per use, so Elves will not use it: "
+                    "run `codex login` with your ChatGPT subscription instead."
                 )
             elif "login status failed" in result.detail:
                 steps.append(
-                    "Codex is optional (only for codex elves). Elves could not run `codex login status` "
-                    "(see Detail); run it yourself, and `codex login` if it says you are logged out."
+                    f"{optional}. Elves could not run `codex login status` (see Detail); run it yourself, and "
+                    "`codex login` if it says you are logged out."
                 )
-            elif not result.logged_in:
+            elif result.auth_method == "chatgpt":
                 steps.append(
-                    "Codex is optional (only for codex elves): run `codex login` with your ChatGPT subscription "
-                    "(check with `codex login status`)."
+                    f"{optional}. It is logged in, but `codex debug models` failed (see Detail), so Elves cannot "
+                    "start it isolated yet."
+                )
+            else:
+                steps.append(
+                    f"{optional}: run `codex login` with your ChatGPT subscription (check with `codex login status`)."
                 )
     claude_ready = any(result.brain == "claude" and result.ok for result in report.results)
     if claude_ready and report.offline:
@@ -631,7 +659,7 @@ def doctor_next_steps(report: DoctorReport) -> list[str]:
         recorded = bool(bundled_snapshots())
     except Exception:
         recorded = False
-    if recorded:
+    if recorded and report.offline:
         steps.append("No Archil key yet? `elves demo` replays a recorded real run offline (no sandbox, no LLM).")
     return steps
 

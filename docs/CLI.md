@@ -173,7 +173,7 @@ Saves a finished job from the shared workshop disk to one gzip-compressed JSON s
 
 ## `elves doctor`
 
-Verifies brain isolation, auth safety, and sandbox bridge readiness (`claude`, `codex`, disabled CLIs). Exits with status 1 if any checked brain fails verification.
+Verifies brain isolation, auth safety, and sandbox bridge readiness (`claude`, `codex`, disabled CLIs). The table is followed by one line per thing to fix. Exits with status 1 when a real run could not start: Claude fails (Santa always plans with it), or another brain that is logged in fails. A brain that is only not installed, logged out or on billing-risk auth (Codex is optional) is reported with a next step but does not change the exit status. With `--brains`, every listed brain must pass. `--json` prints the raw checks; its `ok` is true only when every checked brain passed.
 
 | Option | Default | Meaning |
 |---|---|---|
