@@ -858,6 +858,9 @@
   .rtxt { overflow-wrap: anywhere; }
   .replay-bar { height: 3px; background: var(--border); }
   .replay-bar i { display: block; height: 100%; width: 100%; background: var(--accent); }
+  .app-shot { margin: 28px 0 0; }
+  .app-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 12px; }
+  .app-shot figcaption { margin-top: 10px; color: var(--muted); font-size: 14px; line-height: 1.55; }
   .replay-foot {
     padding: 10px 14px;
     border-top: 1px solid var(--border);
@@ -1104,6 +1107,10 @@
       <div class="replay-bar" aria-hidden="true"><i data-replay-bar></i></div>
       <p class="replay-foot">Verbatim from the recorded chat of job <code>20261210-1622Z-north-pole-workshop-dashboard</code>. Long messages are cut at a word and end in &hellip;; times are minutes since the job started. Outcome in the same report: 51 passed &middot; 0 failed &middot; 0 merge conflicts &middot; QA round 1 passed (138 checks). <a href="demo-run/run10-north-pole-report.html">Open the real HTML report</a>. Its Time card reads 907s because it is stamped before the 14.2 s step that renders and uploads that same report; the 921.7 s run total under Numbers includes that step.</p>
     </div>
+    <figure class="app-shot">
+      <a href="img/run10-app.png"><img src="img/run10-app-top.png" width="1280" height="590" loading="lazy" alt="The North Pole workshop dashboard Run #10's elves built: Christmas Eve mission control, 12 children, 15 gifts, 53% wrapped or loaded, 1 sleigh trip"></a>
+      <figcaption>What the six elves shipped: the North Pole workshop dashboard, served from the code <code>elves demo --pull</code> imports from this recording (in a throwaway local container on 2026-12-14; the Archil sandbox that served it live is gone). <a href="img/run10-app.png">Full page</a> &middot; <a href="img/run10-app.md" data-gh>how it was made</a></figcaption>
+    </figure>
   </div>
 </section>
 <section id="how-it-works" aria-labelledby="how-title">
@@ -1312,7 +1319,7 @@
     </div>
 
     <div class="honesty-note">
-      <strong>Isolation history, cost transparency &amp; verification scope:</strong> Both <strong>Claude</strong> and <strong>Codex</strong> are verified <code>isolated</code> (<code>0</code> local tools) via <code>elves doctor</code> today. Earlier Codex runs ran before catalog stripping upgraded Codex to <code>isolated</code>, and every Codex run recorded <code>contained_dir_clean=true</code> (<code>0</code> host files written). Across Runs <code>#8–#10</code>, stopping Santa, forking the elves and restarting Santa took <code>8.8 s</code> (the three <code>fork()</code> calls alone took <code>1.49 s</code> in the live spike) within a <code>9.3–10.0 s</code> total spawn phase. Archil compute estimates (<code>~$0.054</code>, <code>~$0.041</code>, <code>~$0.312</code>, plus at most <code>~$0.006</code> for keep-alive) reflect sandbox minutes × hourly vCPU/GiB rates and exclude Claude/OpenAI subscription usage. Post-Run-<code>#10</code> additions: <code>Receipts</code> claim checks (<code>38</code> claims on Run <code>#8</code> and <code>93</code> on Run <code>#10</code>, <code>0</code> contradicted) and <code>PATCH_NOTES.md</code> ran read-only offline against archived disk/git-bundle artifacts; <code>elves say</code> ran live on Archil with mock elves (<a href="demo-run/say-watch-mock.txt" data-gh><code>say-watch-mock.txt</code></a>, zero Claude calls); and <code>--no-keep-awake</code>, <code>--notify</code>, <code>--review</code>, <code>--repo</code>, <code>--issue</code>, and Hypothesis fuzzing are verified offline only.
+      <strong>Isolation history, cost transparency &amp; verification scope:</strong> Both <strong>Claude</strong> and <strong>Codex</strong> are verified <code>isolated</code> (<code>0</code> local tools) via <code>elves doctor</code> today. Earlier Codex runs ran before catalog stripping upgraded Codex to <code>isolated</code>, and every Codex run recorded <code>contained_dir_clean=true</code> (<code>0</code> host files written). Across Runs <code>#8–#10</code>, stopping Santa, forking the elves and restarting Santa took <code>8.8 s</code> (the three <code>fork()</code> calls alone took <code>1.49 s</code> in the live spike) within a <code>9.3–10.0 s</code> total spawn phase. Archil compute estimates (<code>~$0.054</code>, <code>~$0.041</code>, <code>~$0.312</code>, plus at most <code>~$0.006</code> for keep-alive) reflect sandbox minutes × hourly vCPU/GiB rates and exclude Claude/OpenAI subscription usage. Post-Run-<code>#10</code> additions: <code>Receipts</code> claim checks (<code>38</code> claims on Run <code>#8</code> and <code>93</code> on Run <code>#10</code>, <code>0</code> contradicted) and <code>PATCH_NOTES.md</code> ran read-only offline against archived disk/git-bundle artifacts; <code>elves say</code> ran live on Archil with mock elves (<a href="demo-run/say-watch-mock.txt" data-gh><code>say-watch-mock.txt</code></a>, zero Claude calls); and <code>--no-keep-awake</code>, <code>--notify</code>, <code>--review</code>, <code>--repo</code>, <code>--issue</code>, <code>elves hands</code> and Hypothesis fuzzing are verified offline only.
     </div>
   </div>
 </section>

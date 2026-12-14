@@ -38,3 +38,5 @@ Notes:
   the capture; `--hide-scrollbars` keeps the shot clean.
 - Verification before capture: `curl http://127.0.0.1:3000/api/health` answered
   `{"status":"ok"}` from inside the container.
+- `run10-app-top.png`, shown in the README and on the site, is the top 590 px of this screenshot (the nav bar,
+  the hero and the four stat cards), cropped with Pillow: `Image.open("run10-app.png").crop((0, 0, 1280, 590))`.

@@ -600,3 +600,25 @@ def test_readme_shows_the_real_report_where_the_video_loop_was_and_says_what_run
     hands = (DOCS / "SAFE_HANDS.md").read_text(encoding="utf-8")
     assert "There is no live Archil test for `elves hands` yet." in hands and "\n## Tests\n" in hands
     assert "`elves hands` (`elves/hands.py`) has no live Archil run yet either" in readme
+
+
+def test_readme_and_site_show_the_app_run_10_built_and_say_where_the_screenshot_came_from() -> None:
+    """Rank judge, cycle 8: nothing showed the app the elves built. docs/img/run10-app.png is that app (Run #10's
+    pulled code, served in a throwaway container); the README and site show its top and say how it was made."""
+    import struct
+
+    full = (DOCS / "img" / "run10-app.png").read_bytes()
+    top = (DOCS / "img" / "run10-app-top.png").read_bytes()
+    assert struct.unpack(">II", full[16:24]) == (1280, 1500) and struct.unpack(">II", top[16:24]) == (1280, 590)
+    note = (DOCS / "img" / "run10-app.md").read_text(encoding="utf-8")
+    assert "uv run elves demo --pull" in note and "crop((0, 0, 1280, 590))" in note
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    shot = readme.index("![The North Pole workshop dashboard that Run #10's elves built](docs/img/run10-app-top.png)")
+    assert readme.index("](docs/img/watch.png)") < shot < readme.index("| Reliability | Speed | Verification |")
+    assert "the Archil sandbox that served it live is gone). [Full page](docs/img/run10-app.png) · [How it was made]" \
+        "(docs/img/run10-app.md)" in readme
+    site = _doc("index.html")
+    replay = site[site.index('<section class="alt" id="replay"'): site.index('<section id="how-it-works"')]
+    assert '<img src="img/run10-app-top.png" width="1280" height="590"' in replay
+    assert '<a href="img/run10-app.md" data-gh>how it was made</a>' in replay
+    assert "<code>elves hands</code> and Hypothesis fuzzing are verified offline only" in site

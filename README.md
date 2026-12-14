@@ -29,6 +29,10 @@ In a clone it is `uv run elves demo`; `elves demo secret-santa` replays the shor
 
 *`elves demo` replaying real Run #10 at +5m 00s in a 120-column terminal; `uv run --python 3.13 python scripts/make_watch_png.py` regenerates it from the bundled recording.*
 
+![The North Pole workshop dashboard that Run #10's elves built](docs/img/run10-app-top.png)
+
+*What those six elves shipped in that 15-minute run: the North Pole workshop dashboard, served from the code `elves demo --pull` imports from the recording (in a throwaway local container on 2026-12-14; the Archil sandbox that served it live is gone). [Full page](docs/img/run10-app.png) · [How it was made](docs/img/run10-app.md).*
+
 | Reliability | Speed | Verification |
 |---|---|---|
 | 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s to stop Santa, fork 3 or 6 elves and restart him · Todo API run #9: 238 s vs 724 s for run #6, before two speed-ups (3.04×, combined effect; closest pair #7 → #8: 1.21×, n=1; in all three pairs the task file gained acceptance checks in between) | 109/109 elf-written app tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
