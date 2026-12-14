@@ -44,3 +44,19 @@ def test_ctrl_c_while_exporting_the_failure_bundle_still_returns_the_failed_resu
     summary = h.assert_clean_exit("failed")
     assert "elves failed: elf-2" in summary["error"] and h.world.fired
     assert h.result.bundle_key is None
+
+
+# Ctrl+C while the live dashboard starts ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "setup",
+    [
+        pytest.param(lambda h: h.world.on("run", "ctrl_c", when=lambda e: "http.server" in e.command), id="serve"),
+        pytest.param(lambda h: h.world.on("expose", "ctrl_c", when=lambda e: e.port == 8080), id="expose"),
+    ],
+)
+def test_ctrl_c_while_the_dashboard_starts_stops_its_writer(monkeypatch, setup):
+    h = E2EHarness(monkeypatch)
+    setup(h)
+    h.run()
+    h.assert_clean_exit("cancelled")  # before the fix: threads left running: ['elves-live-...']
+    assert h.world.fired and h.result.dashboard_url is None

@@ -987,8 +987,10 @@ def _start_dashboard(run: _Run, *, interval: float) -> tuple[LiveDashboard | Non
         live.start()
         _start_dashboard_server(run)
         return live, dashboard_url(expose_port_url(run.santa, DASHBOARD_PORT))
-    except Exception as exc:
-        live.stop()
+    except BaseException as exc:
+        live.stop()  # the writer thread already runs: stop it on Ctrl+C / SIGTERM too
+        if not isinstance(exc, Exception):
+            raise
         run.console.print(
             Text(
                 f"live dashboard unavailable ({type(exc).__name__}: {redact_secrets(str(exc))[:200]}); "
