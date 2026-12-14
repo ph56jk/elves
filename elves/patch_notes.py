@@ -6,6 +6,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from .pull import _is_missing_object
+from .receipts import qa_round_passed
 from .report_visuals import agent_sort_key, format_test_counts, public_text, safe_int
 from .workshop import MAX_DOC_BYTES, job_prefix, read_object
 
@@ -87,6 +88,13 @@ def _agent_brains(data: ReportData) -> dict[str, str]:
     from .report import brain_assignments
 
     return brain_assignments(data, include_board=True)
+
+
+def _all_rounds_passed(raw_rounds: Any) -> bool:
+    """Every recorded QA round passed, read as receipts read them."""
+    return isinstance(raw_rounds, list) and bool(raw_rounds) and all(
+        isinstance(raw, dict) and qa_round_passed(raw) for raw in raw_rounds
+    )
 
 
 def render_patch_notes(data: ReportData) -> str:
@@ -260,15 +268,15 @@ def render_patch_notes(data: ReportData) -> str:
                 repair = _md_text(finding.get("repair") or qa.get("status"))
                 issue_lines.append(f"- QA round {_md_text(qa['round'])}: {mention}{text} ({repair})")
     if qa_rounds and not qa_rounds[-1]["findings"]:
-        # Read the last round the way receipts do: passed=True or a "passed" status in any case is a passed round.
+        # Read the recorded last round with the rule receipts use (qa_round_passed), not its display form.
         raw_rounds = summary.get("qa_rounds")
         raw_last = raw_rounds[-1] if isinstance(raw_rounds, list) and raw_rounds else None
-        passed_flag = raw_last.get("passed") if isinstance(raw_last, dict) else None
+        raw_last = raw_last if isinstance(raw_last, dict) else {}
         last_status = _single_line(qa_rounds[-1]["status"])
         last_round = _md_text(qa_rounds[-1]["round"])
-        if passed_flag is True or last_status.lower() == "passed":
+        if qa_round_passed(raw_last):
             pass
-        elif passed_flag is False or last_status.lower() == "failed":
+        elif raw_last.get("passed") is False or str(raw_last.get("status") or "").strip().lower() == "failed":
             issue_lines.append(f"- QA round {last_round} failed without detailed findings.")
         else:
             issue_lines.append(
@@ -285,7 +293,7 @@ def render_patch_notes(data: ReportData) -> str:
 
     if issue_lines:
         lines.extend(issue_lines)
-    elif qa_rounds and all(qa.get("status") == "passed" for qa in qa_rounds):
+    elif qa_rounds and _all_rounds_passed(summary.get("qa_rounds")):
         last_qa = qa_rounds[-1]
         raw_last = (
             summary.get("qa_rounds", [])[-1]

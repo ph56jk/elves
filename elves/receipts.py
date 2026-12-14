@@ -573,6 +573,14 @@ def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
     )
 
 
+def qa_round_passed(record: dict[str, Any]) -> bool:
+    """A recorded QA round passed: ``passed`` is True, or its status is "passed" (any case, blanks around it).
+
+    Receipts and the patch notes of the same report read a round with this one rule.
+    """
+    return record.get("passed") is True or str(record.get("status") or "").strip().lower() == "passed"
+
+
 def _extract_test_claims(message: str) -> list[tuple[str, int | None, int | None, bool]]:
     """Return ``(raw phrase, passed, failed, impossible arithmetic)`` non-overlapping matches."""
     return [(raw, passed, failed, impossible) for raw, passed, failed, impossible, _ in _extract_test_claims_with_totals(message)]
@@ -972,7 +980,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                         else "no qa_rounds metadata stored"
                     )
                 else:
-                    rec_passed = rec.get("passed") is True or str(rec.get("status") or "").lower() == "passed"
+                    rec_passed = qa_round_passed(rec)
                     rec_checks = rec.get("checks_run")
                     if not rec_passed:
                         verdict = "contradicted"
@@ -1042,10 +1050,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                 evidence = "final job status unknown"
         elif agent == "qa-elf":
             if qa_by_round:
-                any_passed = any(
-                    r.get("passed") is True or str(r.get("status") or "").lower() == "passed"
-                    for r in qa_by_round.values()
-                )
+                any_passed = any(qa_round_passed(r) for r in qa_by_round.values())
                 verdict = "verified" if any_passed else "contradicted"
                 evidence = "passing QA round recorded" if any_passed else "no passing QA round recorded"
             else:

@@ -98,3 +98,25 @@ def test_a_last_round_recorded_as_passed_is_no_known_issue_whatever_its_status_t
 )
 def test_no_failed_without_findings_line_when_the_last_round_has_findings_or_passed(rounds):
     assert not any("without detailed findings" in line for line in _known_issues(rounds))
+
+
+@pytest.mark.parametrize("status", ["passed\n", " passed", "passed ", " PASSED\t"])
+def test_a_padded_passed_status_reads_as_passed_in_the_patch_notes_and_in_receipts(status):
+    # The patch notes normalised the status, receipts compared it raw: "passed\n" was a passed round in the patch
+    # notes and a contradicted "QA round 1 passed" in the receipts of the same report.
+    from elves.models import ChatMessage
+    from elves.receipts import verify_job_receipts
+
+    rounds = [{"round": 1, "status": status, "checks_run": 6, "findings": []}]
+    assert _known_issues(rounds) == ["- No open QA findings (QA round 1 passed, 6 checks)."]
+    data = ReportData(
+        job_id="20261214-qa-notes",
+        summary={"status": "done", "qa_rounds": rounds},
+        chat=[ChatMessage(ts_ms=1, agent="qa-elf", message="QA round 1 passed (6 checks): all good")],
+    )
+    assert [c.verdict for c in verify_job_receipts(data).claims if c.kind == "qa"] == ["verified"]
+
+
+def test_a_round_recorded_as_passed_with_another_status_text_has_no_open_findings_line():
+    rounds = [{"round": 1, "passed": True, "status": "PASSED", "checks_run": 6, "findings": []}]
+    assert _known_issues(rounds) == ["- No open QA findings (QA round 1 passed, 6 checks)."]
