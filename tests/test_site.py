@@ -193,6 +193,16 @@ def test_no_stray_placeholders_in_site_or_brand(path: Path) -> None:
         assert token not in text, f"Found stray placeholder {token!r} in {path.name}"
 
 
+def test_site_states_benchmark_scope_and_brain_status_exactly() -> None:
+    index_text = INDEX_HTML.read_text(encoding="utf-8")
+    assert "combined-effect comparisons" in index_text and "#7 → #8 = <strong>1.21×</strong> (n=1)" in index_text
+    assert "cut wall time up to" not in index_text, "3.04x also includes 2e45941; it is not soft handoffs alone"
+    assert "real Archil runs done" not in index_text and "Phase 5 Archil runs done (+1 baseline)" in index_text
+    assert "Disabled by policy: <code>devin</code>, <code>pi</code>, <code>agy</code>" not in index_text
+    assert "<code>agy</code>, <code>opencode</code> and <code>hermes</code> were researched only and have no adapter" in index_text
+    assert "figure { margin: 0; }" in index_text, "the browser's 40px figure margins squeeze the cards on a phone"
+
+
 def test_verified_numbers_and_no_secrets_or_private_paths() -> None:
     index_text = INDEX_HTML.read_text(encoding="utf-8")
     for fact in ("10/10", "8.8", "3.04", "2.07", "51/51", "runs #8–#10", "before soft handoffs", "$0.054", "$0.041", "$0.312"):
