@@ -647,6 +647,7 @@
     height: auto;
     border-radius: 8px;
   }
+  .arch-scroll { display: block; }
   .arch-caption {
     display: flex;
     justify-content: space-between;
@@ -899,6 +900,8 @@
     table { font-size: 0.8rem; }
     th, td { padding: 9px 6px; }
     th:nth-child(n+7), td:nth-child(n+7) { display: none; }
+    .arch-scroll { overflow-x: auto; }
+    .arch-scroll img { width: 900px; max-width: none; }
   }
   @media (max-width: 440px) {
     .nav a.opt-xs { display: none; }
@@ -1188,7 +1191,7 @@
           <div><span>HTTP checks</span><b>11/11 pass</b></div>
           <div><span>QA checks (QA elf's own count)</span><b>65/65 (0 bugs)</b></div>
           <div><span>Conflicts</span><b>0 / 0 heal</b></div>
-          <div style="grid-column: 1 / -1;"><span>Receipts &amp; artifacts</span><b>38 claims · 0 contradicted</b> (33 verified, 5 consistent) · <a href="demo-run/report.md" data-gh>report.md</a> · <a href="demo-run/PATCH_NOTES.md" data-gh>PATCH_NOTES.md</a></div>
+          <div style="grid-column: 1 / -1;"><span>Receipts &amp; artifacts</span><b>38 claims · 0 contradicted</b> (33 verified, 5 consistent) · <a href="demo-run/report.md" data-gh>report.md</a> · <a href="demo-run/PATCH_NOTES.md" data-gh>PATCH_NOTES.md</a> · <a href="demo-run/run8-secret-santa-report.html">HTML report</a></div>
         </div>
       </article>
 
@@ -1209,6 +1212,7 @@
           <div><span>HTTP checks</span><b>16/16 pass</b></div>
           <div><span>QA checks (QA elf's own count)</span><b>92/92 (0 bugs)</b></div>
           <div><span>Conflicts</span><b>0 / 0 heal</b></div>
+          <div style="grid-column: 1 / -1;"><span>Report</span><a href="demo-run/run9-todo-api-report.html">HTML report</a> (archived copy of the run's 7-day share link)</div>
         </div>
       </article>
 
@@ -1320,7 +1324,7 @@
     <p class="intro">Every sandbox mounts only its own <code>jobs/&lt;id&gt;/</code> directory from one shared Archil disk at <code>/workshop</code>. Agents never touch your host filesystem or other jobs' artifacts.</p>
 
     <figure class="arch-frame">
-      <img src="img/architecture.svg" alt="Elves architecture diagram showing local Claude and Codex brains with 0 local tools talking via MCP stdio to elves bridge, which drives Santa and elf Archil sandboxes sharing a per-job /workshop mount on one Archil disk." width="1000" height="600">
+      <a class="arch-scroll" href="img/architecture.svg"><img src="img/architecture.svg" alt="Elves architecture diagram showing local Claude and Codex brains with 0 local tools talking via MCP stdio to elves bridge, which drives Santa and elf Archil sandboxes sharing a per-job /workshop mount on one Archil disk." width="1000" height="600"></a>
       <figcaption class="arch-caption">
         <span>Standalone SVG (adapts to light and dark mode): <a href="img/architecture.svg">img/architecture.svg</a></span>
         <span>Full threat model: <a href="SECURITY.md" data-gh>SECURITY.md</a></span>
@@ -1357,7 +1361,7 @@
     <div class="report-cta">
       <div>
         <h3>Inspect the report of real Run #10</h3>
-        <p>A byte-for-byte copy of the run's 7-day share link (its app and dashboard links pointed at sandboxes deleted after the run). Every job writes this offline-readable receipt with deterministic <code>PATCH_NOTES.md</code>, per-claim <code>Receipts</code> verification badges, operator <code>elves say</code> highlights, per-agent timeline swimlanes, <code>git log --graph</code>, parsed <code>node:test</code> counts, QR code, and Archil cost estimate.</p>
+        <p>A byte-for-byte copy of the run's 7-day share link, rendered by the Elves of 2026-12-10: per-agent timeline swimlanes, <code>git log --graph</code>, parsed <code>node:test</code> counts, QR code and the Archil cost estimate (its app and dashboard links pointed at sandboxes deleted after the run). It predates the <code>Receipts</code> and patch-notes sections reports have today: <code>elves demo</code> rebuilds this report with both from the same recording (93 claims checked, 0 contradicted), and the run's patch notes are archived as <a href="demo-run/north-pole-PATCH_NOTES.md" data-gh>north-pole-PATCH_NOTES.md</a>.</p>
       </div>
       <a class="btn primary" href="demo-run/run10-north-pole-report.html">Open the Run #10 report</a>
     </div>

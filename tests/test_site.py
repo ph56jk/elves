@@ -310,3 +310,19 @@ def test_code_blocks_wrap_and_wide_content_stays_inside_its_card() -> None:
     for card_label in ("<span>Tests (p/f/s)</span>", "<span>HTTP checks</span>", "<span>Archil est.</span>"):
         assert index_text.count(card_label) == 3
 
+
+def test_archived_run_reports_are_linked_and_described_as_what_they_are() -> None:
+    """Site judge, cycle 8: the archived Run #8 and #9 HTML reports were never linked. Rank judge, cycle 8: the Run #10
+    report button promised Receipts and PATCH_NOTES.md sections that the archived copy predates."""
+    index_text = INDEX_HTML.read_text(encoding="utf-8")
+    for name in ("run8-secret-santa-report.html", "run9-todo-api-report.html", "run10-north-pole-report.html"):
+        assert f'href="demo-run/{name}"' in index_text and (DOCS / "demo-run" / name).is_file()
+    archived = (DOCS / "demo-run" / "run10-north-pole-report.html").read_text(encoding="utf-8")
+    assert "<h2>Receipts</h2>" not in archived and "<h2>Git merge graph</h2>" in archived
+    assert "51 passed · 0 failed · 0 skipped" in archived and "~$0.312" in archived and 'class="app-qr"' in archived
+    cta = index_text[index_text.index('<div class="report-cta">'):]
+    cta = cta[: cta.index("</section>")]
+    assert "It predates the <code>Receipts</code> and patch-notes sections reports have today" in cta
+    assert "(93 claims checked, 0 contradicted)" in cta and "operator <code>elves say</code>" not in cta
+    assert (DOCS / "demo-run" / "north-pole-PATCH_NOTES.md").is_file()
+    assert '<a class="arch-scroll" href="img/architecture.svg"><img src="img/architecture.svg"' in index_text
