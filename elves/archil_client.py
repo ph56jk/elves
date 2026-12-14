@@ -292,11 +292,18 @@ def cleanup_sandboxes(client: archil.Archil, *, job_id: str | None = None) -> tu
             failed_boxes.append(sandbox)
     if failed_boxes and deleted:
         time.sleep(0.5)
-        still_failed: list[str] = []
+        still_failed: list[Any] = []
         for sandbox in failed_boxes:
             if safe_delete_sandbox(sandbox):
                 deleted.append(sandbox.id)
             else:
-                still_failed.append(sandbox.id)
-        return deleted, still_failed
-    return deleted, [box.id for box in failed_boxes]
+                still_failed.append(sandbox)
+        failed_boxes = still_failed
+    failed = [box.id for box in failed_boxes]
+    if failed:  # a sandbox deleted after the listing (by its run's cleanup, its TTL) fails too: report what is left
+        try:
+            listed = {box.id for box in list_elves_sandboxes(client, job_id=job_id) if not _is_gone(box)}
+        except Exception:  # cannot check: report them all
+            listed = set(failed)
+        failed = [sid for sid in failed if sid in listed]
+    return deleted, failed
