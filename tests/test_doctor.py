@@ -29,13 +29,18 @@ def settings() -> Settings:
     return Settings(archil_api_key="key-fakeoffline123", elves_disk_id="dsk-offline")
 
 
+def cli_name(command) -> str:
+    """The CLI a command runs, also when Windows resolved it to a full shim path (``resolve_cli_binary``)."""
+    return Path(str(command[0])).stem.lower()
+
+
 def auth_runner(command, *, env, timeout):
     del env, timeout
-    if command[0] == "claude":
+    if cli_name(command) == "claude":
         return SimpleNamespace(
             stdout=json.dumps({"loggedIn": True, "authMethod": "claude.ai"}), stderr="", returncode=0
         )
-    if command[0] == "codex":
+    if cli_name(command) == "codex":
         return SimpleNamespace(stdout="Logged in using ChatGPT", stderr="", returncode=0)
     raise AssertionError(f"unexpected auth command: {command}")
 
@@ -288,7 +293,7 @@ def test_offline_env_leak_makes_result_not_ok(installed_binaries):
 
 def test_billing_risk_blocks_before_live_probe(installed_binaries, monkeypatch):
     def billing_auth(command, *, env, timeout):
-        if command[0] == "codex":
+        if cli_name(command) == "codex":
             return SimpleNamespace(stdout="Logged in using API key", stderr="", returncode=0)
         return auth_runner(command, env=env, timeout=timeout)
 
