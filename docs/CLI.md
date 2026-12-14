@@ -193,7 +193,7 @@ Rebuilds `jobs/<job>/result/report.html` (and `jobs/<job>/result/PATCH_NOTES.md`
 
 ## `elves receipts JOB`
 
-Extracts testable claims from the job's `chat/` and `board/` records (commit SHAs, branches, test counts, file delivery, QA checks, live app URL, and board `done` status) and checks each claim against `export/repo.bundle`, `tool_logs`, `ownership_checks`, `qa_rounds`, and `summary.json`, labeling each `verified`, `contradicted`, or `unverifiable`.
+Extracts testable claims from the job's `chat/` and `board/` records (commit SHAs, branches, test counts, file delivery, QA checks, live app URL, and board `done` status) and checks each claim against `export/repo.bundle`, `tool_logs`, `ownership_checks`, `qa_rounds`, and `summary.json`, labeling each `verified` (hard evidence: the exact claim matches recorded truth), `consistent` (only indirect evidence agrees, for example an elf's own-branch test count next to the final integration suite), `contradicted` (recorded truth disagrees), or `unverifiable` (nothing recorded to check it against). The `--json` counts include all four.
 
 | Option | Default | Meaning |
 |---|---|---|

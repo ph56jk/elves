@@ -506,9 +506,11 @@ def render_results_markdown(
             head = f"- **{_clean(row.title, 60)}**"
             if row.job_id:
                 head += f" (job {_code(row.job_id, 80)})"
+            # Rows recorded before the `consistent` verdict existed have no such count: keep their line as it was.
+            consistent = f"{int(rc.get('consistent', 0))} consistent, " if "consistent" in rc else ""
             lines.append(
                 f"{head}: {int(rc.get('total', 0))} claims checked "
-                f"({int(rc.get('verified', 0))} verified, {int(rc.get('contradicted', 0))} contradicted, "
+                f"({int(rc.get('verified', 0))} verified, {consistent}{int(rc.get('contradicted', 0))} contradicted, "
                 f"{int(rc.get('unverifiable', 0))} unverifiable)."
             )
     lines += ["", _HOW_TO_READ, ""]

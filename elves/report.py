@@ -68,6 +68,9 @@ LONG_CHAT_CHARS = 700  # longer chat messages show a preview and fold the full t
 CHAT_PREVIEW_CHARS = 360
 MAX_TOOL_ROWS = 120
 _STATUS_PILLS = {"done": "done", "failed": "failed", "cancelled": "failed", "error": "failed", "blocked": "blocked"}
+# Receipts verdict -> pill colour (consistent gets the neutral info colour, not the green of verified).
+_RECEIPT_PILL = {"verified": "done", "consistent": "planning", "contradicted": "failed", "unverifiable": "working"}
+_RECEIPT_LABEL_ORDER = ("contradicted", "consistent", "verified", "unverifiable")
 
 
 @dataclass
@@ -142,16 +145,6 @@ def planning_summary(summary: dict[str, Any]) -> str | None:
 
 def _esc(value: Any) -> str:
     return html.escape(public_text(str(value)), quote=True)
-
-
-def _receipt_group_verdict(claims: list[Any]) -> str:
-    """Worst verdict in one already-grouped claim list (contradicted beats verified beats unverifiable)."""
-    verdicts = {item.verdict for item in claims}
-    if "contradicted" in verdicts:
-        return "contradicted"
-    if "verified" in verdicts:
-        return "verified"
-    return "unverifiable"
 
 
 def _short_task(task: str, limit: int = 110) -> str:
@@ -848,11 +841,13 @@ def render_report_html(
             + render_merge_graph_html(merge_graph, agents)
         )
 
-    from .receipts import verify_job_receipts
+    from .receipts import overall_verdict, verify_job_receipts
 
     receipts = data.receipts if data.receipts is not None else verify_job_receipts(data)
     receipts_by_chat = receipts.by_chat_index()
-    receipt_verdicts = {index: _receipt_group_verdict(items) for index, items in receipts_by_chat.items()}
+    receipt_verdicts = {
+        index: overall_verdict(item.verdict for item in items) for index, items in receipts_by_chat.items()
+    }
 
     out.append('<h2>Chat</h2><div class="chat">')
     for idx, m in enumerate(data.chat):
@@ -862,16 +857,11 @@ def render_report_html(
         badge_html = ""
         if chat_claims:
             verdict = receipt_verdicts[idx]
-            pill_cls = "done" if verdict == "verified" else "failed" if verdict == "contradicted" else "working"
-            n_bad = sum(1 for item in chat_claims if item.verdict == "contradicted")
-            n_ok = sum(1 for item in chat_claims if item.verdict == "verified")
-            n_unk = sum(1 for item in chat_claims if item.verdict == "unverifiable")
-            if n_bad:
-                label = f"{n_bad} contradicted" + (f" · {n_ok} verified" if n_ok else "")
-            elif n_ok:
-                label = f"{n_ok} verified"
-            else:
-                label = f"{n_unk} unverifiable"
+            pill_cls = _RECEIPT_PILL.get(str(verdict), "working")
+            counts = {v: sum(1 for item in chat_claims if item.verdict == v) for v in _RECEIPT_LABEL_ORDER}
+            label = " · ".join(f"{counts[v]} {v}" for v in _RECEIPT_LABEL_ORDER[:3] if counts[v])
+            if not label:
+                label = f"{counts['unverifiable']} unverifiable"
             tip = "; ".join(f"{item.claim}: {item.verdict}" for item in chat_claims)
             badge_html = f'<span class="pill {pill_cls} receipt-badge" title="{_esc(tip)}">{_esc(label)}</span>'
         who_html = (
@@ -895,12 +885,15 @@ def render_report_html(
         out.append(
             "<h2>Receipts</h2>"
             f'<p class="sub">{receipts.total} claim{"" if receipts.total == 1 else "s"} checked &middot; '
-            f"{receipts.verified} verified &middot; {receipts.contradicted} contradicted &middot; "
-            f"{receipts.unverifiable} unverifiable</p>"
+            f"{receipts.verified} verified &middot; {receipts.consistent} consistent &middot; "
+            f"{receipts.contradicted} contradicted &middot; {receipts.unverifiable} unverifiable</p>"
+            '<p class="sub small">verified: matched exactly against recorded truth &middot; consistent: only indirect '
+            "evidence agrees &middot; contradicted: recorded truth disagrees &middot; unverifiable: nothing to check "
+            "against.</p>"
             "<table><tr><th>Source</th><th>Agent</th><th>Kind</th><th>Claim</th><th>Verdict</th><th>Evidence</th></tr>"
         )
         for item in receipts.claims:
-            pill_cls = "done" if item.verdict == "verified" else "failed" if item.verdict == "contradicted" else "working"
+            pill_cls = _RECEIPT_PILL.get(item.verdict, "working")
             out.append(
                 f'<tr><td class="nowrap"><code>{_esc(f"{item.source}#{item.source_index}")}</code></td>'
                 f'<td class="nowrap">{badge(item.agent)}</td>'

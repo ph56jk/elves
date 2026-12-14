@@ -1,10 +1,21 @@
-"""Verify agent chat and board claims (``Receipts``) against stored disk and git bundle truth."""
+"""Verify agent chat and board claims (``Receipts``) against stored disk and git bundle truth.
+
+Every claim gets one of four verdicts:
+
+* ``verified``: hard evidence, the exact claim matches recorded truth (a commit in the git bundle, a branch ref,
+  a file in the bundle tree, the QA round with that check count, the stored app URL, Santa's own integration run).
+* ``consistent``: only indirect evidence, which agrees with the claim but does not prove it (for example an elf's
+  own-branch test count next to the final integration suite, or a file matched by its basename only).
+* ``contradicted``: recorded truth disagrees with the claim.
+* ``unverifiable``: nothing recorded to check the claim against.
+"""
 
 from __future__ import annotations
 
 import re
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -19,10 +30,18 @@ from .term import safe_text, terminal_safe
 if TYPE_CHECKING:
     from .report import ReportData
 
-Verdict = Literal["verified", "contradicted", "unverifiable"]
+Verdict = Literal["verified", "consistent", "contradicted", "unverifiable"]
 ClaimKind = Literal["commit", "branch", "tests", "file", "done", "qa", "app_url"]
 
-_VERDICT_PRIORITY: dict[Verdict, int] = {"contradicted": 2, "verified": 1, "unverifiable": 0}
+VERDICTS: tuple[Verdict, ...] = ("verified", "consistent", "contradicted", "unverifiable")
+# One badge per chat message: a contradiction wins, then a claim that is only consistent (so a message is shown
+# as verified only when every checkable claim in it is), then verified; unverifiable claims never decide the badge.
+_VERDICT_PRIORITY: dict[Verdict, int] = {"contradicted": 3, "consistent": 2, "verified": 1, "unverifiable": 0}
+
+
+def overall_verdict(verdicts: Iterable[Verdict]) -> Verdict | None:
+    """The single verdict that sums up several claims (see ``_VERDICT_PRIORITY``); None for no claims."""
+    return max(verdicts, key=lambda v: _VERDICT_PRIORITY[v], default=None)
 _TEST_CMD_RE = re.compile(
     r"\b(?:npm\s+test|node\s+--test|pytest|jest|vitest|mocha|unittest|cargo\s+test|go\s+test|bun\s+test|deno\s+test)\b",
     re.IGNORECASE,
@@ -211,6 +230,10 @@ class ReceiptsReport:
         return sum(1 for item in self.claims if item.verdict == "verified")
 
     @property
+    def consistent(self) -> int:
+        return sum(1 for item in self.claims if item.verdict == "consistent")
+
+    @property
     def contradicted(self) -> int:
         return sum(1 for item in self.claims if item.verdict == "contradicted")
 
@@ -226,15 +249,13 @@ class ReceiptsReport:
         return grouped
 
     def chat_verdict(self, index: int) -> Verdict | None:
-        items = self.by_chat_index().get(index)
-        if not items:
-            return None
-        return max((item.verdict for item in items), key=lambda v: _VERDICT_PRIORITY[v])
+        return overall_verdict(item.verdict for item in self.claims if item.source == "chat" and item.source_index == index)
 
     def summary_line(self) -> str:
         return (
             f"{self.total} claim{'s' if self.total != 1 else ''}: "
-            f"{self.verified} verified, {self.contradicted} contradicted, {self.unverifiable} unverifiable"
+            f"{self.verified} verified, {self.consistent} consistent, {self.contradicted} contradicted, "
+            f"{self.unverifiable} unverifiable"
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -244,6 +265,7 @@ class ReceiptsReport:
             "counts": {
                 "total": self.total,
                 "verified": self.verified,
+                "consistent": self.consistent,
                 "contradicted": self.contradicted,
                 "unverifiable": self.unverifiable,
             },
@@ -765,7 +787,7 @@ def format_receipts_table(report: ReceiptsReport) -> Table:
     table.add_column("Claim")
     table.add_column("Verdict", no_wrap=True)
     table.add_column("Evidence")
-    styles = {"verified": "green", "contradicted": "bold red", "unverifiable": "yellow"}
+    styles = {"verified": "green", "consistent": "cyan", "contradicted": "bold red", "unverifiable": "yellow"}
     for item in report.claims:
         table.add_row(
             safe_text(f"{item.source}#{item.source_index}"),
