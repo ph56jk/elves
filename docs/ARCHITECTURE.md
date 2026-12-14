@@ -197,7 +197,7 @@ Success, failure and cancellation all attempt to leave a report (after cleanup, 
 2. `publish_report()` reads task, metadata, plan, summary, board, chat and tool logs back from the disk.
 3. It renders a self-contained HTML report, writes it to `jobs/<id>/result/report.html`, creates a `disk.share(..., expires_in=604800)` URL (seven days), and stores that URL in both `meta.json` and `summary.json`.
 4. Report failure is non-fatal.
-5. Final `summary.json` (now including `report_s`, `total_s` and `remaining_sandboxes`) and `meta.json` are written, `brain_dir` (`child.env` + MCP configs) is removed, then `live.html` is replaced by the final report without the refresh tag.
+5. Final `summary.json` (now including `report_s`, `total_s` and `remaining_sandboxes`) and `meta.json` are written, then `live.html` is replaced by the final report without the refresh tag. `brain_dir` (`child.env` + MCP configs) is removed last, in a `finally` that also runs when a second Ctrl+C or a SIGTERM ends the cleanup early.
 6. `elves run` prints the summary box (`print_run_summary`): status, app URL, dashboard URL, report link, time and the cost estimate. URLs to a deleted Santa are marked offline.
 
 `elves report <job>` can later rebuild the HTML from the disk and mint a fresh seven-day link; `elves report <job> --markdown` prints a Markdown version to the terminal without publishing anything.
