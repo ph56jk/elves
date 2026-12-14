@@ -439,6 +439,9 @@ def _list_head_files(git: _Git, repo: Path) -> list[str] | None:
     return [entry for entry in b"".join(chunks).decode("utf-8", "replace").split("\0") if entry]
 
 
+_FULL_SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
 def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
     """Inspect commits, branches, and HEAD files from the job's git bundle without executing repo code."""
     try:
@@ -456,13 +459,14 @@ def inspect_bundle_facts(disk: Any, job_id: str) -> BundleFacts:
             heads_raw = git.output(None, "bundle", "list-heads", str(bundle_path))
             branches: set[str] = set()
             shas: set[str] = set()
-            for line in heads_raw.splitlines():
-                parts = line.strip().split(None, 1)
-                if len(parts) != 2:
+            # One record per "\n", one space between the full SHA and the ref name. A ref name may hold U+2028,
+            # U+0085 or a Unicode space, so splitlines() or split() would read a forged "<sha> <ref>" record from it.
+            for line in heads_raw.split("\n"):
+                sha, _, ref = line.partition(" ")
+                sha = sha.lower()
+                if not _FULL_SHA_RE.fullmatch(sha) or not ref:
                     continue
-                sha, ref = parts
-                if len(sha) >= 7:
-                    shas.add(sha.lower())
+                shas.add(sha)
                 if ref != "HEAD":
                     norm = _norm_branch(ref)
                     if norm:

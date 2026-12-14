@@ -5,6 +5,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 import elves.receipts as receipts
 from elves.models import ChatMessage
 from elves.pull import bundle_key
@@ -128,6 +130,29 @@ def test_commits_reachable_only_from_remote_tracking_refs_are_bundle_truth(tmp_p
 
     data = ReportData(job_id=JOB, chat=_chat(f"pushed at {first[:12]}"))
     assert _commit_verdicts(data, facts)[f"commit {first[:12]}"] == ("verified", f"commit {first[:7]} present in git bundle")
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\x85", "\u2029"])
+def test_a_ref_name_cannot_forge_a_commit_or_a_branch_of_the_bundle(tmp_path, separator):
+    # `git bundle list-heads` ends each record with "\n" and puts one space between SHA and ref; a ref name may hold
+    # U+2028, U+0085, U+2029 or a Unicode space (git check-ref-format accepts them), so an elf can push a branch
+    # whose name splitlines() and split() read as a second "<sha> <ref>" record.
+    repo = _bare_repo(tmp_path)
+    first = _commit(repo, _file_tree(repo), "init")
+    _git(repo, "update-ref", "refs/heads/main", first)
+    forged = "c0ffee1" + "0" * 33
+    _git(repo, "update-ref", f"refs/remotes/origin/elf-1/x{separator}{forged}\u3000refs/remotes/origin/elf-2/api", first)
+
+    facts = inspect_bundle_facts(_disk_with_bundle(tmp_path, repo), JOB)
+    assert facts.available
+    assert first in facts.commit_shas
+    assert forged not in facts.commit_shas
+    assert "elf-2/api" not in facts.branches
+    data = ReportData(
+        job_id=JOB, summary={"status": "done"}, chat=[ChatMessage(ts_ms=1, agent="elf-2", message="pushed elf-2/api at c0ffee1")]
+    )
+    verdicts = {c.claim: c.verdict for c in verify_job_receipts(data, bundle_facts=facts).claims}
+    assert verdicts == {"commit c0ffee1": "contradicted", "branch elf-2/api": "contradicted"}
 
 
 def test_a_tree_bomb_bundle_is_cut_off_instead_of_listed_whole(tmp_path):
