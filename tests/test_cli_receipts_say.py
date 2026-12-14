@@ -1,4 +1,4 @@
-"""Offline CLI tests for ``elves receipts`` on unknown or invalid job ids."""
+"""Offline CLI tests for ``elves receipts`` on unknown or invalid job ids and the ``elves say`` redaction note."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import elves.cli as cli
 from elves.config import Settings
 from elves.models import JobMetadata
 from elves.receipts import ReceiptsReport
-from elves.workshop import post_chat, update_board, write_job_meta, write_task
+from elves.workshop import post_chat, read_chat, update_board, write_job_meta, write_task
 from tests.fakes import MemDisk
 
 
@@ -74,3 +74,36 @@ def test_receipts_still_reports_existing_jobs_without_claims_or_without_meta(dis
     assert res_legacy.exit_code == 0, res_legacy.output
     parsed = json.loads(res_legacy.stdout)
     assert parsed["job_id"] == legacy and parsed["counts"]["total"] >= 1
+
+
+@pytest.mark.parametrize(
+    ("typed", "hidden"),
+    [
+        ("@all use bearer authentication on the API", "authentication"),  # ordinary words redact_secrets matches
+        ("@elf-1 back the cache with a key-value-store", "value-store"),
+        ("@santa the deploy token is sk-ant-secret00001234", "secret00001234"),
+    ],
+)
+def test_say_tells_the_operator_when_part_of_the_message_was_stored_as_redacted(disk, typed, hidden):
+    job_id = "20261214-0900Z-say-note"
+    write_job_meta(disk, JobMetadata(job_id=job_id, task="t", created_at="now", status="working"))
+
+    res = CliRunner().invoke(cli.app, ["say", job_id, typed])
+
+    assert res.exit_code == 0, res.output
+    stored = read_chat(disk, job_id)[0].message
+    assert "[REDACTED]" in stored and hidden not in stored
+    assert f"Posted to {job_id} as you" in res.output
+    assert "Note: part of your message looked like a secret and was stored as [REDACTED]." in res.output
+    assert hidden not in res.output  # the secret-looking text is never printed back
+
+
+def test_say_prints_no_note_when_the_message_was_stored_as_typed(disk):
+    job_id = "20261214-0900Z-say-plain"
+    write_job_meta(disk, JobMetadata(job_id=job_id, task="t", created_at="now", status="working"))
+
+    res = CliRunner().invoke(cli.app, ["say", job_id, "  @all keep the API keys out of the logs\x07  "])
+
+    assert res.exit_code == 0, res.output
+    assert read_chat(disk, job_id)[0].message == "@all keep the API keys out of the logs"  # trimmed, not redacted
+    assert "Note:" not in res.output

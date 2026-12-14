@@ -718,6 +718,12 @@ def say(
         _fail_friendly(exc, "Could not send message")
         return
     console.print(safe_text(f"Posted to {job} as {posted.agent} at {posted.ts_ms}."), soft_wrap=True)
+    # Secret redaction also catches ordinary words ("bearer authentication"): say so, without echoing the text.
+    if posted.message.count("[REDACTED]") > message.count("[REDACTED]"):
+        console.print(
+            safe_text("Note: part of your message looked like a secret and was stored as [REDACTED].", style="yellow"),
+            soft_wrap=True,
+        )
 
 
 @app.command(rich_help_panel="Results")
