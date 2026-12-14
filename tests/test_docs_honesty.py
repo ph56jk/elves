@@ -27,6 +27,23 @@ def test_brains_doc_separates_current_isolation_from_historical_host_evidence() 
     assert "0 host files written" not in brains
 
 
+def test_isolation_claims_say_what_was_measured_and_no_more() -> None:
+    """`elves doctor` counts the brain's tool calls and checks that its probe file landed in the sandbox and not at
+    one laptop path; a contained run checks the empty working directory it ran in. Neither looks at the rest of the
+    laptop, and the brain CLI itself runs there, so no page may say the laptop was untouched (PRIORITIES v9 #3)."""
+    pages = {
+        "README.md": (ROOT / "README.md").read_text(encoding="utf-8"),
+        "SUBMISSION.md": (ROOT / "SUBMISSION.md").read_text(encoding="utf-8"),
+        "docs/index.html": _doc("index.html"),
+        "docs/BRAINS.md": _doc("BRAINS.md"),
+    }
+    for name, text in pages.items():
+        for claim in ("laptop untouched", "0 host files written", "0` host files written", "host execution"):
+            assert claim not in text, f"{name} still says {claim!r}"
+    for name in ("README.md", "docs/index.html", "docs/BRAINS.md"):
+        assert "the probe file was written in the sandbox, not on the laptop" in pages[name], name
+
+
 def test_faq_states_exact_run_scope_host_evidence_and_brain_requirements() -> None:
     faq = _doc("FAQ.md")
     assert "10/10 Phase 5 runs + 1 baseline" in faq

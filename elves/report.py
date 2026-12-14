@@ -557,9 +557,10 @@ def contained_notice_notes(data: ReportData) -> list[str]:
     if isinstance(checks, list) and checks:
         dict_checks = [item for item in checks if isinstance(item, dict)]
         if dict_checks and all(item.get("clean") is True for item in dict_checks):
+            # What was measured, for any contained brain: the empty folder it ran in, not the rest of the laptop.
             notes.append(
-                f"Post-run check: empty working directory remained empty "
-                f"(0 files written on the laptop across {len(dict_checks)} run(s))."
+                "Post-run check: the empty working directory of each contained run was still empty afterwards "
+                f"({len(dict_checks)} run(s)); only that directory is checked."
             )
         elif dict_checks:
             dirty_parts: list[str] = []

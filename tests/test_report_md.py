@@ -395,7 +395,8 @@ def test_markdown_contained_notice_renders_clean_and_dirty_post_run_dir_checks()
         {"agent": "elf-2", "brain": "codex", "clean": True, "unexpected_entries": []}
     ]
     clean_md = render_report_markdown(clean_report)
-    assert "empty working directory remained empty (0 files written on the laptop across 1 run(s))." in clean_md
+    assert "Post-run check: the empty working directory of each contained run was still empty afterwards (1 run(s)); only that directory is checked." in clean_md
+    assert "files written on the laptop" not in clean_md  # only the empty working directory was looked at
 
     secret = "sk-ant-api03-mddirsecret"
     dirty_report = multimodel_data()

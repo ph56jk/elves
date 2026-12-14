@@ -397,7 +397,8 @@ def test_contained_notice_renders_clean_and_dirty_post_run_dir_checks():
         {"agent": "elf-2", "brain": "codex", "clean": True, "unexpected_entries": []}
     ]
     clean_html = render_report_html(clean_report)
-    assert "empty working directory remained empty (0 files written on the laptop across 1 run(s))." in clean_html
+    assert "Post-run check: the empty working directory of each contained run was still empty afterwards (1 run(s)); only that directory is checked." in clean_html
+    assert "files written on the laptop" not in clean_html  # only the empty working directory was looked at
 
     secret = "sk-ant-api03-dirsecret"
     dirty_report = multimodel_report()

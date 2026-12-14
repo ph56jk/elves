@@ -4,8 +4,8 @@
 
 | Brain | Status in Elves | How it runs | Verified by live `elves doctor` |
 |---|---|---|---|
-| `claude` | **enabled**, `isolated`; the default for Santa and every elf | `claude -p --tools "" --strict-mcp-config --allowedTools "mcp__elves__*"`; `claude.ai` subscription login only | `0` local tool calls, `1` MCP call, laptop untouched |
-| `codex` | **enabled**, `isolated` (no `--allow-contained` needed; multi-brain teams e.g. `--team claude:2,codex:1`) | `codex exec` with `-c model_catalog_json=...` (stripping built-in `apply_patch_tool_type`, `shell_type`, searches, and experimental tools), 10 `--disable` flags, `--ignore-user-config --ignore-rules -s read-only -C <empty dir>`; ChatGPT login | `0` local tool calls, `2` MCP calls, laptop untouched |
+| `claude` | **enabled**, `isolated`; the default for Santa and every elf | `claude -p --tools "" --strict-mcp-config --allowedTools "mcp__elves__*"`; `claude.ai` subscription login only | `0` local tool calls, `1` MCP call; the probe file was written in the sandbox, not on the laptop |
+| `codex` | **enabled**, `isolated` (no `--allow-contained` needed; multi-brain teams e.g. `--team claude:2,codex:1`) | `codex exec` with `-c model_catalog_json=...` (stripping built-in `apply_patch_tool_type`, `shell_type`, searches, and experimental tools), 10 `--disable` flags, `--ignore-user-config --ignore-rules -s read-only -C <empty dir>`; ChatGPT login | `0` local tool calls, `2` MCP calls; the probe file was written in the sandbox, not on the laptop |
 | `devin`, `pi`, `agy`, `opencode`, `hermes` | **not enabled** | `devin` and `pi` have adapter code in `elves/brains/`, but policy disables them | no live inference run |
 
 Further notes:

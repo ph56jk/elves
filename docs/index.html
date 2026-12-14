@@ -1304,7 +1304,7 @@
         <ul>
           <li>Starts via <code>claude -p --tools "" --strict-mcp-config --allowedTools "mcp__elves__*"</code> so built-in local tools are absent.</li>
           <li>Authenticates via local <code>claude.ai</code> subscription login; <code>ANTHROPIC_*</code> keys are stripped from child environments.</li>
-          <li>Verified live by <code>elves doctor</code>: <strong>0</strong> local tool calls, <strong>1</strong> MCP call, laptop untouched.</li>
+          <li>Verified live by <code>elves doctor</code>: <strong>0</strong> local tool calls, <strong>1</strong> MCP call; the probe file was written in the sandbox, not on the laptop.</li>
         </ul>
       </article>
 
@@ -1312,7 +1312,7 @@
         <h3>Codex CLI <span class="pill codex">isolated · 0 local tools</span></h3>
         <ul>
           <li>Starts with stripped ephemeral <code>-c model_catalog_json=...</code> removing built-in <code>apply_patch</code>, shell, and search tools, plus 10 <code>--disable</code> flags and <code>-s read-only</code>.</li>
-          <li>Verified live by <code>elves doctor --brains codex</code>: <strong>0</strong> local tool calls, <strong>2</strong> MCP calls, laptop untouched.</li>
+          <li>Verified live by <code>elves doctor --brains codex</code>: <strong>0</strong> local tool calls, <strong>2</strong> MCP calls; the probe file was written in the sandbox, not on the laptop.</li>
           <li>Not enabled: <code>devin</code> and <code>pi</code> have adapter code that policy disables; <code>agy</code>, <code>opencode</code> and <code>hermes</code> were researched only and have no adapter (<a href="BRAINS.md" data-gh>BRAINS.md</a>).</li>
         </ul>
       </article>
