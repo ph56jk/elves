@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from dataclasses import is_dataclass, replace
 from typing import Any, Callable
 
 import archil
@@ -159,6 +160,77 @@ def is_transient_error(exc: BaseException) -> bool:
 _NOT_STARTED_PREFIXES = ("process connection failed", "process connection opening cancelled")
 
 
+# One bridge file read can legitimately print the base64 encoding of a 5 MB file (~6.7 MB); keep ordinary uses whole
+# while a hostile or runaway process can never grow the laptop-side result without bound. The cap is per stream.
+MAX_EXEC_STREAM_BYTES = 8 * 1024 * 1024
+
+
+class _BoundedExecOutput:
+    """Streaming stdout/stderr collector with a fixed memory budget per stream.
+
+    The Archil SDK's own ``collect_output=True`` appends every byte to an unbounded string before ``exec`` returns.
+    This handler receives the same chunks, keeps exact output while it fits, and otherwise keeps the head and tail.
+    """
+
+    def __init__(self, max_bytes: int | None = None) -> None:
+        self.half = max(1, (MAX_EXEC_STREAM_BYTES if max_bytes is None else max_bytes) // 2)
+        self.reset()
+
+    def reset(self) -> None:
+        self.seen = False
+        self._next_offset = 0
+        self._head = {"stdout": bytearray(), "stderr": bytearray()}
+        self._tail = {"stdout": bytearray(), "stderr": bytearray()}
+        self._total = {"stdout": 0, "stderr": 0}
+
+    def __call__(self, output: Any) -> None:
+        if output.offset < self._next_offset:  # a retried attempt is a new process whose offsets restart at zero
+            self.reset()
+        self.seen = True
+        data = bytes(output.data)
+        self._next_offset = output.offset + len(data)
+        stream = "stderr" if output.stream == "stderr" else "stdout"
+        self._total[stream] += len(data)
+
+        head = self._head[stream]
+        room = self.half - len(head)
+        if room > 0:
+            head += data[:room]
+            data = data[room:]
+        if not data:
+            return
+        if len(data) >= self.half:
+            self._tail[stream] = bytearray(data[-self.half :])
+            return
+        tail = self._tail[stream]
+        tail += data
+        if len(tail) > self.half:
+            del tail[: len(tail) - self.half]
+
+    def text(self, stream: str) -> str:
+        head, tail = self._head[stream], self._tail[stream]
+        dropped = self._total[stream] - len(head) - len(tail)
+        if dropped <= 0:
+            return (bytes(head) + bytes(tail)).decode("utf-8-sig", "replace")
+        return (
+            f"{bytes(head).decode('utf-8-sig', 'replace')}\n... [truncated {dropped} bytes] ...\n"
+            f"{bytes(tail).decode('utf-8', 'replace')}"
+        )
+
+
+def _result_with_output(result: Any, stdout: str, stderr: str) -> Any:
+    """Copy an exec result with replacement stdout/stderr, preserving the SDK result type when possible."""
+    if is_dataclass(result) and not isinstance(result, type):
+        return replace(result, stdout=stdout, stderr=stderr)
+    return archil.SandboxProcessResult(
+        status=getattr(result, "status", "completed"),
+        stdout=stdout,
+        stderr=stderr,
+        exit_code=getattr(result, "exit_code", None),
+        exit_reason=getattr(result, "exit_reason", None),
+    )
+
+
 def _may_have_started(exc: BaseException) -> bool:
     """Whether a failed ``sandbox.exec`` may already have run its command (a prefix match: a write that failed
     mid-run reads "connection_closed: Process connection failed")."""
@@ -184,6 +256,9 @@ def exec_with_retry(
     Pass ``rerun_safe=False`` for a command that must not run twice (a clone, a commit, an agent's command): it is
     then retried only when its connection never opened, since one lost later may have left it running.
     ``on_retry`` runs just before each new attempt: that is a new process, so ``on_output`` state can be dropped.
+
+    Unless ``collect_output=False`` was requested, output is collected through a bounded streaming handler and the
+    SDK's own collector is disabled. Small outputs are returned exactly; oversized outputs keep their head and tail.
     """
     kwargs: dict[str, Any] = {}
     if cwd is not None:
@@ -192,14 +267,34 @@ def exec_with_retry(
         kwargs["env"] = env
     if timeout_seconds is not None:
         kwargs["timeout_seconds"] = timeout_seconds
-    if on_output is not None:
-        kwargs["on_output"] = on_output
-    if collect_output is not None:
-        kwargs["collect_output"] = collect_output
+
+    captured = None if collect_output is False else _BoundedExecOutput()
+    if captured is None:
+        if on_output is not None:
+            kwargs["on_output"] = on_output
+        if collect_output is not None:
+            kwargs["collect_output"] = collect_output
+    else:
+        if on_output is None:
+            kwargs["on_output"] = captured
+        else:
+
+            def relayed_output(output: Any) -> Any:
+                captured(output)
+                return on_output(output)
+
+            kwargs["on_output"] = relayed_output
+        kwargs["collect_output"] = False
+
     attempt = 0
     while True:
+        if captured is not None:
+            captured.reset()
         try:
-            return sandbox.exec(command, **kwargs)
+            result = sandbox.exec(command, **kwargs)
+            if captured is not None and captured.seen:
+                result = _result_with_output(result, captured.text("stdout"), captured.text("stderr"))
+            return result
         except Exception as exc:
             attempt += 1
             if attempt >= retries or not is_transient_error(exc) or (not rerun_safe and _may_have_started(exc)):
