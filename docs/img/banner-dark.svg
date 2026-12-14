@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="260" viewBox="0 0 1200 260" role="img" aria-labelledby="bd-title bd-desc">
   <title id="bd-title">Elves — One command. A team of AI elves. Zero code on your laptop.</title>
-  <desc id="bd-desc">Minimal Tech banner showing Elves wordmark, tagline, verified benchmark strip, and a geometric sandbox.fork() diagram fanning from santa into elf-1, elf-2 (claude) and elf-3 (codex) in 8.8s.</desc>
+  <desc id="bd-desc">Minimal Tech banner showing Elves wordmark, tagline, verified benchmark strip, and a geometric fork diagram: santa is stopped, forked with sandbox.fork() into elf-1, elf-2 (claude) and elf-3 (codex) and started again, in 8.8 s.</desc>
   <style>
     .b-sans { font-family: "Inter", "Adwaita Sans", "Noto Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
     .b-mono { font-family: "JetBrains Mono", "JetBrainsMono Nerd Font", "Adwaita Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -46,7 +46,7 @@
       <text class="b-mono" x="198" y="19" text-anchor="middle" font-size="12" font-weight="700" fill="#f0f4f8">0 conflicts</text>
 
       <rect x="270" y="0" width="132" height="30" rx="6" fill="#13181e" stroke="#232c35"/>
-      <text class="b-mono" x="336" y="19" text-anchor="middle" font-size="12" font-weight="700" fill="#7dd3fc">3.04× speedup</text>
+      <text class="b-mono" x="336" y="19" text-anchor="middle" font-size="12" font-weight="700" fill="#7dd3fc">0 repair rounds</text>
 
       <rect x="412" y="0" width="184" height="30" rx="6" fill="#13181e" stroke="#232c35"/>
       <text class="b-mono" x="504" y="19" text-anchor="middle" font-size="12" font-weight="700" fill="#34d399">51/51 HTTP (#8–#10)</text>
@@ -71,7 +71,7 @@
     <polygon points="358,98 362,106 366,98" fill="#34d399"/>
 
     <rect x="28" y="56" width="174" height="22" rx="5" fill="#13181e" stroke="#232c35"/>
-    <text class="b-mono" x="115" y="71" text-anchor="middle" font-size="10.5" font-weight="700" fill="#34d399">sandbox.fork() · 8.8 s</text>
+    <text class="b-mono" x="115" y="71" text-anchor="middle" font-size="10.5" font-weight="700" fill="#34d399">stop · fork · start 8.8 s</text>
 
     <!-- Elf 1 -->
     <rect x="20" y="108" width="124" height="58" rx="8" fill="#13181e" stroke="#232c35"/>

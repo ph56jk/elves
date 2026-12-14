@@ -17,7 +17,7 @@
 
 | Reliability | Speed | Verification |
 |---|---|---|
-| 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s to stop Santa, fork 3 or 6 elves and restart him · 3.04× on Todo API #9 vs #6 (combined effect; like-for-like #7 → #8: 1.21×, n=1) | 109/109 tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
+| 10/10 Phase 5 runs + 1 baseline done · 0 merge conflicts · 0 repair rounds | 8.8 s to stop Santa, fork 3 or 6 elves and restart him · 3.04× on Todo API #9 vs #6 (combined effect; like-for-like #7 → #8: 1.21×, n=1) | 109/109 elf-written app tests · 51/51 HTTP checks (runs #8–#10) · 0 local tool calls in live `elves doctor` probes |
 
 **No Archil key yet? Start here.** Replay the recorded live Run #10 (Santa + 6 elves on Archil) on your laptop: dashboard, claim receipts and HTML report, with no key, no sandboxes and no LLM calls.
 
@@ -65,7 +65,7 @@ Every sandbox mounts only `jobs/<job_id>` at `/workshop` (`SandboxMountSpec`), i
 
 Elves treats Archil as both the sandbox execution boundary and the shared control plane:
 
-- **Warm fork (`sandbox.fork()`):** After Santa commits `CONTRACT.md` in `/work`, Elves stops Santa once (Archil refuses to fork a running or paused sandbox that has a disk mounted; both failed in our live spike), forks all elf sandboxes in parallel, then starts Santa and his dashboard again: `8.8 s` for the whole sequence in Runs `#8–#10` (`9.3–10.0 s` full spawn phase), with fresh-sandbox fallback.
+- **Fork from a stopped Santa (`stop()` → `fork()` → `start()`):** After Santa commits `CONTRACT.md` in `/work`, Elves stops Santa once (Archil refuses to fork a running or paused sandbox that has a disk mounted; both failed in our live spike), forks all elf sandboxes in parallel, then starts Santa and his dashboard again: `8.8 s` for the whole sequence in Runs `#8–#10` (`9.3–10.0 s` full spawn phase), with fresh-sandbox fallback.
 - **Per-job shared mount (`SandboxMountSpec`):** Every sandbox mounts only `jobs/<job_id>` at `/workshop`, keeping `/workshop/repo.git`, board, chat, logs, and reports isolated per job on one `elves-workshop` disk.
 - **Sandbox execution & file transfer (`Sandbox.exec`, `Sandbox.run`, `Sandbox.files.upload_file`):** All git, package install, test runs, background HTTP servers, and bounded file reads/writes happen inside `node:24-bookworm` sandboxes—never on your laptop.
 - **Live HTTP exposure (`Sandbox.expose_port`):** Publishes HTTPS URLs for the live app on port `3000` and the auto-refreshing job dashboard on port `8080`.
@@ -288,7 +288,7 @@ Example `elves run` summary output (from live Run `#8`; interactive terminals al
 - The planner is opinionated toward small Node/CommonJS/npm web applications listening on port 3000 (`--repo` seeds existing git repositories, not arbitrary language buildpacks).
 - `--mock` uses a fixed tiny Node app plan to demonstrate orchestration rather than solving arbitrary prompts.
 - File ownership is validated in the plan and emphasized in prompts, not enforced as a filesystem ACL inside a checkout.
-- Concurrent elf sandboxes are capped at `19` (leaving `1` of the Developer plan's `20` concurrent sandboxes for Santa); larger `depends_on` DAGs reuse sandboxes across waves. Archil's Free plan allows `5` concurrent sandboxes and sessions of up to 30 minutes ([archil.com/pricing](https://archil.com/pricing), read 2026-12-14): Santa plus the default 3 elves fits, a 6-elf team (7 sandboxes) does not. Elves has not been run on a Free account.
+- Concurrent elf sandboxes are capped at `19` (leaving `1` of the Developer plan's `20` concurrent sandboxes for Santa); larger `depends_on` DAGs reuse sandboxes across waves. Archil's Free plan allows `5` concurrent sandboxes and sessions of up to 30 minutes ([archil.com/pricing](https://archil.com/pricing), read 2026-12-14): Santa plus the default 3 elves (4 sandboxes) stays under that cap, a 6-elf team (7 sandboxes) does not. Elves also asks Archil for lifetimes beyond 30 minutes: `9300 s` for Santa and `3000 s` per elf by default, and never less than `5100 s` for Santa. It has not been run on a Free account, so whether Archil refuses or shortens those there is untested.
 - Only `claude` and `codex` are enabled as brains; `devin` and `pi` adapters exist but are disabled by policy, and `agy`, `opencode` and `hermes` have no adapter.
 - Santa has at most two integration repair rounds (`MAX_HEAL_ROUNDS = 2`); unresolved conflicts or failing tests fail the job.
 - Secret redaction is regex-based; cleanup is best-effort with Archil TTLs as backstop; exposed app URLs and 7-day report share links are temporary bearer URLs.

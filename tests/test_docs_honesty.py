@@ -95,6 +95,19 @@ def test_fork_time_is_stop_fork_restart_and_run_8_codex_is_not_shown_isolated() 
     assert len(meta) == 2 and not any("verified live runs" in line or "speedup" in line for line in meta), meta
     assert "× speedup" not in index, "3.04x and 2.07x are combined effects (2e45941 + Wave 1), see brand.md"
     assert index.count("cheaper (combined effect)</span>") == 2
+    # The README's first image: the same fork wording, and a strip number that needs no caveat
+    for name in ("banner.svg", "banner-dark.svg", "banner-light.svg"):
+        banner = (DOCS / "img" / name).read_text(encoding="utf-8")
+        assert "speedup" not in banner and ">sandbox.fork() · 8.8 s<" not in banner, name
+        assert ">stop · fork · start 8.8 s</text>" in banner and ">0 repair rounds</text>" in banner, name
+        assert "santa is stopped, forked with sandbox.fork() into elf-1" in banner, name
+    assert "**Warm fork" not in readme and "**Fork from a stopped Santa (`stop()` → `fork()` → `start()`):**" in readme
+    assert "| 109/109 elf-written app tests · 51/51 HTTP checks (runs #8–#10)" in readme  # not the Elves suite
+    # The code shares a copy outside every mount (report.SHARED_REPORTS_PREFIX), not the in-job result/report.html
+    from elves.report import SHARED_REPORTS_PREFIX
+
+    assert f"<code>{SHARED_REPORTS_PREFIX}/&lt;id&gt;/report.html</code>, outside every sandbox's mount" in index
+    assert "<code>result/report.html</code> receipt" not in index
 
 
 def _refused_attach_commit_calls(snapshot_path: Path) -> tuple[int, int]:
@@ -159,7 +172,17 @@ def test_cost_rates_cite_archils_price_list() -> None:
     readme, faq = (ROOT / "README.md").read_text(encoding="utf-8"), _doc("FAQ.md")
     for name, text in (("README.md", readme), ("FAQ.md", faq)):
         assert "published Developer and Team rates" in text and "(https://archil.com/pricing), read 2026-12-14" in text, name
-    assert "Archil's Free plan allows `5` concurrent sandboxes" in readme and "Elves has not been run on a Free account" in readme
+    assert "Archil's Free plan allows `5` concurrent sandboxes" in readme and "has not been run on a Free account" in readme
+    # "fits" the Free plan was half true: 4 sandboxes fit its cap, but every lifetime Elves asks for exceeds 30 minutes
+    from elves.orchestrator import elf_ttl_seconds, santa_ttl_seconds
+
+    defaults = (santa_ttl_seconds(1200, 30), elf_ttl_seconds(1200))  # `elves run` defaults: --timeout 1200, --keep-alive 30
+    assert defaults == (9300, 3000) and santa_ttl_seconds(0, 0) == 5100 and min(*defaults, 5100) > 30 * 60
+    assert (
+        "lifetimes beyond 30 minutes: `9300 s` for Santa and `3000 s` per elf by default, and never less than `5100 s` "
+        "for Santa." in readme
+    )
+    assert "Santa plus the default 3 elves fits" not in readme
 
 
 def test_submission_counts_of_the_property_and_fault_suites_match_the_tests() -> None:
