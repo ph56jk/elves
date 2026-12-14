@@ -9,6 +9,7 @@ and compares the exit code, the first stderr line and the shape of stdout.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 
@@ -49,14 +50,21 @@ def _fake_answers() -> dict[str, tuple[int, str, list[int]]]:
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs real git")
 def test_fakegit_rev_parse_matches_real_git(tmp_path):
+    repo, home = tmp_path / "repo", tmp_path / "home"
+    repo.mkdir()
+    home.mkdir()
+    # No inherited GIT_DIR & co. (set under `git rebase --exec`: `git init` would re-init the developer's repository)
+    # and no user or system config.
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env.update(HOME=str(home), GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
     git = ["git", "-c", "user.name=elves", "-c", "user.email=elves@example.invalid", "-c", "commit.gpgsign=false"]
-    subprocess.run([*git, "init", "-q", str(tmp_path)], check=True)
-    (tmp_path / "a.txt").write_text("a\n", encoding="utf-8")
-    subprocess.run([*git, "-C", str(tmp_path), "add", "-A"], check=True)
-    subprocess.run([*git, "-C", str(tmp_path), "commit", "-qm", "init"], check=True)
+    subprocess.run([*git, "init", "-q", str(repo)], check=True, env=env)
+    (repo / "a.txt").write_text("a\n", encoding="utf-8")
+    subprocess.run([*git, "-C", str(repo), "add", "-A"], check=True, env=env)
+    subprocess.run([*git, "-C", str(repo), "commit", "-qm", "init"], check=True, env=env)
     real = {}
     for case in CASES:
-        res = subprocess.run([*git, "-C", str(tmp_path), *case.split()], capture_output=True, text=True)
+        res = subprocess.run([*git, "-C", str(repo), *case.split()], capture_output=True, text=True, env=env)
         real[case] = _shape(res.returncode, res.stdout, res.stderr)
 
     assert _fake_answers() == real
