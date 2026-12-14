@@ -1917,6 +1917,7 @@ def _run_wave_reviews(
                 keep_cancelled_revision(entry, started)
                 raise KeyboardInterrupt() from None
             failure = exc  # redacted and said once the review is recorded: a Ctrl+C from here on keeps it
+            entry["revision_reason"] = type(exc).__name__  # until then (nothing to redact in a type's name)
         entry["duration_s"] = round(time.monotonic() - started, 1)
         result.reviews.append(entry)
         if failure is not None:  # the warning invites a Ctrl+C, which keeps the recorded review

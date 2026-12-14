@@ -665,7 +665,7 @@ def test_a_console_error_at_the_requested_changes_line_still_runs_the_revision(m
 
 def test_a_ctrl_c_while_the_failed_revision_is_redacted_keeps_the_review(monkeypatch):
     """The revision fails, and a Ctrl+C lands while Elves redacts its error for the warning: the run is cancelled and
-    the finished review stays recorded."""
+    the finished review stays recorded, with the type of the failure as its reason."""
     import elves.orchestrator as orchestrator
 
     real, pressed = orchestrator.redact_secrets, []
@@ -683,6 +683,7 @@ def test_a_ctrl_c_while_the_failed_revision_is_redacted_keeps_the_review(monkeyp
     assert len(pressed) == 1
     entry = h.reviews()["elf-2"]
     assert entry["verdict"] == "request_changes" and entry["revised"] is False
+    assert entry["revision_reason"] == "RuntimeError", entry  # the brain's error, redacted only after the record
 
 
 # ------------------------------------------------------------------------------------------------------- teams
