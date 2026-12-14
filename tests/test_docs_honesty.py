@@ -92,3 +92,37 @@ def test_fork_time_is_stop_fork_restart_and_run_8_codex_is_not_shown_isolated() 
     assert len(meta) == 2 and not any("verified live runs" in line or "speedup" in line for line in meta), meta
     assert "× speedup" not in index, "3.04x and 2.07x are combined effects (2e45941 + Wave 1), see brand.md"
     assert index.count("cheaper (combined effect)</span>") == 2
+
+
+def _refused_attach_commit_calls(snapshot_path: Path) -> tuple[int, int]:
+    """(attach_commit calls, refused ones) in a recording's bridge audit lines (``kind`` absent; stream lines repeat them)."""
+    import json
+
+    from elves.snapshot import load_snapshot
+
+    calls = refused = 0
+    for rel, data in load_snapshot(snapshot_path).objects.items():
+        if not (rel.startswith("logs/") and rel.endswith(".jsonl")):
+            continue
+        for line in data.decode("utf-8", "replace").splitlines():
+            entry = json.loads(line)
+            if entry.get("tool") == "chat_say" and entry.get("kind") is None and (entry.get("args") or {}).get("attach_commit"):
+                calls += 1
+                refused += not entry.get("ok")
+    return calls, refused
+
+
+def test_docs_say_the_recorded_runs_typed_commit_ids_because_attach_commit_was_refused() -> None:
+    """Runs #8-#10 predate 2f2c0e4 (`git rev-parse --short A B` exits 128): the bridge refused every attach_commit."""
+    from elves.snapshot import bundled_snapshots
+
+    counts = {path.name[:15]: _refused_attach_commit_calls(path) for path in bundled_snapshots()}
+    assert counts == {"20261210-1622Z-": (15, 15), "20261210-1611Z-": (6, 6)}, counts
+    faq, readme = _doc("FAQ.md"), (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "every `attach_commit` call was refused (6/6 and 15/15)" in faq
+    assert "every `chat_say(attach_commit=true)` call was refused (6/6 and 15/15" in readme
+    assert "attach_commit=true)` verified on `origin`)" not in faq
+    assert "a commit id the bridge verified" not in _doc("DEMO.md")
+    assert "with a commit id the bridge verified on `origin`" not in _doc("VIDEO.md")
+    for name, text in (("FAQ.md", faq), ("README.md", readme), ("DEMO.md", _doc("DEMO.md")), ("VIDEO.md", _doc("VIDEO.md"))):
+        assert "2f2c0e4" in text and "git ls-remote" in text, name

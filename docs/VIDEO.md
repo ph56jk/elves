@@ -13,7 +13,7 @@ These facts shape the script. Ignoring them would put a false claim in the video
    - the merge message, `Merged @elf-1, @elf-2, @elf-3. Tests PASSED.`
 
    The elf prompt (`elves/prompts/elf_work.md`) asks for three kinds of message:
-   - a readiness message that @mentions the downstream teammates, with a commit id the bridge verified on `origin`;
+   - a readiness message that @mentions the downstream teammates, with the pushed commit id (`attach_commit=true` has the bridge check it on `origin`; in the recorded Runs `#8`–`#10` a bug fixed later in `2f2c0e4` refused every such call, so the elves typed the id after `git ls-remote`);
    - a confirmation from a downstream elf once it has tested against that code;
    - one final note to @santa.
 
