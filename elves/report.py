@@ -9,6 +9,13 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
+from .archil_ledger import (
+    ArchilLedger,
+    build_archil_ledger,
+    format_operation_counts,
+    format_sandbox_breakdown,
+    format_storage_counts,
+)
 from .cost import (
     RATES_NOTE,
     CostEstimate,
@@ -74,20 +81,29 @@ class ReportData:
     chat: list[ChatMessage] = field(default_factory=list)
     tool_logs: dict[str, list[LogEvent]] = field(default_factory=dict)
     receipts: Any = None
+    ledger: ArchilLedger | None = None
 
 
 def collect_report_data(disk: Any, job_id: str) -> ReportData:
     from .receipts import inspect_bundle_facts, verify_job_receipts
 
+    meta = read_job_meta(disk, job_id)
+    summary = read_result(disk, job_id) or {}
+    tool_logs = read_all_tool_logs(disk, job_id)
+    try:
+        ledger = build_archil_ledger(disk, job_id, meta=meta, summary=summary, tool_logs=tool_logs)
+    except Exception:
+        ledger = None  # the report must still render when a damaged disk listing makes the ledger unavailable
     data = ReportData(
         job_id=job_id,
         task=read_task(disk, job_id).replace("# Task", "").strip(),
-        meta=read_job_meta(disk, job_id),
+        meta=meta,
         plan=read_plan(disk, job_id),
-        summary=read_result(disk, job_id) or {},
+        summary=summary,
         board=read_board(disk, job_id),
         chat=read_chat(disk, job_id),
-        tool_logs=read_all_tool_logs(disk, job_id),
+        tool_logs=tool_logs,
+        ledger=ledger,
     )
     try:
         bundle_facts = inspect_bundle_facts(disk, job_id)
@@ -621,6 +637,17 @@ def render_report_html(
     if cost:
         minutes = f"{cost.sandbox_minutes:.1f} sandbox-min"
         cost_html = f'{_esc(approx_usd(cost.usd))}<div class="sub">{_esc(minutes)}</div>'
+    ledger_html = ""
+    ledger_card_css = ""
+    if data.ledger is not None:
+        # Kept out of ENHANCED_CSS so synthetic ReportData fixtures without a ledger stay byte-stable.
+        ledger_card_css = ".card.ledger-card { grid-column: 1 / -1; }"
+        ledger_detail = f"{format_operation_counts(data.ledger)} · {format_storage_counts(data.ledger)}"
+        ledger_html = (
+            _esc(format_sandbox_breakdown(data.ledger))
+            + f'<div class="sub">{_esc(ledger_detail)}</div>'
+            + '<div class="sub">Recorded bridge minimums; excludes orchestrator setup/merge execs and SDK retries.</div>'
+        )
     heal_rounds = safe_int(summary.get("heal_rounds", 0))
     if "integration_heal_rounds" in summary or "qa_heal_rounds" in summary:
         int_repairs = safe_int(summary.get("integration_heal_rounds", 0))
@@ -671,6 +698,9 @@ def render_report_html(
         else:
             app_value = _esc(app_url)
         cards.append(card("App", app_value, "wide app-card"))
+    if data.ledger is not None:
+        # A full-width row after the exactly balanced stat cards, so adding the ledger never leaves grid holes.
+        cards.append(card("Archil ledger", ledger_html, "ledger-card"))
 
     out: list[str] = []
     full_task = data.task or (meta.task if meta else data.job_id)
@@ -1008,7 +1038,7 @@ def render_report_html(
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="color-scheme" content="light dark">'
-        f"{extra_head}<title>{_esc(title_prefix)}: {title}</title><style>{CSS}</style></head>"
+        f"{extra_head}<title>{_esc(title_prefix)}: {title}</title><style>{CSS}{ledger_card_css}</style></head>"
         f'<body><div class="wrap">{banner_html}<main>{"".join(out)}</main></div></body></html>'
     )
 

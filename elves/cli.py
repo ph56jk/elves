@@ -728,16 +728,21 @@ def disk(
 ) -> None:
     """Show the job's object layout on the shared Archil workshop disk."""
     from .archil_client import open_workshop_disk
+    from .archil_ledger import build_archil_ledger, format_archil_ledger_line, list_job_objects
     from .workshop import render_disk_tree
 
     try:
-        tree = render_disk_tree(open_workshop_disk(_checked_settings(env_file)), job)
+        workshop_disk = open_workshop_disk(_checked_settings(env_file))
+        objects, truncated = list_job_objects(workshop_disk, job)
+        ledger = build_archil_ledger(workshop_disk, job, objects=objects, listing_truncated=truncated)
+        tree = render_disk_tree(workshop_disk, job)
     except ConfigError as exc:
         _fail_friendly(exc)
         return
     except Exception as exc:
         _fail_friendly(exc, "Could not inspect workshop disk")
         return
+    console.print(safe_text(format_archil_ledger_line(ledger), style="bold"))
     console.print(safe_text(tree), soft_wrap=False)  # object keys are file names agents chose
 
 

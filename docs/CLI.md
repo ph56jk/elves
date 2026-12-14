@@ -146,7 +146,7 @@ Lists active Elves sandboxes labelled `app=elves` in Archil (`name`, sandbox ID,
 
 ## `elves disk JOB`
 
-Displays the shared-disk object hierarchy for one job (`task.md`, `plan.json`, `meta.json`, `board/`, `chat/`, `logs/`, `result/`, and summarized `repo.git/` objects).
+Displays the shared-disk object hierarchy for one job (`task.md`, `plan.json`, `meta.json`, `board/`, `chat/`, `logs/`, `result/`, and summarized `repo.git/` objects). The first line is an Archil ledger header with the recorded sandbox count (created/forked when known), minimum bridge exec/upload counts, disk object count/bytes, exposed ports, and share links.
 
 | Option | Default | Meaning |
 |---|---|---|
