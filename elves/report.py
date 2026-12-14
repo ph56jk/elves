@@ -87,7 +87,8 @@ class ReportData:
     ledger: ArchilLedger | None = None
 
 
-def collect_report_data(disk: Any, job_id: str) -> ReportData:
+def collect_report_data(disk: Any, job_id: str, *, bundle_facts: Any = None) -> ReportData:
+    """Everything a report shows; ``bundle_facts`` reuses an inspection of the job's git bundle instead of a new one."""
     from .receipts import inspect_bundle_facts
 
     meta = read_job_meta(disk, job_id)
@@ -108,10 +109,11 @@ def collect_report_data(disk: Any, job_id: str) -> ReportData:
         tool_logs=tool_logs,
         ledger=ledger,
     )
-    try:
-        bundle_facts = inspect_bundle_facts(disk, job_id)
-    except Exception:
-        bundle_facts = None
+    if bundle_facts is None:
+        try:
+            bundle_facts = inspect_bundle_facts(disk, job_id)
+        except Exception:
+            bundle_facts = None
     data.receipts = job_receipts(data, bundle_facts=bundle_facts)
     return data
 
@@ -1049,11 +1051,14 @@ def render_report_html(
     )
 
 
-def publish_report(disk: Any, job_id: str) -> str:
-    """Render the report from the disk, upload it, create a 7-day share link and remember it."""
+def publish_report(disk: Any, job_id: str, *, bundle_facts: Any = None) -> str:
+    """Render the report from the disk, upload it, create a 7-day share link and remember it.
+
+    ``bundle_facts`` lets a caller that already inspected the job's git bundle (the live dashboard) share it.
+    """
     from .patch_notes import write_patch_notes
 
-    data = collect_report_data(disk, job_id)
+    data = collect_report_data(disk, job_id, bundle_facts=bundle_facts)
     write_patch_notes(disk, job_id, data)
     key = f"{job_prefix(job_id)}/result/report.html"
     share_key = f"{SHARED_REPORTS_PREFIX}/{job_id}/report.html"

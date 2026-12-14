@@ -20,6 +20,8 @@ from datetime import datetime
 from typing import Any
 
 from .cost import describe_cost, estimate_cost
+from .pull import bundle_key, legacy_bundle_key
+from .receipts import BundleFacts, inspect_bundle_facts
 from .report import ReportData, collect_report_data, render_report_html
 from .watch_format import format_elapsed
 from .workshop import job_prefix
@@ -29,6 +31,7 @@ log = logging.getLogger(__name__)
 DASHBOARD_PORT = 8080
 REFRESH_SECONDS = 3
 WRITE_INTERVAL_SECONDS = 3.0
+BUNDLE_RECHECK_SECONDS = 60.0  # how stale the bundle facts may get when no listing tells whether the bundle changed
 LIVE_FILE = "live.html"
 INDEX_FILE = "index.html"
 TERMINAL_STATUSES = frozenset({"done", "failed", "cancelled"})
@@ -163,6 +166,21 @@ def render_index_html() -> str:
     )
 
 
+def _bundle_signature(disk: Any, job_id: str) -> tuple[Any, ...] | None:
+    """What a listing says about the job's git bundle (key, size, etag, modification time); nothing is downloaded.
+
+    ``()`` when there is no bundle (yet), None when the disk could not be listed.
+    """
+    try:
+        for key in (bundle_key(job_id), legacy_bundle_key(job_id)):  # the keys the inspection reads, in its order
+            for obj in disk.list_objects(key).objects:
+                if obj.key == key:
+                    return tuple(getattr(obj, name, None) for name in ("key", "size", "etag", "last_modified"))
+    except Exception:
+        return None
+    return ()
+
+
 class LiveDashboard:
     """Keeps ``live.html`` up to date on the shared disk from a daemon thread."""
 
@@ -185,11 +203,34 @@ class LiveDashboard:
         self._write_lock = threading.Lock()
         self._final_written = False
         self._thread: threading.Thread | None = None
+        self._bundle: tuple[Any, float, BundleFacts] | None = None  # (signature, monotonic time, facts) last inspected
+
+    def bundle_facts(self, *, final: bool = False) -> BundleFacts:
+        """Facts from the job's git bundle, which is downloaded and cloned again only when it changed.
+
+        Inspecting the bundle (up to 1 GiB) costs far more than a refresh, so its facts are kept while a listing shows
+        the same bundle. When the disk cannot list it, or the last inspection could not read it, the bundle is looked
+        at again at most every ``BUNDLE_RECHECK_SECONDS`` and once more for the final page.
+        """
+        signature = _bundle_signature(self.disk, self.job_id)
+        cached = self._bundle
+        if cached is not None and (signature is None or signature == cached[0]):
+            _, inspected_at, facts = cached
+            if signature is not None and (facts.available or signature == ()):
+                return facts  # the same bundle as last time, or still none
+            if not final and time.monotonic() - inspected_at < BUNDLE_RECHECK_SECONDS:
+                return facts
+        try:
+            facts = BundleFacts(available=False) if signature == () else inspect_bundle_facts(self.disk, self.job_id)
+        except Exception:
+            facts = BundleFacts(available=False)
+        self._bundle = (signature, time.monotonic(), facts)
+        return facts
 
     def write_now(self, *, final: bool = False) -> bool:
         """Render and upload the page once; returns ``False`` (and remembers why) if that failed."""
         try:
-            data = collect_report_data(self.disk, self.job_id)
+            data = collect_report_data(self.disk, self.job_id, bundle_facts=self.bundle_facts(final=final))
             page = render_final_html(data) if final else render_live_html(data, refresh_seconds=self.refresh_seconds)
             # A live write must never land after the final page (the writer thread may still be mid-render).
             acquired = self._write_lock.acquire(timeout=30)
