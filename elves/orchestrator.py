@@ -2428,7 +2428,10 @@ def _run_qa_loop(
             for finding in qa_rounds_data[-1]["findings"]:  # the fix deployed after that round is now verified
                 if finding["repaired"] == QA_FIX_UNVERIFIED:
                     finding["repaired"] = True
-        post_chat(run.disk, run.job_id, "qa-elf", format_qa_chat_message(attributed, round_num))
+        try:
+            post_chat(run.disk, run.job_id, "qa-elf", format_qa_chat_message(attributed, round_num))
+        except Exception:
+            pass  # an announcement only: qa_rounds records the round and the repair prompt gets the details
         entry = {
             "round": round_num,
             "passed": attributed.passed,
