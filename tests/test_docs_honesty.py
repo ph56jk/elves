@@ -286,3 +286,69 @@ def test_site_links_the_real_run_10_report_and_readme_defines_phase_5_and_wave_1
     assert "*Wave 1 soft handoffs* (`cdb253d`)" in readme and "Wave 1 and `2e45941`" in readme
     assert "Phase 5 is the series of 10 live runs recorded on 2026-12-10; with Wave 1 soft handoffs" in index
     assert "[Replay of real Run #10's team chat](https://ph56jk.github.io/elves/#replay)" in readme and 'id="replay"' in index
+
+
+def test_readme_archil_sdk_table_lists_the_calls_the_code_makes() -> None:
+    """Archil judge, cycle 5: the SDK table left out disks.list, head_object, start and refresh, which the code calls."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    start = readme.index("| Archil SDK call | How Elves uses it |")
+    table = readme[start : readme.index("\n\n", start)]
+    code = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "elves").rglob("*.py"))
+    calls = {
+        "client.disks.list(name=...)": "client.disks.list(name=name)",
+        "Sandbox.start(wait=True)": "run.santa.start(wait=True)",
+        "Sandbox.refresh()": 'getattr(sandbox, "refresh", None)',
+        "Disk.head_object(key)": 'getattr(disk, "head_object", None)',
+    }
+    for row, site in calls.items():
+        assert f"| `{row}`" in table or f"/ `{row}` |" in table, row
+        assert site in code, site
+
+
+def test_archil_docs_say_what_the_code_and_the_recorded_runs_show() -> None:
+    """Archil judge, cycle 5: four statements disagreed with the code or the recordings."""
+    import elves.snapshot as snapshot_mod
+    from elves.workshop import read_result
+
+    orchestrator = (ROOT / "elves" / "orchestrator.py").read_text(encoding="utf-8")
+    architecture = (DOCS / "ARCHITECTURE.md").read_text(encoding="utf-8")
+    # SHOWTIME shortens Santa's TTL last: after the public URL check and the QA rounds.
+    showtime = orchestrator[orchestrator.index("url = expose_port_url(run.santa, port)") :]
+    assert showtime.index("http_check(url)") < showtime.index("_run_qa_loop(") < showtime.index(
+        "run.santa.set_timeout(keep_alive_minutes * 60)"
+    )
+    assert "before the port is exposed" not in architecture
+    assert "This happens last in SHOWTIME, after the public URL check (step 5) and the QA elf (step 7)." in architecture
+
+    # A fork whose on_timeout is not "delete" is refused, and both bundled runs kept their forks.
+    assert 'if isinstance(action, str) and action != "delete":' in orchestrator
+    results = {}
+    for path in snapshot_mod.bundled_snapshots():
+        snap = snapshot_mod.load_snapshot(path)
+        results[snap.job_id] = read_result(snap.disk(), snap.job_id) or {}
+    assert {job: r.get("spawn_mode") for job, r in results.items()} == {
+        "20261210-1611Z-secret-santa-web-app-build-a-s": "fork",
+        "20261210-1622Z-north-pole-workshop-dashboard": "fork",
+    }
+    security = (DOCS / "SECURITY.md").read_text(encoding="utf-8")
+    assert "has not been verified on a live run" not in security
+    assert "Runs `#8` and `#10` confirm it indirectly: `_bound_fork_lifetime` refuses a fork" in security
+
+    # Every sandbox mounts the job prefix in plain mode; Run #10's forks pushed 8 branches and all 8 merged.
+    client = (ROOT / "elves" / "archil_client.py").read_text(encoding="utf-8")
+    assert "mounts=[archil.SandboxMountSpec(disk=disk, path=mount_path, subdirectory=mount_sub)]" in client
+    assert "conditional" not in client and "read_only" not in client
+    merged = results["20261210-1622Z-north-pole-workshop-dashboard"].get("merged_branches") or []
+    assert len(merged) == 8
+    notes = (DOCS / "ARCHIL_NOTES.md").read_text(encoding="utf-8")
+    assert "Elves has not tried `conditional` mounts. In Run `#10`, 6 forked elves pushed 8 branches" in notes
+    assert "so a fork inherits everything else from its source" not in notes
+    assert "Observed in the two recorded runs that ship with Elves (Runs `#8` and `#10`)" in notes
+    def body(name: str) -> str:
+        start = orchestrator.index(f"def {name}(")
+        return orchestrator[start : orchestrator.index("\ndef ", start + 1)]
+
+    assert "git clone" not in body("_fork_one_elf") and "git clone" in body("_make_elf")
+    troubleshooting = (DOCS / "TROUBLESHOOTING.md").read_text(encoding="utf-8")
+    assert "small shared-disk propagation delay" not in troubleshooting
+    assert "Elves has not measured the cause" in troubleshooting

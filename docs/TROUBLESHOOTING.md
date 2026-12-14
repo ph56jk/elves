@@ -113,7 +113,7 @@ A stricter check is the regular expression `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
 
 ### Cause
 
-All sandboxes mount the same Archil disk, but visibility of a new object or mount update in another sandbox is not instantaneous. This is a small shared-disk propagation delay, not proof that the repository was never written.
+All sandboxes mount the same Archil disk, but visibility of a new object or mount update in another sandbox is not instantaneous. Elves has not measured the cause (every sandbox mounts the disk in plain mode, which the SDK documents as exclusive, see [ARCHIL_NOTES.md](ARCHIL_NOTES.md)); it is not proof that the repository was never written.
 
 ### Fix
 

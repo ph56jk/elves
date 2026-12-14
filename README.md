@@ -165,6 +165,7 @@ Elves uses Archil as both the execution boundary and the shared control plane (`
 | `archil.Archil(api_key=..., region=...)` | Builds the explicit client from `ARCHIL_API_KEY` and `ARCHIL_REGION`. |
 | `client.disks.create(name="elves-workshop")` | `elves init` creates the persistent workshop disk. The creation token is not stored. |
 | `client.disks.get(id)` | Reopens the workshop disk from `ELVES_DISK_ID` for `init`, `bridge`, `run`, `watch`, `jobs`, `report`, and `doctor`. |
+| `client.disks.list(name=...)` | `elves init` looks for an existing `elves-workshop` disk in the configured region and reuses it instead of creating a second one. |
 | `client.sandboxes.create(...)` | Creates Santa and elf sandboxes with `node:24-bookworm`, 2 vCPUs, 4096 MiB, labels, TTLs, `on_timeout="delete"`, and mounts. |
 | `archil.SandboxMountSpec(disk=..., path="/workshop", subdirectory=f"jobs/{job_id}")` | Mounts only the current job directory into each sandbox, giving per-job filesystem isolation while keeping one shared disk. |
 | `client.sandboxes.get(id)` | Reconnects an `elves bridge` process to the single sandbox assigned to its agent. |
@@ -175,9 +176,11 @@ Elves uses Archil as both the execution boundary and the shared control plane (`
 | `Sandbox.expose_port(port)` | Returns the public hostnames for the finished app (Elves adds `https://` and verifies that the URL responds) and for the live dashboard on port 8080. |
 | `Sandbox.set_timeout(...)` | Shortens Santa's remaining lifetime to the requested `--keep-alive` minutes after the app is live (best-effort; prints a warning on failure). Each forked elf gets `set_timeout(elf TTL)` too, and a fork whose `set_timeout` fails or whose `on_timeout` is not `delete` is rejected (Elves falls back to fresh sandboxes). |
 | `sandbox.stop()` / `sandbox.delete()` | Implements best-effort orchestrator cleanup, fork cleanup, and `elves cleanup`; Archil TTL deletion is the infrastructure backstop. |
+| `Sandbox.start(wait=True)` / `Sandbox.refresh()` | Starts Santa again after the fork, and starts any fork that comes back stopped. When `stop()` raises, `refresh()` reads Santa's current status, so a Santa that did stop is started again before the fallback. |
 | `sandbox.fork()` | Stops Santa once after committing `CONTRACT.md`, forks all elf sandboxes in parallel, each starting on Santa's `/work` checkout with the per-job `/workshop` mount, then restarts Santa and the live dashboard (`spawn_mode="fork"`), falling back cleanly to `create_elf_sandbox` on a fork error (forks it never got back are found by label and deleted first); if Santa itself does not restart, the job stops before any elf works. |
 | `Disk.put_object(key, body, content_type)` | Writes task, plan, metadata, board entries, individual chat messages, result summaries, `result/report.html`, and `result/live.html` every few seconds; Santa's sandbox serves the same files through `/workshop/result`. |
 | `Disk.get_object(key)` | Reads task, plan, metadata, board, chat, logs, and summaries for the watcher, job list, and reports. |
+| `Disk.head_object(key)` | Reads an object's size before a capped read that has no listing size, so an object over the cap is refused before any of it is downloaded. |
 | `Disk.append_object(key, body)` | Appends redacted JSON-lines audit events to `logs/<agent>.jsonl`. |
 | `Disk.list_objects(prefix, recursive=...)` | Enumerates job ids, chat files, board files, and log files. |
 | `Disk.share(key, expires_in=604800)` | Mints the seven-day share URL for the self-contained HTML report. |

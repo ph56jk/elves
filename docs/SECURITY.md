@@ -79,7 +79,7 @@ Every sandbox created by the orchestrator goes through `create_elf_sandbox()` an
 - it inherits Santa's image, size, per-job `/workshop` mount and configuration, including Santa's (longer) TTL;
 - the orchestrator then calls `set_timeout(elf_ttl_seconds(brain_timeout))` on it; if that call fails, or the fork reports an `on_timeout` other than `delete`, the fork spawn is rejected and the run falls back to fresh sandboxes (see below).
 
-Whether a fork keeps `on_timeout="delete"` has not been verified on a live run. The orchestrator's `finally` cleanup and the label reconcile still delete forks like any other elf sandbox.
+Runs `#8` and `#10` confirm it indirectly: `_bound_fork_lifetime` refuses a fork whose `on_timeout` is not `"delete"` (the SDK reads `"pause"` when the server omits it), and both runs recorded `spawn_mode=fork`, so the server reported `"delete"` for every fork. The orchestrator's `finally` cleanup and the label reconcile still delete forks like any other elf sandbox.
 
 `create_elf_sandbox()` does not pass an `env` parameter, so Elves does not inject `ARCHIL_API_KEY` or Claude-related variables into sandboxes. Forks start from Santa's sandbox, which was created the same way. Within the parts Elves controls, secrets can enter a sandbox only if the user, repository, task or generated code puts them there; this says nothing about what the base image or Archil runtime itself exposes.
 

@@ -171,7 +171,7 @@ Integration happens in Santa's sandbox, in `/work`:
 
 1. The plan's `start` command is launched inside Santa's sandbox with `sandbox.run(...)` as a background process.
 2. The orchestrator probes `http://127.0.0.1:<port>/` from inside the sandbox in a loop of up to 25 attempts, sleeping one second between attempts. Any HTTP status below 500 counts as listening, because an API-only app may legitimately return 404 for `/`.
-3. For a positive `keep_alive` value (the CLI default is 30 minutes), the orchestrator calls `sandbox.set_timeout(keep_alive_minutes * 60)` best-effort (a failure only prints a warning) and disconnects the process handle so the app keeps running after the CLI exits. This happens after the local probe and before the port is exposed.
+3. For a positive `keep_alive` value (the CLI default is 30 minutes), the orchestrator calls `sandbox.set_timeout(keep_alive_minutes * 60)` best-effort (a failure only prints a warning) and disconnects the process handle so the app keeps running after the CLI exits. This happens last in SHOWTIME, after the public URL check (step 5) and the QA elf (step 7).
 4. `sandbox.expose_port(port)` returns a bare hostname; `expose_port_url()` normalizes it to `https://<hostname>`.
 5. Unless disabled by tests, the laptop performs an HTTP GET against the public URL with retries.
 6. The URL is stored in `meta.json`/the result, and announced in chat and on the board.
