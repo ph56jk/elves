@@ -370,3 +370,105 @@ def test_a_planted_line_of_substitutions_cannot_stall_the_test_command_scan(unit
     line = unit * (120_000 // len(unit))
     seconds, _ = _seconds(lambda: _TEST_CMD_RE.search(line))
     assert seconds < 1.0
+
+
+# ----------------------------------------------------------------------------- file claims: what a negation covers
+
+API_ONLY = [("src/api.js", "verified")]
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("I never pushed src/store.js, src/cache.js or src/db.js", []),
+        ("Not yet pushed: src/store.js, src/cache.js, src/db.js", []),
+        ("Not yet merged: src/store.js, src/db.js and tests/store.test.js", []),
+        ("I never committed src/store.js, src/db.js, tests/store.test.js", []),
+        ("I never added tests/store.test.js, tests/cache.test.js", []),
+        ("The branch no longer has src/old.js, src/legacy.js (removed both)", []),
+        ("I didn't push src/store.js (elf-1 owns it), src/cache.js or src/db.js", []),
+        ("@santa I never pushed src/store.js, src/db.js or tests/store.test.js: they belong to elf-1", []),
+        ("@santa elf-1 never pushed the store, so I skipped the tests for src/store.js", []),
+        ("@santa waited for elf-1/store to be pushed, so tests for src/store.js skip", []),
+        ("Pushed src/api.js, never pushed src/store.js, src/cache.js", API_ONLY),
+    ],
+)
+def test_a_negated_delivery_verb_covers_every_file_of_its_list(message, expected):
+    # 876a7be let any delivery word after the negation lift it, including the negated verb itself ("never PUSHED")
+    # and an aside in its own chunk ("elf-1 OWNS it"): every file after the first comma became a contradicted claim.
+    assert _kind(_receipts(message, agent="elf-2", facts=FILE_FACTS), "file") == expected
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Pushed the required src/ghost.js and src/api.js", [("src/ghost.js", "contradicted"), ("src/api.js", "verified")]),
+        ("Added the needed src/ghost.js for the store", [("src/ghost.js", "contradicted")]),
+        ("Created the required tests/ghost.test.js as the contract says", [("tests/ghost.test.js", "contradicted")]),
+        ("@elf-3 no need to wait for src/ghost.js, I pushed it", [("src/ghost.js", "contradicted")]),
+        ("elf-3 needed src/ghost.js, which I pushed", [("src/ghost.js", "contradicted")]),
+        ("src/api.js needs src/store.js, which elf-1 owns", API_ONLY),
+    ],
+)
+def test_the_required_or_needed_file_the_elf_delivered_is_still_a_claim(message, expected):
+    # "the required X" is an adjective, and "..., I pushed it" delivers the file a dependency verb named.
+    assert _kind(_receipts(message, agent="elf-2", facts=FILE_FACTS), "file") == expected
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("waited for elf-1/store and then pushed src/ghost.js", [("src/ghost.js", "contradicted")]),
+        ("waited for elf-1/store then pushed src/ghost.js", [("src/ghost.js", "contradicted")]),
+        ("I didn't change server.js but pushed src/ghost.js", [("src/ghost.js", "contradicted")]),
+        ("Never mind the flaky run: I pushed src/ghost.js", [("src/ghost.js", "contradicted")]),
+        ("Never mind, src/ghost.js is pushed.", [("src/ghost.js", "contradicted")]),
+        ("I never pushed src/a.js, src/api.js is pushed", API_ONLY),
+        ("I did not push src/ghost.js so the api waits", []),
+    ],
+)
+def test_a_delivery_after_but_then_so_or_a_colon_ends_the_negation(message, expected):
+    assert _kind(_receipts(message, agent="elf-2", facts=FILE_FACTS), "file") == expected
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("I haven't pushed src/store.js yet", []),
+        ("I have not pushed src/store.js yet", []),
+        ("I won't push src/store.js until elf-1 has merged", []),
+        ("I can't push src/store.js before elf-1 merges", []),
+        ("src/store.js: not pushed", []),
+        ("Pushed src/api.js, not src/store.js", API_ONLY),
+        ("src/api.js is pushed, src/store.js is not", API_ONLY),
+        ("Pushed everything except src/store.js and src/api.js is in", API_ONLY),
+        ("@elf-1 have you pushed src/store.js?", []),
+        ("@elf-1 have you pushed src/store.js? I pushed src/api.js.", API_ONLY),
+        ("elf-1/store never arrived, so I pushed src/api.js without src/store.js", API_ONLY),
+        ("waited for elf-1, then pushed src/api.js but not src/store.js", API_ONLY),
+        ("I did not get elf-1's module, so pushed src/api.js with a fake for src/store.js", API_ONLY),
+        ("Not only src/api.js but also server.js are pushed", [("src/api.js", "verified"), ("server.js", "verified")]),
+    ],
+)
+def test_more_ways_of_saying_a_file_was_not_delivered(message, expected):
+    assert _kind(_receipts(message, agent="elf-2", facts=FILE_FACTS), "file") == expected
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (  # a real message of Run #8 (elf-2): the aside is about a tool, the files after it were delivered
+            "@santa elf-2/server at e9f6be8 (confirmed by git ls-remote; attach_commit can't see the branch): server.js "
+            "and src/api.js, with elf-1/draw (1f4fcf8) merged.",
+            [("server.js", "verified"), ("src/api.js", "verified")],
+        ),
+        (
+            "Pushed src/api.js (didn't touch src/store.js), src/ghost.js and server.js",
+            [("src/api.js", "verified"), ("src/ghost.js", "contradicted"), ("server.js", "verified")],
+        ),
+        ("Pushed src/api.js (I never pushed src/store.js)", API_ONLY),
+        ("I never pushed the store (src/store.js), elf-1 owns it", []),
+    ],
+)
+def test_a_negation_in_a_parenthesis_covers_only_the_rest_of_it(message, expected):
+    assert _kind(_receipts(message, agent="elf-2", facts=FILE_FACTS), "file") == expected

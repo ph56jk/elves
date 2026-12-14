@@ -117,7 +117,9 @@ _BRANCH_CONTEXT_RE = re.compile(
     r"\b(?:pushed|merge[sd]?|branch|ready|done|on|at|to|from)\b", re.IGNORECASE
 )
 _NEGATIVE_AFTER_RE = re.compile(
-    r"^\s*(?:not\s+found|not\s+on\s+my\s+branch|does\s+not\s+exist|missing|absent|not\s+run)\b",
+    r"^\s*(?:not\s+found|not\s+on\s+my\s+branch|does\s+not\s+exist|missing|absent|not\s+run"
+    r"|:?\s*not\s+(?:yet\s+)?(?:pushed|added|committed|merged|written|created|ready)"
+    r"|(?:is|are|was|were)\s+not|(?:is|are|was|were)n['’]?t|never\s+(?:landed|arrived|pushed))\b",
     re.IGNORECASE,
 )
 
@@ -160,45 +162,106 @@ _FILE_PATH_RE = re.compile(
     r"(?<![A-Za-z0-9_./:-])([A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+\.(?:js|mjs|cjs|ts|tsx|jsx|py|html|css|json|md|yml|yaml|txt)"
     r"|(?:package\.json|server\.js|index\.js|README\.md|app\.js))(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_/-])"
 )
-# A file named after a negation is not a delivery claim ("I never pushed src/x.js", "it never arrived, so tests that
-# need src/store.js skip"), unless a delivery word follows the negation ("waited for elf-1/store, then pushed
-# src/api.js"). Clauses end at a sentence end, a semicolon or a line break; a comma only ends a chunk of one.
+# A file named after a negation is not a delivery claim ("I never pushed src/x.js, src/y.js", "it never arrived, so
+# tests that need src/store.js skip"), unless a delivery word follows the negation's own chunk ("waited for
+# elf-1/store, then pushed src/api.js") or the file's own chunk says it was delivered ("never mind, src/x.js is
+# pushed"). Clauses end at a sentence end, a semicolon or a line break; a comma, a colon, "but", "then" and "so" end
+# a chunk of one. A file named in a question, or right after a word that says it was not delivered ("needs",
+# "waiting on", "except", "without", "not", "a stub for"), is no claim either, unless the clause goes on with "I
+# pushed" and the like. A negation inside a parenthesis covers only the rest of it: "(attach_commit can't see the
+# branch): server.js" still delivers server.js (a real Run #8 message). Known gap: a heading line ("Not yet:") does
+# not cover the bullet lines under it.
 _FILE_NEGATION_RE = re.compile(
-    r"\b(?:did\s+not|didn['’]?t|never|not\s+yet|wait(?:ed|ing)\s+for|no\s+longer)\b", re.IGNORECASE
-)
-_CLAUSE_BREAK_RE = re.compile(r"[.!?](?=\s)|[;\n]")
-# A file named right after a dependency verb is one the elf waits for, not one it delivers.
-_DEPENDENCY_BEFORE_RE = re.compile(
-    r"\b(?:needs?|needed|requires?|required|depends?\s+on|wait(?:s|ed|ing)?\s+(?:for|on))\s+(?:the\s+)?\Z",
+    r"\b(?:did\s+not|didn['’]?t|ha(?:ve|s)\s+not|ha(?:ve|s)n['’]?t|will\s+not|won['’]?t|never|not\s+yet"
+    r"|wait(?:ed|ing)\s+for|no\s+longer)\b",
     re.IGNORECASE,
 )
+_CLAUSE_BREAK_RE = re.compile(r"[.!?](?=\s)|[;\n]")
+_CHUNK_BREAK_RE = re.compile(r"[,:]|\b(?:but|then|so)\b", re.IGNORECASE)
+_QUESTION_END_RE = re.compile(r"\?(?=\s|\Z)")
+# Right before a file: a dependency the elf waits for (but "the required X" is an adjective), or a file it says it did
+# not deliver.
+_NOT_DELIVERED_BEFORE_RE = re.compile(
+    r"\b(?:needs?|requires?|depends?\s+on|wait(?:s|ed|ing)?\s+(?:for|on)|(?<!\bthe )(?<!\ban )(?<!\ba )(?:needed|required)"
+    r"|except|without|instead\s+of|in\s+place\s+of|not|(?:stub|fake|mock|fallback)s?\s+(?:for|of))"
+    r"\s+(?:(?:the|a|an)\s+)?\Z",
+    re.IGNORECASE,
+)
+_SELF_DELIVERY_RE = re.compile(
+    r"\bI(?:['’]ve|\s+have)?\s+(?:just\s+|already\s+|now\s+)?(?:pushed|added|wrote|created|committed|merged)\b"
+)
 
 
-def _undelivered_file_positions(text: str) -> Callable[[int], bool]:
-    """A test for file tokens of ``text``: is the token starting at ``pos`` named as not delivered?
+def _undelivered_file_positions(text: str) -> Callable[[int, int], bool]:
+    """A test for the file tokens of ``text``: is the token at ``start:end`` named as not delivered?
 
-    The token is not delivered when a negation is in its own comma chunk of the clause, when a negation earlier in
-    the clause is not followed by a delivery word before the token, or when a dependency verb directly precedes it.
-    Positions are found once per message, so each token costs a few bisections, not a re-scan of the text before it.
+    Break, negation and delivery-word positions are found once per message, so each token costs a few bisections and
+    one search of at most 80 characters, never a re-scan of the text before it.
     """
+    clause_break_starts = [m.start() for m in _CLAUSE_BREAK_RE.finditer(text)]
     clause_starts = [0] + [m.end() for m in _CLAUSE_BREAK_RE.finditer(text)]
-    commas = [m.start() for m in re.finditer(",", text)]
-    negations = [(m.start(), m.end()) for m in _FILE_NEGATION_RE.finditer(text)]
-    negation_starts = [start for start, _ in negations]
+    chunk_breaks = [(m.start(), m.end()) for m in _CHUNK_BREAK_RE.finditer(text)]
+    chunk_break_starts = [start for start, _ in chunk_breaks]
+    negations = [m.start() for m in _FILE_NEGATION_RE.finditer(text)]
     delivery_starts = [m.start() for m in _FILE_CONTEXT_RE.finditer(text)]
+    # Where each negation's cover ends: the ")" of the innermost parenthesis around it, else the end of the text;
+    # outer[i] is the last negation at or before i outside any parenthesis (-1: none).
+    parens = [(m.start(), m.group()) for m in re.finditer(r"[()]", text)]
+    close_of: dict[int, int] = {}
+    stack: list[int] = []
+    for pos, char in parens:
+        if char == "(":
+            stack.append(pos)
+        elif stack:
+            close_of[stack.pop()] = pos
+    covers_until: list[int] = []
+    outer: list[int] = []
+    stack = []
+    next_paren = 0
+    for i, neg in enumerate(negations):
+        while next_paren < len(parens) and parens[next_paren][0] < neg:
+            pos, char = parens[next_paren]
+            if char == "(":
+                stack.append(pos)
+            elif stack:
+                stack.pop()
+            next_paren += 1
+        until = close_of.get(stack[-1], len(text)) if stack else len(text)
+        covers_until.append(until)
+        outer.append(i if until == len(text) else (outer[-1] if outer else -1))
+    self_deliveries = [m.start() for m in _SELF_DELIVERY_RE.finditer(text)]
+    questions = [m.start() for m in _QUESTION_END_RE.finditer(text)]
 
-    def undelivered(pos: int) -> bool:
-        clause_start = clause_starts[bisect.bisect_right(clause_starts, pos) - 1]
-        comma = bisect.bisect_left(commas, pos) - 1
-        chunk_start = max(clause_start, commas[comma] + 1) if comma >= 0 else clause_start
-        last = bisect.bisect_left(negation_starts, pos) - 1
-        if last >= 0 and negations[last][0] >= clause_start:
-            if negations[last][0] >= chunk_start:
+    def first_from(items: list[int], pos: int) -> int | None:
+        i = bisect.bisect_left(items, pos)
+        return items[i] if i < len(items) else None
+
+    def undelivered(start: int, end: int) -> bool:
+        clause_start = clause_starts[bisect.bisect_right(clause_starts, start) - 1]
+        clause_end = first_from(clause_break_starts, end)
+        clause_end = len(text) if clause_end is None else clause_end
+        question = first_from(questions, end)
+        if question is not None and question <= clause_end:
+            return True
+        before = bisect.bisect_left(chunk_break_starts, start) - 1
+        chunk_start = max(clause_start, chunk_breaks[before][1]) if before >= 0 else clause_start
+        chunk_end = first_from(chunk_break_starts, end)
+        chunk_end = clause_end if chunk_end is None else min(chunk_end, clause_end)
+        last = bisect.bisect_left(negations, start) - 1
+        if last >= 0 and covers_until[last] <= start:
+            last = outer[last]  # a negation in a parenthesis that closed before the file covers nothing here
+        if last >= 0 and negations[last] >= clause_start:
+            if negations[last] >= chunk_start:
                 return True
-            delivery = bisect.bisect_left(delivery_starts, negations[last][1])
-            if delivery == len(delivery_starts) or delivery_starts[delivery] >= pos:
+            negation_chunk_end = first_from(chunk_break_starts, negations[last]) or start
+            lifted = first_from(delivery_starts, negation_chunk_end)
+            stated_after = first_from(delivery_starts, end)
+            if (lifted is None or lifted >= start) and (stated_after is None or stated_after >= chunk_end):
                 return True
-        return bool(_DEPENDENCY_BEFORE_RE.search(text, max(chunk_start, pos - 80), pos))
+        if _NOT_DELIVERED_BEFORE_RE.search(text, max(chunk_start, start - 80), start):
+            delivered_later = first_from(self_deliveries, end)
+            return delivered_later is None or delivered_later >= clause_end
+        return False
 
     return undelivered
 # Notices the orchestrator posts as "santa" (orchestrator.py): a retry or brain switch, a review result, an ownership
@@ -844,7 +907,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                     continue
                 if _NEGATIVE_AFTER_RE.match(text[m.end() : m.end() + 28]):
                     continue
-                if undelivered(m.start()):
+                if undelivered(m.start(), m.end()):
                     continue
                 seen_files.add(fpath)
                 exact = fpath in known_files
