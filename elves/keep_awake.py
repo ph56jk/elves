@@ -151,9 +151,13 @@ def keep_awake(
             msg = _warn(on_warning, f"Could not start caffeinate ({exc}); continuing anyway.")
             yield KeepAwakeStatus(active=False, backend="unavailable", warning=msg)
             return
-        if poll_delay > 0:
-            sleep(poll_delay)
-        rc = proc.poll()
+        try:
+            if poll_delay > 0:
+                sleep(poll_delay)
+            rc = proc.poll()
+        except BaseException:  # e.g. Ctrl+C in the start-up poll: never leave caffeinate running
+            _release_process(proc)
+            raise
         if rc is not None:
             detail = _read_stderr_snippet(proc)
             _release_process(proc)
@@ -195,9 +199,13 @@ def keep_awake(
             msg = _warn(on_warning, f"Could not start systemd-inhibit ({exc}); continuing anyway.")
             yield KeepAwakeStatus(active=False, backend="unavailable", warning=msg)
             return
-        if poll_delay > 0:
-            sleep(poll_delay)
-        rc = proc.poll()
+        try:
+            if poll_delay > 0:
+                sleep(poll_delay)
+            rc = proc.poll()
+        except BaseException:  # e.g. Ctrl+C in the start-up poll: never leave systemd-inhibit running
+            _release_process(proc, close_stdin_first=True)
+            raise
         if rc is not None:
             detail = _read_stderr_snippet(proc)
             _release_process(proc, close_stdin_first=True)

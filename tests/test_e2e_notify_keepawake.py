@@ -305,3 +305,63 @@ def test_a_keep_awake_warning_prints_the_inhibitors_error_literally(monkeypatch,
     assert expected in out.stderr, out.stderr
     assert out.stderr.count("Warning:") == 1 and "Warning" not in out.stdout
     assert not ka.held
+
+
+# ============================================================ Ctrl+C in keep-awake's start-up poll releases it
+def _interrupt(*_args, **_kwargs):
+    raise KeyboardInterrupt()
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_ctrl_c_in_the_keep_awake_start_up_poll_releases_the_inhibitor(monkeypatch, platform):
+    """keep_awake spawns the inhibitor, then sleeps 20 ms to see whether it exits at once. A Ctrl+C in that window
+    must not leave it running (docs/PLATFORMS.md: "always releasing cleanly on exit or Ctrl+C")."""
+    import elves.keep_awake as keep_awake_mod
+
+    spy = KeepAwakeSpy(monkeypatch, platform, sleep=_interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        with keep_awake_mod.keep_awake("unit"):
+            pytest.fail("the body must not run")
+    assert len(spy.procs) == 1 and not spy.held, spy.events
+    assert {"stdin-closed", "stderr-closed"} <= set(spy.events)
+
+
+def test_ctrl_c_in_the_keep_awake_start_up_poll_releases_a_real_child():
+    """The same with a real, harmless child in place of systemd-inhibit (a Python stdin holder: it inhibits
+    nothing). Once keep_awake has raised, the child's stdin is closed, so it exits; nothing waits for GC."""
+    import sys
+
+    from elves.keep_awake import keep_awake
+
+    children: list[subprocess.Popen] = []
+
+    def popen(cmd, **kwargs):
+        child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], **kwargs)
+        children.append(child)
+        return child
+
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            with keep_awake("unit", platform="linux", which=lambda name: f"/usr/bin/{name}", popen=popen,
+                            sleep=_interrupt, python_executable=sys.executable):
+                pytest.fail("the body must not run")
+        (child,) = children
+        assert child.stdin.closed and child.stderr.closed, "keep_awake left its inhibitor running with stdin open"
+        assert child.wait(timeout=30) is not None  # EOF on stdin: the holder has exited, or does so now
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+                child.wait(30)
+            for stream in (child.stdin, child.stderr):
+                stream.close()
+
+
+def test_cli_ctrl_c_in_the_keep_awake_start_up_poll_exits_130_with_nothing_held(monkeypatch, tmp_path):
+    h = E2EHarness(monkeypatch)
+    ka = KeepAwakeSpy(monkeypatch, "linux", sleep=_interrupt)
+    http = FakeNotifyHTTP(monkeypatch)
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    assert out.exit_code == 130 and "Traceback" not in out.output, out.output
+    assert h.run_job_calls == 0 and job_sandboxes(h) == [] and not http.requests
+    assert len(ka.procs) == 1 and not ka.held, ka.events
