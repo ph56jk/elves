@@ -284,12 +284,16 @@ def list_jobs(disk: Any) -> list[JobMetadata]:
     modern: list[JobMetadata] = []
     legacy: list[JobMetadata] = []
     for job_id in ids:
-        meta = read_job_meta(disk, job_id)
+        status = "legacy"
+        try:
+            meta = read_job_meta(disk, job_id)
+        except ValueError:  # pydantic's ValidationError: any sandbox of the job can write meta.json, so list the rest
+            meta, status = None, "unreadable"
         if meta:
             modern.append(meta)
         else:
             legacy.append(
-                JobMetadata(job_id=job_id, task=_legacy_task(disk, job_id), created_at="", status="legacy", mode="-")
+                JobMetadata(job_id=job_id, task=_legacy_task(disk, job_id), created_at="", status=status, mode="-")
             )
     modern.sort(key=lambda m: (m.created_at, m.job_id), reverse=True)
     return modern + legacy
