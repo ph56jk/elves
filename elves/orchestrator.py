@@ -3044,7 +3044,10 @@ def run_job(
         console.print(safe_text(f"Job {job_id} failed. {message}", style="red"), soft_wrap=True)  # may quote agent output
         if hint:
             console.print(safe_text(f"Hint: {hint}", style=WARN_STYLE), soft_wrap=True)
-        _export_bundle_on_failure(run, result)
+        try:
+            _export_bundle_on_failure(run, result)
+        except KeyboardInterrupt:  # Ctrl+C / SIGTERM skips the best-effort bundle, never the cleanup or the real status
+            print_warning(console, "Bundle export skipped.")
         return result
     finally:
         run.cancel.set()

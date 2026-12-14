@@ -34,3 +34,13 @@ def test_a_quit_after_the_report_still_removes_child_env(monkeypatch, how):
     files = _brain_files(h)
     assert files and not [p for p in files if p.exists()]  # before the fix: child.env (ARCHIL_API_KEY) survived
     assert (signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)) == h.signals_before
+
+
+# Ctrl+C while the failure bundle is exported ----------------------------------------------------------------------
+def test_ctrl_c_while_exporting_the_failure_bundle_still_returns_the_failed_result(monkeypatch):
+    h = E2EHarness(monkeypatch, faults={("elf-2", 1): "crash", ("elf-2", 2): "crash"})
+    h.world.on("exec", "ctrl_c", when=lambda e: "test -d .git" in e.command and "git bundle create" in e.command)
+    h.run()  # before the fix: AssertionError 'KeyboardInterrupt escaped run_job'
+    summary = h.assert_clean_exit("failed")
+    assert "elves failed: elf-2" in summary["error"] and h.world.fired
+    assert h.result.bundle_key is None
