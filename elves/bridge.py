@@ -188,8 +188,11 @@ else:
 print("\\n".join(sorted(out)[:5000]))
 """
 
+# Prints the symlinks in the last ELVES_DEPTH components of the path, then the permission bits of the regular file
+# the path names, links followed (null if there is none): an upload renames a fresh file onto the path with exactly
+# the mode it is given, so write_file/edit_file pass these on to keep an executable executable.
 _LINK_SCAN_SCRIPT = """
-import json, os
+import json, os, stat
 path = os.environ["ELVES_PATH"]
 depth = int(os.environ["ELVES_DEPTH"])
 parts = [part for part in path.split("/") if part]
@@ -206,6 +209,11 @@ for index in range(min(depth, len(parts) - start)):
             target = ""
         links.append({"index": index, "target": target})
 print(json.dumps(links))
+try:
+    info = os.stat(path)
+    print(json.dumps(info.st_mode & 0o777 if stat.S_ISREG(info.st_mode) else None))
+except OSError:
+    print("null")
 """
 
 
@@ -380,14 +388,17 @@ class BridgeCore:
         except (binascii.Error, ValueError) as exc:
             raise ValueError("unexpected output from the sandbox read helper") from exc
 
-    def _upload(self, remote: str, data: bytes) -> None:
+    def _upload(self, remote: str, data: bytes, mode: int | None = None) -> None:
+        """Replace ``remote`` with ``data``. The SDK renames a fresh file with exactly ``mode`` onto the path, so pass
+        the mode of the file being rewritten (``_remote_symlink_scan``); a new file gets 0644."""
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "upload"
             source.write_bytes(data)
-            self.sandbox.files.upload_file(source, remote, mode=0o644)
+            self.sandbox.files.upload_file(source, remote, mode=0o644 if mode is None else mode)
 
-    def _remote_symlink_scan(self, remote: str) -> list[dict[str, Any]]:
-        """Return symlink targets for every component of ``remote`` without resolving them on the laptop."""
+    def _remote_symlink_scan(self, remote: str) -> tuple[list[dict[str, Any]], int | None]:
+        """Return symlink targets for every component of ``remote`` without resolving them on the laptop, and the
+        permission bits of the regular file it names (None if there is none or the scan did not say)."""
         depth = len([part for part in remote.split("/") if part])
         res = exec_with_retry(
             self.sandbox,
@@ -399,13 +410,20 @@ class BridgeCore:
         failure = _helper_failure(res, "timed out after 30s")
         if failure is not None:
             raise ValueError(f"cannot inspect {remote}: {failure}")
+        lines = res.stdout.strip().splitlines()
         try:
-            links = json.loads(res.stdout.strip().splitlines()[0])
+            links = json.loads(lines[0])
         except (ValueError, IndexError) as exc:
             raise ValueError(f"cannot inspect {remote}: unexpected symlink scan output") from exc
         if not isinstance(links, list):
             raise ValueError(f"cannot inspect {remote}: unexpected symlink scan output")
-        return links
+        try:
+            mode = json.loads(lines[1]) if len(lines) > 1 else None
+        except ValueError:
+            mode = None
+        if isinstance(mode, bool) or not isinstance(mode, int) or not 0 <= mode <= 0o777:
+            mode = None
+        return links, mode
 
     @staticmethod
     def _apply_remote_link(remote: str, index: int, target: str) -> str:
@@ -417,25 +435,41 @@ class BridgeCore:
         resolved = posixpath.normpath(posixpath.join(base, *parts[index + 1 :]))
         return resolved
 
-    def _resolve_remote_symlinks(self, remote: str) -> str:
+    def _resolve_remote_symlinks(self, remote: str) -> tuple[str, int | None]:
+        """``remote`` with every symlink resolved, and the permission bits of the regular file it names."""
         current = remote
         for _ in range(40):
-            links = self._remote_symlink_scan(current)
+            links, mode = self._remote_symlink_scan(current)
             if not links:
-                return current
+                return current, mode
             first = links[0]
             current = self._apply_remote_link(current, int(first.get("index", -1)), str(first.get("target", "")))
         raise ValueError(f"too many symlink levels resolving {remote}")
 
-    def _reject_symlink_escape(self, remote: str) -> None:
-        """Reject a path whose symlink resolution leaves the root containing the lexical path."""
+    def _reject_symlink_escape(self, remote: str) -> tuple[str, int | None]:
+        """Reject a path whose symlink resolution leaves the root containing the lexical path.
+
+        Returns the resolved path and the permission bits of the file it names (see ``_resolve_remote_symlinks``).
+        """
         roots = allowed_sandbox_roots(self.cwd)
         containing = next((root for root in roots if _within_root(remote, root)), None)
         if containing is None:  # resolve_sandbox_path has already rejected this
             raise ValueError(f"path {remote!r} is outside the allowed working roots")
-        real = self._resolve_remote_symlinks(remote)
+        real, mode = self._resolve_remote_symlinks(remote)
         if not _within_root(real, containing):
             raise ValueError(f"symlink target for {remote!r} escapes {containing}")
+        return real, mode
+
+    def _write_target(self, remote: str) -> tuple[str, int | None]:
+        """Where a rewrite of ``remote`` must land, and the permission bits to keep.
+
+        An upload renames a fresh file onto its path, which would replace a symlink there. A link that stays inside the
+        root containing ``remote`` is written through, as a shell redirect would; a link that leaves it (or a path
+        outside every root) is replaced at ``remote`` as before, so no write leaves its root through a link.
+        """
+        real, mode = self._resolve_remote_symlinks(remote)
+        containing = next((root for root in allowed_sandbox_roots(self.cwd) if _within_root(remote, root)), None)
+        return (real if containing is not None and _within_root(real, containing) else remote), mode
 
     # --------------------------------------------------------------------- tools
     def bash(self, command: str, timeout_seconds: int = 120) -> str:
@@ -483,7 +517,8 @@ class BridgeCore:
         def go() -> str:
             remote = resolve_sandbox_path(self.cwd, path)
             data = content.encode("utf-8")
-            self._upload(remote, data)
+            target, mode = self._write_target(remote)
+            self._upload(target, data, mode)
             return f"Wrote {len(data)} bytes to {remote}"
 
         return self._run("write_file", {"path": path, "bytes": len(content.encode("utf-8"))}, go)
@@ -493,15 +528,15 @@ class BridgeCore:
 
         def go() -> str:
             remote = resolve_sandbox_path(self.cwd, path)
-            self._reject_symlink_escape(remote)
-            text = self._download(remote).decode("utf-8")
+            real, mode = self._reject_symlink_escape(remote)  # edit what a link names, keeping its mode
+            text = self._download(real).decode("utf-8")
             count = text.count(old_string) if old_string else 0
             if count == 0:
                 raise ValueError("old_string not found in file")
             if count > 1 and not replace_all:
                 raise ValueError(f"old_string matches {count} times; add context or set replace_all=true")
             updated = text.replace(old_string, new_string) if replace_all else text.replace(old_string, new_string, 1)
-            self._upload(remote, updated.encode("utf-8"))
+            self._upload(real, updated.encode("utf-8"), mode)
             return f"Edited {remote} ({count if replace_all else 1} replacement(s))"
 
         return self._run("edit_file", {"path": path, "replace_all": replace_all}, go)
