@@ -75,9 +75,10 @@ def test_bash_calls_without_a_test_run_contradict_a_counted_claim():
 
 
 def test_an_agent_without_bash_calls_is_not_contradicted_for_running_no_tests():
-    # The read-only reviewer has no bash tool: its log cannot show that tests were skipped.
-    logs = [LogEvent(ts_ms=500, agent="reviewer-elf-1", tool="read_file", args={"path": "tests/a.test.js"})]
-    receipt = _test_receipt("12 pass, 0 fail", agent="reviewer-elf-1", summary=PASSED_20, logs=logs)
+    # A log without any bash call (here only read_file) cannot show that tests were skipped. (The read-only
+    # reviewer-<slot> makes no test claims at all: see tests/test_receipts_hardening.py.)
+    logs = [LogEvent(ts_ms=500, agent="elf-1", tool="read_file", args={"path": "tests/a.test.js"})]
+    receipt = _test_receipt("12 pass, 0 fail", agent="elf-1", summary=PASSED_20, logs=logs)
     assert receipt.verdict == "consistent"
 
 

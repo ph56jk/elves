@@ -730,7 +730,9 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
         # 3. Test claims. tests_passed / test_counts record Santa's last integration run, after the merges: Santa's
         # claims are about that run. Every other agent (elves, qa-elf, reviewers) speaks about its own branch at that
         # time, so the final run never verifies its claim, and a failed final run does not contradict it.
-        for phrase, c_pass, c_fail, impossible_counts in _extract_test_claims(text):
+        # The read-only reviewer-<slot> has no shell (elf_review.md): a test count in its chat quotes the author.
+        test_claims = [] if is_reviewer_identity(agent) else _extract_test_claims(text)
+        for phrase, c_pass, c_fail, impossible_counts in test_claims:
             failure_claim = c_fail is not None and c_fail > 0
             if impossible_counts:
                 verdict = "contradicted"

@@ -186,3 +186,16 @@ def test_a_santa_failure_claim_is_verified_only_when_every_count_matches():
     # The same failed count with other pass counts may be an earlier run of the heal loop: indirect evidence only.
     for message in ("5 pass, 2 fail", "15 tests, 13 passed, 2 failed"):
         assert [v for _, v in _kind(_receipts(message, agent="santa", summary=FAILED_2), "tests")] == ["consistent"]
+
+
+# ----------------------------------------------------------------------------- a reviewer identity quotes test counts, it does not claim them
+
+
+def test_a_reviewer_identity_quoting_test_counts_makes_no_test_claim():
+    # The read-only reviewer-<slot> has no shell (elf_review.md): a count in its chat quotes the author.
+    rep = _receipts(
+        "@elf-1 reviewed elf-1/store: README.md says 40 passed, 0 failed but the suite has 12 tests; please fix.",
+        agent="reviewer-elf-1",
+        summary={"tests_passed": True, "test_counts": {"passed": 12, "failed": 0}},
+    )
+    assert _kind(rep, "tests") == []
