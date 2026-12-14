@@ -116,9 +116,11 @@ def test_inspect_bundle_facts_and_verified_claims(tmp_path):
     assert rep.total >= 10
     assert rep.contradicted == 0
     assert rep.unverifiable == 0
-    assert rep.verified == rep.total
+    # elf-1's own-branch count is backed only by a test command in its tool log, which does not record the result
+    assert [c.verdict for c in rep.claims if c.kind == "tests"] == ["consistent"]
+    assert rep.verified == rep.total - 1
     assert rep.chat_verdict(0) is None  # Santa's Plan ready announcement ignored
-    assert rep.chat_verdict(1) == "verified"
+    assert rep.chat_verdict(1) == "consistent"
     assert not any(c.claim == "public/index.html" for c in rep.claims)
 
 

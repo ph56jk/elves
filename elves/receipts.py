@@ -458,17 +458,13 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
     branch_truth_available = facts.available or bool(known_branches)
     file_truth_available = facts.available or bool(ownership_rows)
 
-    agent_ok_test_bash: dict[str, int] = {}
-    agent_any_bash_fail: dict[str, int] = {}
+    # A tool log shows that an agent ran a test command, never its result: the bridge logs ok=True for every bash call
+    # that returned, whatever its exit code (which is not logged), and ok=False only when the call itself failed.
+    agents_ran_tests: set[str] = set()
     for ag, events in data.tool_logs.items():
-        for ev in events:
-            if ev.tool == "bash":
-                cmd = str(ev.args.get("command") or "")
-                if _TEST_CMD_RE.search(cmd):
-                    if ev.ok:
-                        agent_ok_test_bash[ag] = agent_ok_test_bash.get(ag, 0) + 1
-                    else:
-                        agent_any_bash_fail[ag] = agent_any_bash_fail.get(ag, 0) + 1
+        commands = [str(ev.args.get("command") or "") for ev in events if ev.tool == "bash"]
+        if any(_TEST_CMD_RE.search(cmd) for cmd in commands):
+            agents_ran_tests.add(ag)
 
     final_tests_passed = summary.get("tests_passed", meta.tests_passed if meta else None)
     raw_counts = summary.get("test_counts")
@@ -587,7 +583,7 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                 verdict = "contradicted"
                 evidence = "claimed pass/fail counts are impossible for the stated total"
             elif c_fail is not None and c_fail > 0:
-                if final_tests_passed is False or agent_any_bash_fail.get(agent, 0) > 0:
+                if final_tests_passed is False:
                     verdict = "verified"
                     evidence = "recorded failing test execution matches failure claim"
                 elif final_tests_passed is True:
@@ -609,12 +605,12 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                         evidence = f"matches final integration suite ({final_passed} passed)"
                     elif c_pass is not None:
                         if agent in data.tool_logs:
-                            if agent_ok_test_bash.get(agent, 0) > 0:
-                                verdict = "verified"
-                                evidence = f"{agent} ran passing test command in tool log"
+                            if agent in agents_ran_tests:
+                                verdict = "consistent"
+                                evidence = f"{agent} ran a test command (its result is not logged)"
                             else:
                                 verdict = "contradicted"
-                                evidence = f"{agent} has tool logs but zero passing test bash calls"
+                                evidence = f"{agent} has tool logs but no test bash calls"
                         elif final_passed is not None:
                             verdict = "verified"
                             evidence = f"subset branch count ({c_pass}) within final passing suite ({final_passed})"
@@ -624,9 +620,9 @@ def verify_job_receipts(data: ReportData, *, bundle_facts: BundleFacts | None = 
                     else:
                         verdict = "verified"
                         evidence = "final integration tests passed"
-                elif agent_ok_test_bash.get(agent, 0) > 0:
-                    verdict = "verified"
-                    evidence = f"{agent} recorded passing test bash command in tool log"
+                elif agent in agents_ran_tests:
+                    verdict = "consistent"
+                    evidence = f"{agent} ran a test command (its result is not logged)"
                 else:
                     verdict = "unverifiable"
                     evidence = "no final test result or agent tool log stored"

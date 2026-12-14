@@ -159,8 +159,8 @@ def random_chat_text() -> st.SearchStrategy[str]:
 
 def _report_counts_are_consistent(report) -> None:
     assert report.total == len(report.claims)
-    assert report.verified + report.contradicted + report.unverifiable == report.total
-    assert all(item.verdict in {"verified", "contradicted", "unverifiable"} for item in report.claims)
+    assert report.verified + report.consistent + report.contradicted + report.unverifiable == report.total
+    assert all(item.verdict in {"verified", "consistent", "contradicted", "unverifiable"} for item in report.claims)
 
 
 def _assert_contradicted_have_evidence(report) -> None:
