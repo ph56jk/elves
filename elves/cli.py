@@ -514,6 +514,11 @@ def run(
             if notify_target is not None:
                 try:
                     notify_mod.send_notification(notify_target, result, env_file=env_file)
+                except KeyboardInterrupt:  # Ctrl+C on a hung alert skips it, like a failed delivery: same exit status
+                    err.print(
+                        safe_text(f"Warning: {notify_target.display} notification skipped (interrupted).", style="yellow"),
+                        soft_wrap=True,
+                    )
                 except Exception as exc:
                     err.print(
                         safe_text(

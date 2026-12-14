@@ -442,3 +442,21 @@ def test_the_summary_and_the_alert_go_out_before_keep_awake_is_released(monkeypa
     h.assert_clean_exit("done")
     assert moments == [("summary", True), ("alert", True)], f"(step, keep-awake held): {moments}"
     assert len(http.requests) == 1 and not ka.held  # released once both are out
+
+
+# ============================================== Ctrl+C on a hung alert skips it and keeps the run's exit status
+@pytest.mark.parametrize("faults, status, exit_code", [({}, "done", 0), (CRASH_TWICE, "failed", 1)],
+                         ids=["done", "failed"])
+def test_ctrl_c_on_a_hung_alert_skips_it_and_keeps_the_exit_status(monkeypatch, tmp_path, faults, status, exit_code):
+    """The alert is best effort: delivery errors only warn and never change the exit status. Ctrl+C is the only way
+    to skip a hung ntfy/Telegram request, and must not turn a finished `done` run into a silent exit 130."""
+    h = E2EHarness(monkeypatch, qa_bug=False, conflict=False, faults=faults)
+    ka = KeepAwakeSpy(monkeypatch, "win32")
+    http = FakeNotifyHTTP(monkeypatch, _interrupt)  # the user presses Ctrl+C while the POST hangs
+    out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
+    h.assert_clean_exit(status)
+    assert out.exit_code == exit_code, out.output
+    assert len(http.requests) == 1
+    assert f"Warning: ntfy:{TOPIC} notification skipped (interrupted)." in out.stderr, out.stderr
+    assert "Sent completion alert" not in out.output and "Traceback" not in out.output
+    assert not ka.held
