@@ -125,8 +125,9 @@ _BATCH_SUFFIXES = (".bat", ".cmd")
 _SHIM_TARGET_RE = re.compile(r'"%~?dp0%?\\*([^"%]+)"\s*%\*', re.IGNORECASE)
 # What cmd.exe mangles in the arguments it forwards with %*: a line break ends the command, %NAME% is expanded even
 # inside quotes, and & | < > ^ act as operators wherever its own (backslash-unaware) quote tracking ends up outside
-# a quoted section.
-_CMD_UNSAFE_CHARS = frozenset('\r\n"%&|<>^')
+# a quoted section. An unknown wrapper may also enable delayed expansion (!NAME!) or run its target inside a
+# parenthesized IF/FOR block, so bang and parentheses are unsafe there too.
+_CMD_UNSAFE_CHARS = frozenset('\r\n"%&|<>^!()')
 
 
 class UnsafeBatchArgumentError(OSError):
@@ -177,8 +178,8 @@ def spawn_argv(argv: Iterable[str]) -> list[str]:
         return [*target, *args[1:]]
     if any(_CMD_UNSAFE_CHARS.intersection(arg) for arg in args[1:]):
         raise UnsafeBatchArgumentError(
-            f"{found} is a Windows batch file, and cmd.exe would cut or rewrite this command's multi-line or quoted "
-            "arguments. Install the program's native Windows build (an .exe) or put that first on PATH."
+            f"{found} is a Windows batch file, and cmd.exe would cut or rewrite these arguments. "
+            "Install the program's native Windows build (an .exe) or put that first on PATH."
         )
     return [found, *args[1:]]
 

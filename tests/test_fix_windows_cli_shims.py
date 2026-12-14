@@ -16,7 +16,7 @@ import json
 import os
 import shutil
 import sys
-from pathlib import Path
+from pathlib import Path, PosixPath
 from types import SimpleNamespace
 
 import pytest
@@ -153,7 +153,28 @@ def test_a_bare_name_is_looked_up_the_way_a_shell_would(tmp_path, windows, monke
 def test_an_unknown_batch_file_only_gets_arguments_cmd_passes_on_intact(tmp_path, windows):
     other = _touch(tmp_path / "bin" / "claude.bat", "@echo off\nC:\\tools\\claude-real.exe %*\n")
     assert spawn_argv([str(other), "auth", "status"]) == [str(other), "auth", "status"]
-    for unsafe in (PROMPT, "two\nlines", "100%PATH%", 'a "quoted" word', "a & b", "a > b", "a | b"):
+    for unsafe in (
+        PROMPT,
+        "two\nlines",
+        "100%PATH%",
+        'a "quoted" word',
+        "a & b",
+        "a > b",
+        "a | b",
+        "a !delayed! expansion",
+        "an (opening parenthesis",
+        "a )closing parenthesis",
+    ):
+        with pytest.raises(UnsafeBatchArgumentError, match="batch file"):
+            spawn_argv([str(other), "-p", unsafe])
+
+
+def test_unknown_batch_file_rejects_delayed_expansion_and_block_chars_off_windows(tmp_path, monkeypatch):
+    """The unsafe-character half is pure argument validation, so it must be exercised in the Linux suite too."""
+    monkeypatch.setattr(base.os, "name", "nt")
+    monkeypatch.setattr(base, "Path", PosixPath)  # the unknown-batch branch never needs Windows path semantics
+    other = _touch(tmp_path / "bin" / "claude.bat", "@echo off\nC:\\tools\\claude-real.exe %*\n")
+    for unsafe in ("a !delayed! expansion", "an (opening parenthesis", "a )closing parenthesis"):
         with pytest.raises(UnsafeBatchArgumentError, match="batch file"):
             spawn_argv([str(other), "-p", unsafe])
 
