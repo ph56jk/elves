@@ -1,6 +1,6 @@
 # Elves CLI reference
 
-Every command is run as `uv run elves <command> ...` from the repository root. Apart from the global `--version` flag, every command accepts `--env-file PATH`. The default for `--env-file` is `.env`, relative to the current directory; for `bridge` it is `./.env` when the option is not given.
+Every command is run as `uv run elves <command> ...` from the repository root. Every command that reads configuration accepts `--env-file PATH`; the offline `demo` command does not need or accept it. The default for `--env-file` is `.env`, relative to the current directory; for `bridge` it is `./.env` when the option is not given.
 
 ## Configuration (`.env`)
 
@@ -25,11 +25,12 @@ Start here when you have no Archil key yet: replays a recorded real run on your 
 | Option | Default | Meaning |
 |---|---|---|
 | `SNAPSHOT` | bundled recording | A job snapshot file from `elves export` (gzip-compressed JSON, validated and size-capped before use). |
-| `--speed MULTIPLIER` | auto | Replay speed multiplier (default: play the whole recorded run in about 30 seconds). |
+| `--speed MULTIPLIER` | none | Replay speed multiplier; when omitted, the whole recorded run plays in about 30 seconds. |
 | `--no-replay` | off | Skip the animated replay; print the final dashboard frame. |
 | `--report PATH` | `elves-demo-report.html` | Where to write the HTML report. |
 | `--no-open` | off | Do not open the report in a browser (it is never opened when stdin is not a terminal). |
 | `--pull DIR` | none | Also import the code the elves wrote from the recorded git bundle into `DIR` (nothing runs). |
+
 ## `elves init`
 
 Creates the shared `elves-workshop` disk and writes its id to the `ELVES_DISK_ID=` line of the `.env` file. If `ELVES_DISK_ID` is already set, it only verifies that the disk can be opened.
@@ -167,8 +168,9 @@ Saves a finished job from the shared workshop disk to one gzip-compressed JSON s
 | Option | Default | Meaning |
 |---|---|---|
 | `OUT` | `./<job>.snapshot.json.gz` | Snapshot file to write. |
-| `--note TEXT` | none | A short note stored in the snapshot and shown by `elves demo`. |
+| `--note TEXT` | empty | A short note stored in the snapshot and shown by `elves demo`. |
 | `--env-file PATH` | `.env` | The `.env` file. |
+
 ## `elves doctor`
 
 Verifies brain isolation, auth safety, and sandbox bridge readiness (`claude`, `codex`, disabled CLIs). Exits with status 1 if any checked brain fails verification.
