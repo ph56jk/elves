@@ -10,7 +10,8 @@ scripted ``FakeClaude`` brains (``tests/fakes.py``: ``E2EHarness``). Three more 
   refuses any real ``httpx`` request, so no test can reach ntfy.sh, Telegram or anything else.
 * ``FailingStdout`` is a stdout whose writes fail, through the real Rich console: once its reader has left (a pager
   quit, a ``head -n`` that ended inside the summary) as on Linux and macOS (BrokenPipeError) or on Windows (OSError
-  EINVAL, also unbuffered), or under ``> run.log`` on a full disk (OSError ENOSPC).
+  EINVAL, also unbuffered), or under ``> run.log`` on a full disk (OSError ENOSPC) or a file Windows cannot write
+  (OSError EINVAL, like a closed pipe's: ``os.fstat`` tells a pipe from a file).
 
 Ctrl+C is pressed deterministically: from a brain thread (``WishListScenario`` ``ctrl_c`` faults), from a
 ``FakeArchil.on(...)`` hook, or by a patched step that raises ``KeyboardInterrupt``; never by timing.
@@ -23,6 +24,7 @@ import io
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -212,14 +214,23 @@ class FailingStdout(io.TextIOBase):
     """A stdout that fails (its pipe's reader left, its disk is full): every write raises ``error``, and so does every
     flush unless ``unbuffered`` (which drops what it could not write, so there is nothing left to flush), until os.dup2
     points its descriptor at the null device (what Rich and elves.cli._stdout_gone do); from then on writes are
-    discarded, as by the null device. ``swap_in()`` makes it the stdout that ``elves.cli.console`` writes to."""
+    discarded, as by the null device. ``os.fstat`` of its descriptor shows ``kind`` ("pipe" or "file"), and the null
+    device once it is there. ``swap_in()`` makes it the stdout that ``elves.cli.console`` writes to."""
 
-    FD = 2**20  # never a real descriptor: an os.dup2 onto it is intercepted
+    FD = 2**20  # never a real descriptor: an os.dup2 onto it, or an os.fstat of it, is intercepted
 
-    def __init__(self, monkeypatch, error: OSError, *, unbuffered: bool = False) -> None:
+    def __init__(self, monkeypatch, error: OSError, *, unbuffered: bool = False, kind: str = "pipe") -> None:
         super().__init__()
         self.error, self.unbuffered, self.on_devnull, self.refused = error, unbuffered, False, 0
-        real_dup2 = os.dup2
+        self.mode = {"pipe": stat.S_IFIFO, "file": stat.S_IFREG}[kind]
+        real_dup2, real_fstat = os.dup2, os.fstat
+
+        def fstat(fd: int) -> os.stat_result:
+            if fd != self.FD:
+                return real_fstat(fd)
+            return os.stat_result(((stat.S_IFCHR if self.on_devnull else self.mode) | 0o666,) + (0,) * 9)
+
+        monkeypatch.setattr(os, "fstat", fstat)
 
         def dup2(fd: int, fd2: int, inheritable: bool = True) -> int:
             if fd2 != self.FD:
@@ -859,20 +870,27 @@ def test_a_summary_stdout_cannot_encode_is_a_warning_and_the_alert_is_confirmed_
     assert ka.events == ["enter enabled=True", "set-required", "set-continuous"] and not ka.held
 
 
-@pytest.mark.parametrize("error", [OSError(errno.ENOSPC, "No space left on device"), OSError(errno.EIO, "I/O error")],
-                         ids=["disk-full", "io-error"])
+@pytest.mark.parametrize(("error", "unbuffered"), [
+    pytest.param(OSError(errno.ENOSPC, "No space left on device"), False, id="disk-full"),
+    pytest.param(OSError(errno.ENOSPC, "No space left on device"), True, id="disk-full-unbuffered"),
+    pytest.param(OSError(errno.EIO, "I/O error"), False, id="io-error"),
+    pytest.param(OSError(errno.EINVAL, "Invalid argument"), False, id="windows-einval-on-a-file"),
+    pytest.param(OSError(errno.EINVAL, "Invalid argument"), True, id="windows-einval-on-a-file-unbuffered"),
+])
 def test_a_stdout_that_fails_under_the_summary_is_a_warning_and_the_run_keeps_its_exit_status(monkeypatch, tmp_path,
-                                                                                               error):
-    """`elves run --notify ... > run.log`, and the disk fills (or the device fails) as the summary prints. Its reader
-    has not left: stdout goes to the null device (so Python's final flush neither fails nor exits 120), a warning on
-    stderr names the error, the alert is confirmed there, and the run's own exit status (0, done) stands."""
+                                                                                               error, unbuffered):
+    """`elves run --notify ... > run.log`, and the disk fills, the device fails, or Windows refuses the write with
+    EINVAL (the error of a closed pipe too, but this stdout is a file) as the summary prints. Its reader has not left:
+    a warning on stderr names the error, the alert is confirmed there, and the run's own exit status (0, done) stands.
+    A buffered stdout goes to the null device, so Python's final flush neither fails nor exits 120; an unbuffered one
+    has nothing left to flush."""
     import elves.cli
     import elves.run_summary
 
     h = E2EHarness(monkeypatch, qa_bug=False, conflict=False)
     ka = KeepAwakeSpy(monkeypatch, "win32")
     http = FakeNotifyHTTP(monkeypatch)
-    stdout = FailingStdout(monkeypatch, error)
+    stdout = FailingStdout(monkeypatch, error, unbuffered=unbuffered, kind="file")
     monkeypatch.setattr(elves.cli.console, "quiet", elves.cli.console.quiet)  # muted once stdout fails
     real_print_run_summary = elves.run_summary.print_run_summary
 
@@ -883,7 +901,7 @@ def test_a_stdout_that_fails_under_the_summary_is_a_warning_and_the_run_keeps_it
     monkeypatch.setattr(elves.run_summary, "print_run_summary", summary_onto_a_failing_stdout)
     out = cli_run(monkeypatch, tmp_path, h, "--notify", f"ntfy:{TOPIC}")
     h.assert_clean_exit("done")
-    assert stdout.refused and stdout.on_devnull
+    assert stdout.refused and stdout.on_devnull is not unbuffered
     assert out.exit_code == 0 and "Traceback" not in out.output, out.output
     stderr = " ".join(out.stderr.split())
     assert f"Warning: could not print the run summary (OSError: {error}); the run itself finished: done." in stderr, \

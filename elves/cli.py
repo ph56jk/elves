@@ -7,6 +7,7 @@ import errno
 import json
 import math
 import os
+import stat
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -271,16 +272,25 @@ def demo(
 
 
 def _closed_pipe(error: BaseException) -> bool:
-    """``error``, raised by a write to stdout, says that the reader of its pipe left: EPIPE (BrokenPipeError), or on
-    Windows EINVAL (BrokenPipeError for a write still pending as the reader leaves)."""
-    return isinstance(error, OSError) and error.errno in (errno.EPIPE, errno.EINVAL)
+    """``error``, raised by a write to stdout, says that the reader of its pipe left: EPIPE (BrokenPipeError), or
+    EINVAL while stdout is a pipe (on Windows, a write to a pipe whose reader has gone; BrokenPipeError for a write
+    still pending as it leaves). On a file, EINVAL is a write error like any other. Ask before stdout may have been
+    pointed at the null device."""
+    if not isinstance(error, OSError) or error.errno not in (errno.EPIPE, errno.EINVAL):
+        return False
+    if error.errno == errno.EPIPE:
+        return True
+    try:
+        return stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode)
+    except (OSError, ValueError):
+        return False
 
 
-def _stdout_gone(error: BaseException | None = None) -> bool:
-    """True when stdout can no longer be written: ``error``, what a write to it raised, is a closed pipe's (an
-    unbuffered stdout drops what it could not write, so a flush then succeeds), or a flush fails. Later writes then go
-    to the null device."""
-    if error is None or not _closed_pipe(error):
+def _stdout_gone(closed_pipe: bool = False) -> bool:
+    """True when stdout can no longer be written: a write's error said that its pipe closed (``closed_pipe``; an
+    unbuffered stdout drops what it could not write, so a flush then succeeds), or a flush fails. Later writes then
+    go to the null device."""
+    if not closed_pipe:
         try:
             sys.stdout.flush()
             return False
@@ -301,9 +311,10 @@ def _print_after_the_run(print_it: Callable[[], None]) -> tuple[bool, Exception 
     macOS Rich answers the closed pipe itself: it mutes ``console``, points stdout at the null device and raises
     SystemExit(1). On Windows the write raises OSError EINVAL (or BrokenPipeError, for a write still pending as the
     reader leaves; Rich answers that one), which Rich lets through. Either way ``console`` ends muted and stdout is
-    gone. A stdout that fails otherwise (a full disk under ``> run.log``, an I/O error) is muted and sent to the null
-    device too, but its reader is still there: its error is returned for a warning, as is any other error. Rich keeps
-    what it could not write and writes it again on its next print, so after such an error nothing more may go to
+    gone. A stdout that fails otherwise (a full disk under ``> run.log``, an I/O error, EINVAL on a file) has a reader
+    still there: its error is returned for a warning, as is any other error. When its buffer cannot be flushed either,
+    it is muted and sent to the null device too (an unbuffered one has nothing left to flush). Rich keeps what it
+    could not write and writes it again on its next print, so after such an error nothing more may go to
     ``console``."""
     was_quiet = console.quiet
     try:
@@ -313,9 +324,10 @@ def _print_after_the_run(print_it: Callable[[], None]) -> tuple[bool, Exception 
             raise
         return True, None
     except Exception as exc:
-        if (console.quiet and not was_quiet) or _stdout_gone(exc):
+        closed_pipe = _closed_pipe(exc)  # asked first: stdout may go to the null device next
+        if (console.quiet and not was_quiet) or _stdout_gone(closed_pipe):
             console.quiet = True  # stdout cannot be written any more: drop the rest of it
-            if isinstance(exc, OSError) and not _closed_pipe(exc):
+            if isinstance(exc, OSError) and not closed_pipe:
                 return False, exc  # a full disk, say: tell the reader on stderr why the output stops
             return True, None
         return False, exc
