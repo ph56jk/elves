@@ -171,7 +171,8 @@ def test_the_section_states_only_measured_outcomes_and_links_the_real_report():
 
 def test_the_hero_video_button_opens_the_replay_until_a_video_url_exists():
     html = INDEX.read_text(encoding="utf-8")
-    assert re.search(r'<a class="btn" href="VIDEO_URL_HERE" data-video>', html), "the coordinator fills this in"
+    # The published demo video is linked; the script still swaps a placeholder for the replay card.
+    assert re.search(r'<a class="btn" href="https://youtu\.be/[A-Za-z0-9_-]{11}" data-video>', html)
     script = html[html.index("<script>") :]
     assert 'a.setAttribute("href", "#replay-card")' in script  # the card itself, so it is in view and plays
     assert "Demo video coming soon" not in html, "no disabled 'coming soon' button in the hero"
