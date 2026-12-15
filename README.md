@@ -17,7 +17,7 @@ Give Santa (the planner) one task. Santa writes a strict contract, forks its san
 
 **Why:** coding agents normally run their shell commands, installs and servers on your own machine, and a team of them needs one place to hand work to each other. **What it did for real (Run #10, 2026-12-10):** Santa forked his Archil sandbox into 6 elves (3 Claude, 3 Codex; the Codex elves ran [`contained`](docs/BRAINS.md), before Codex isolation) that built an 8-package North Pole workshop dashboard, pushed 8 branches to a git remote on one shared Archil disk, merged each other's work with 0 conflicts and shipped a live HTTPS app in 15 min 21 s: 51/51 tests, 24/24 HTTP checks, a 138-check QA pass (the QA elf's own count) and an estimated ~$0.31 of Archil compute.
 
-**Video:** [36 s demo on YouTube](https://youtu.be/fFuEkU1QxGU) · [Replay of real Run #10's team chat](https://ph56jk.github.io/elves/#replay) · [Live page](https://ph56jk.github.io/elves/) · [Benchmark results](docs/RESULTS.md) · [FAQ](docs/FAQ.md) · [Submission](SUBMISSION.md)
+**Video:** [36 s demo on YouTube](https://youtu.be/fFuEkU1QxGU) · [X post](https://x.com/thanhphongho156/status/2132688944819265941) · [Replay of real Run #10's team chat](https://ph56jk.github.io/elves/#replay) · [Live page](https://ph56jk.github.io/elves/) · [Benchmark results](docs/RESULTS.md) · [FAQ](docs/FAQ.md) · [Submission](SUBMISSION.md)
 
 **No Archil key yet? Start here.** Replay the recorded live Run #10 (Santa + 3 Claude and 3 Codex elves on Archil) on your laptop: dashboard, claim receipts and HTML report, with no key, no sandboxes and no LLM calls. It needs [uv](https://docs.astral.sh/uv/) and git.
 
